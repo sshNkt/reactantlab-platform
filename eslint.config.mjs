@@ -13,10 +13,15 @@ const eslintConfig = defineConfig([
     "build/**",
     "next-env.d.ts",
   ]),
-  // Generated React Bits component, kept verbatim: it writes a ref during render.
+  // Generated React Bits components, kept verbatim: they write a ref during render.
   {
-    files: ["components/FaultyTerminal.tsx"],
+    files: ["components/FaultyTerminal.tsx", "components/MagicBento.tsx"],
     rules: { "react-hooks/refs": "off" },
+  },
+  // MagicBento: our usage passes no image, so the <img> tag is never rendered.
+  {
+    files: ["components/MagicBento.tsx"],
+    rules: { "@next/next/no-img-element": "off" },
   },
 ]);
 

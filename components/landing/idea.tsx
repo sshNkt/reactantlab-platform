@@ -1,4 +1,4 @@
-import { Reveal } from "@/components/landing/reveal"
+import { Reveal } from "@/components/landing/Reveal"
 import { copy } from "@/lib/copy"
 
 export function Idea() {

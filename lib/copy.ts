@@ -124,4 +124,101 @@ export const copy = {
     footer:
       "Three tickets make a sprint. The sprint ends with a retro: what you shipped, what slowed you down, and one thing to work on next.",
   },
+  // Source: ТЗ лендинг, blocks 5-9.
+  features: {
+    title: "Everything a real team has. Nothing a course does.",
+    items: [
+      { icon: "users", title: "AI teammates with memory", text: "A tech lead, an engineer and a PM who remember your strengths and the things you keep missing." },
+      { icon: "coffee", title: "Daily standup", text: "Every ticket starts with your team: today's priority, a hint, and why it matters." },
+      { icon: "file-text", title: "A spec, not a puzzle", text: "A real product brief, screens, API and data model. Every ticket points to the part it needs." },
+      { icon: "git-pull-request", title: "Real GitHub pull requests", text: "Your branch, your PR, protected main. The full loop from first commit to merge." },
+      { icon: "list-checks", title: "Tests that speak the ticket", text: "When a test fails, you see which acceptance criterion broke and what was expected." },
+      { icon: "message-square-code", title: "Code review in your PR", text: "Your tech lead comments on the actual diff: edge cases, structure, readability." },
+      { icon: "messages-square", title: "Ask Kai", text: "Stuck? Your teammate points you the right way — a question, a direction, a small hint. Never the whole answer." },
+      { icon: "flag", title: "Sprint retro", text: "What you shipped, how many tries it took, and one thing to work on next." },
+    ],
+  },
+  product: {
+    title: "It looks like work, because it is.",
+    tabs: [
+      { value: "standup", label: "Standup", caption: "Your team knows what you did yesterday." },
+      { value: "ticket", label: "Ticket", caption: "Criteria, progress and test results in one place." },
+      { value: "review", label: "Review", caption: "Real comments on your real pull request." },
+    ],
+  },
+  build: {
+    title: "Your first project: Slotly.",
+    text: "A booking service for small salons and studios. Your tech lead has set up the repo; the product is yours to build. By the end, clients can find a free slot, book it, sign in, and reschedule.",
+    sprints: [
+      {
+        title: "Sprint 1 · First booking, end to end",
+        items: [
+          "Fix a bug left by the last developer",
+          "Show free time slots",
+          "Create a booking, no double-booking",
+        ],
+      },
+      {
+        title: "Sprint 2 · Clients manage their bookings",
+        items: [
+          "Sign-in and “My bookings”",
+          "Review a teammate's pull request",
+          "Rescheduling with a 2-hour rule",
+        ],
+      },
+    ],
+    stack: ["Next.js", "TypeScript", "SQLite", "Frontend + backend"],
+  },
+  team: {
+    title: "Meet your team.",
+    members: [
+      { persona: "ana", name: "Ana", role: "Tech Lead", text: "Runs standup, hands out tickets, reviews every pull request." },
+      { persona: "kai", name: "Kai", role: "Engineer", text: "Sits next to you. Ask him when you're stuck; he'll point the way, not do it for you." },
+      { persona: "noor", name: "Noor", role: "PM", text: "Knows why each feature matters to the people who'll use it." },
+    ],
+    memoryLead: "They remember how you work.",
+    memoryText:
+      "Your team notices what you're good at and what you keep missing, and brings it up next time. You can see and delete anything they remember.",
+  },
+  audience: {
+    title: "Made for your first step into a team.",
+    items: [
+      { title: "Just finished a course", text: "Turn what you learned into real reps: a spec, a codebase, a reviewer." },
+      { title: "Self-taught or switching careers", text: "Show yourself you can work the way teams work, not just solve puzzles." },
+      { title: "Junior without team experience", text: "Practice the loop of tickets, pull requests and review before it counts." },
+    ],
+    notFor: "Not for you if you've never written code, or you're looking for algorithm drills.",
+  },
+  roadmap: {
+    title: "Where we're going.",
+    items: [
+      { title: "Private beta", badge: "January 2027", text: "Slotly, two sprints, invite-only." },
+      { title: "More projects and stacks", badge: "Next", text: "New products to build, from APIs to full apps." },
+      { title: "Designs from real designers", badge: "Next", text: "Tickets with Figma mockups, the way product teams hand off work." },
+      { title: "Defend your code", badge: "Planned", text: "Your tech lead asks why you built it that way, and you answer." },
+      { title: "Russian language", badge: "Planned", text: "The full platform and tickets in Russian." },
+    ],
+    note: "Priorities follow what beta testers tell us.",
+  },
+  faq: {
+    title: "Frequently asked questions",
+    items: [
+      { q: "Is it free?", a: "Yes, the whole beta is free." },
+      { q: "What do I need?", a: "A GitHub account and Node.js on your machine — or just a browser, with GitHub Codespaces." },
+      { q: "How much do I need to know?", a: "Some JavaScript or TypeScript. You don't need team experience; that's what you get here." },
+      { q: "Can I use AI tools?", a: "Yes. Learning to use them well is part of the point." },
+      { q: "Is my code public?", a: "Yes. Your repository and pull requests live in a public GitHub organization." },
+      { q: "How long does a sprint take?", a: "At your own pace, with no deadlines." },
+      { q: "Is the team real?", a: "Your teammates are AI. The code, the pull requests and the tests are real." },
+      { q: "When does the beta start?", a: "Invites go out from January 11, 2027, in small groups." },
+    ],
+  },
+  join: {
+    title: "Your first ticket is waiting.",
+    text: "The beta is free and invite-only. Leave your email and we'll send your invite when your group opens in January.",
+  },
+  footer: {
+    legal: "© 2026 ReactantLab · Built by Nikita",
+    data: "We store your email only to send your invite.",
+  },
 } as const

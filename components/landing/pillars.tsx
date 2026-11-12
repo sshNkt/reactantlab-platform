@@ -1,6 +1,6 @@
 import { Bot, GitPullRequest, Layers } from "lucide-react"
 
-import { Reveal } from "@/components/landing/reveal"
+import { Reveal } from "@/components/landing/Reveal"
 import { copy } from "@/lib/copy"
 
 const ICONS = [Layers, GitPullRequest, Bot] as const

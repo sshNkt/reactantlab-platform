@@ -1,4 +1,4 @@
-import { Reveal } from "@/components/landing/reveal"
+import { Reveal } from "@/components/landing/Reveal"
 import { StepsTimeline } from "@/components/landing/steps-timeline"
 import { copy } from "@/lib/copy"
 
