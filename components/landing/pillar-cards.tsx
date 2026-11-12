@@ -1,29 +1,22 @@
 "use client"
 
-import dynamic from "next/dynamic"
-import { useSyncExternalStore } from "react"
+import { lazy, Suspense, type ReactNode } from "react"
 
-import { PlainPillarList } from "@/components/landing/pillar-content"
+import { useEffectsGate } from "@/components/landing/use-effects-gate"
 
 // Effects only with a fine pointer and no reduced-motion preference.
+// No width condition here (unlike Features): the cards stay in a column on small screens.
 const EFFECTS_QUERIES = ["(pointer: fine)", "(prefers-reduced-motion: no-preference)"]
 
-function subscribeEffects(onChange: () => void) {
-  const lists = EFFECTS_QUERIES.map((q) => window.matchMedia(q))
-  lists.forEach((l) => l.addEventListener("change", onChange))
-  return () => lists.forEach((l) => l.removeEventListener("change", onChange))
-}
+// PixelCard (canvas) is fetched only when the gate opens (near screen + queries match).
+const PillarCardsFx = lazy(() => import("@/components/landing/pillar-cards-fx"))
 
-function getEffects() {
-  return EFFECTS_QUERIES.every((q) => window.matchMedia(q).matches)
-}
-
-// PixelCard (canvas) is loaded only when the effects are on.
-const PillarCardsFx = dynamic(() => import("@/components/landing/pillar-cards-fx"), {
-  loading: () => <PlainPillarList />,
-})
-
-export function PillarCards() {
-  const effects = useSyncExternalStore(subscribeEffects, getEffects, () => false)
-  return effects ? <PillarCardsFx /> : <PlainPillarList />
+/** `children` is the server-rendered plain list: SSR output and fallback. */
+export function PillarCards({ children }: { children: ReactNode }) {
+  const [ref, active] = useEffectsGate<HTMLDivElement>(EFFECTS_QUERIES)
+  return (
+    <div ref={ref}>
+      <Suspense fallback={children}>{active ? <PillarCardsFx /> : children}</Suspense>
+    </div>
+  )
 }

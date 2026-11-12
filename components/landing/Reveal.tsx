@@ -1,6 +1,7 @@
 "use client"
 
-import { motion, useReducedMotion } from "motion/react"
+import { useReducedMotion } from "motion/react"
+import * as m from "motion/react-m"
 
 /** Appears once on scroll: opacity + 8px shift, 250 ms, ease-out. */
 export function Reveal({
@@ -12,7 +13,7 @@ export function Reveal({
 }) {
   const reduced = useReducedMotion()
   return (
-    <motion.div
+    <m.div
       data-reveal=""
       className={className}
       initial={reduced ? false : { opacity: 0, y: 8 }}
@@ -21,6 +22,6 @@ export function Reveal({
       transition={{ duration: 0.25, ease: "easeOut" }}
     >
       {children}
-    </motion.div>
+    </m.div>
   )
 }

@@ -1,4 +1,6 @@
-import { Bot, GitPullRequest, Layers } from "lucide-react"
+import Bot from "lucide-react/icons/bot"
+import GitPullRequest from "lucide-react/icons/git-pull-request"
+import Layers from "lucide-react/icons/layers"
 
 import { copy } from "@/lib/copy"
 

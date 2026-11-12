@@ -1,6 +1,7 @@
 "use client"
 
-import { CircleCheck, CircleX } from "lucide-react"
+import CircleCheck from "lucide-react/icons/circle-check"
+import CircleX from "lucide-react/icons/circle-x"
 import { useReducedMotion } from "motion/react"
 import { useEffect, useState } from "react"
 

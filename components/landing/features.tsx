@@ -1,3 +1,4 @@
+import { PlainGrid } from "@/components/landing/features-plain"
 import { Reveal } from "@/components/landing/Reveal"
 import { FeaturesGrid } from "@/components/landing/features-grid"
 import { copy } from "@/lib/copy"
@@ -14,7 +15,9 @@ export function Features() {
         <h2 id="features-title" className="max-w-prose text-h1 text-ink">
           {features.title}
         </h2>
-        <FeaturesGrid />
+        <FeaturesGrid>
+          <PlainGrid />
+        </FeaturesGrid>
       </Reveal>
     </section>
   )
