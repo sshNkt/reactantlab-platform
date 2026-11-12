@@ -1,0 +1,226 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+/*
+ * Design tokens: source is Дизайн-система/tokens.json (copy of 2026-11-12).
+ * Raw tokens use the --ds- prefix; shadcn variables and Tailwind theme are
+ * derived from them. Dark is the default theme; light follows the system.
+ */
+:root {
+  color-scheme: dark;
+
+  /* color: dark */
+  --ds-bg: #08090a;
+  --ds-surface: #0f1011;
+  --ds-surface-raised: #16171a;
+  --ds-border: #24262b;
+  --ds-border-control: #5c5e66;
+  --ds-ink: #f2f2f3;
+  --ds-ink-muted: #9b9ca3;
+  --ds-ink-subtle: #82848b;
+  --ds-accent: #8b7cff;
+  --ds-accent-hover: #9d90ff;
+  --ds-on-accent: #0b0a14;
+  --ds-accent-subtle: #1d1a3a;
+  --ds-focus-ring: var(--ds-accent);
+  --ds-success: #46c05a;
+  --ds-warning: #d9a12a;
+  --ds-danger: #f25a52;
+  --ds-info: #5aa8ff;
+  --ds-shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.55);
+
+  /* color: theme-independent */
+  --ds-persona-ana: #5eb1ef;
+  --ds-persona-kai: #e9a84a;
+  --ds-persona-noor: #e47bb5;
+  --ds-on-persona: #0b0a14;
+
+  /* radius */
+  --ds-radius-sm: 6px;
+  --ds-radius-md: 8px;
+  --ds-radius-lg: 12px;
+  --ds-radius-full: 9999px;
+
+  /* shadcn/ui mapping, per Дизайн-система.md */
+  --background: var(--ds-bg);
+  --foreground: var(--ds-ink);
+  --card: var(--ds-surface);
+  --card-foreground: var(--ds-ink);
+  --popover: var(--ds-surface-raised);
+  --popover-foreground: var(--ds-ink);
+  --muted: var(--ds-surface-raised);
+  --muted-foreground: var(--ds-ink-muted);
+  --primary: var(--ds-accent);
+  --primary-foreground: var(--ds-on-accent);
+  --secondary: var(--ds-surface-raised);
+  --secondary-foreground: var(--ds-ink);
+  --accent: var(--ds-surface-raised);
+  --accent-foreground: var(--ds-ink);
+  --destructive: var(--ds-danger);
+  --border: var(--ds-border);
+  --input: var(--ds-border-control);
+  --ring: var(--ds-focus-ring);
+  --radius: var(--ds-radius-md);
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+
+    --ds-bg: #ffffff;
+    --ds-surface: #fafafa;
+    --ds-surface-raised: #f4f4f5;
+    --ds-border: #e4e4e7;
+    --ds-border-control: #8e8f96;
+    --ds-ink: #0a0a0b;
+    --ds-ink-muted: #5f6068;
+    --ds-ink-subtle: #6b6b74;
+    --ds-accent: #5b4bdb;
+    --ds-accent-hover: #4a3bc7;
+    --ds-on-accent: #ffffff;
+    --ds-accent-subtle: #efedff;
+    --ds-success: #1b7a3a;
+    --ds-warning: #9a6700;
+    --ds-danger: #c9252f;
+    --ds-info: #0b66d4;
+    --ds-shadow-popover: 0 8px 24px rgba(10, 10, 11, 0.12);
+  }
+}
+
+@theme inline {
+  /* Only token values are available: reset Tailwind defaults. */
+  --color-*: initial;
+  --radius-*: initial;
+  --shadow-*: initial;
+  --text-*: initial;
+  --font-weight-*: initial;
+
+  --color-transparent: transparent;
+  --color-current: currentColor;
+
+  /* design-system colors */
+  --color-bg: var(--ds-bg);
+  --color-surface: var(--ds-surface);
+  --color-surface-raised: var(--ds-surface-raised);
+  --color-border-control: var(--ds-border-control);
+  --color-ink: var(--ds-ink);
+  --color-ink-muted: var(--ds-ink-muted);
+  --color-ink-subtle: var(--ds-ink-subtle);
+  --color-accent-hover: var(--ds-accent-hover);
+  --color-on-accent: var(--ds-on-accent);
+  --color-accent-subtle: var(--ds-accent-subtle);
+  --color-success: var(--ds-success);
+  --color-warning: var(--ds-warning);
+  --color-danger: var(--ds-danger);
+  --color-info: var(--ds-info);
+  --color-persona-ana: var(--ds-persona-ana);
+  --color-persona-kai: var(--ds-persona-kai);
+  --color-persona-noor: var(--ds-persona-noor);
+  --color-on-persona: var(--ds-on-persona);
+
+  /* shadcn/ui names (note: shadcn "accent" is the hover surface) */
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  /* radius */
+  --radius-sm: var(--ds-radius-sm);
+  --radius-md: var(--ds-radius-md);
+  --radius-lg: var(--ds-radius-lg);
+  --radius-full: var(--ds-radius-full);
+
+  /* shadow */
+  --shadow-popover: var(--ds-shadow-popover);
+
+  /* spacing: Tailwind step is 4px, same as space-* tokens (p-4 = space-4) */
+  --spacing: 4px;
+  /* landing column width, from ТЗ (not in tokens.json) */
+  --container-page: 1200px;
+
+  /* fonts */
+  --font-sans:
+    var(--font-geist-sans), system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono:
+    var(--font-geist-mono), ui-monospace, "SFMono-Regular", Menlo, monospace;
+  --font-heading: var(--font-sans);
+
+  /* weights: 400, 500, 600 only */
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+
+  /* type styles */
+  --text-display: 56px;
+  --text-display--line-height: 60px;
+  --text-display--letter-spacing: -0.03em;
+  --text-display--font-weight: 600;
+  --text-h1: 28px;
+  --text-h1--line-height: 34px;
+  --text-h1--letter-spacing: -0.02em;
+  --text-h1--font-weight: 600;
+  --text-h2: 20px;
+  --text-h2--line-height: 28px;
+  --text-h2--letter-spacing: -0.01em;
+  --text-h2--font-weight: 600;
+  --text-h3: 15px;
+  --text-h3--line-height: 22px;
+  --text-h3--font-weight: 600;
+  --text-body: 14px;
+  --text-body--line-height: 22px;
+  --text-body--font-weight: 400;
+  --text-body-sm: 13px;
+  --text-body-sm--line-height: 20px;
+  --text-body-sm--font-weight: 400;
+  --text-caption: 12px;
+  --text-caption--line-height: 16px;
+  --text-caption--font-weight: 500;
+  --text-mono: 13px;
+  --text-mono--line-height: 20px;
+  --text-mono--font-weight: 400;
+  --text-mono-sm: 12px;
+  --text-mono-sm--line-height: 16px;
+  --text-mono-sm--font-weight: 500;
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  html {
+    @apply font-sans;
+  }
+  body {
+    @apply bg-bg text-body text-ink;
+  }
+  /* 2px focus-ring outline with 2px offset on everything focusable */
+  :focus-visible {
+    outline: 2px solid var(--ds-focus-ring);
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}

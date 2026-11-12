@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "additionalDirectories": [
+      "/Users/admin/Documents/Obsidian_Work/Проекты/ReactantLab"
+    ],
+    "deny": [
+      "Read(/Users/admin/Documents/Obsidian_Work/Проекты/ReactantLab/Доступы.md)"
+    ]
+  }
+}
