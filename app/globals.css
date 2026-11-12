@@ -152,6 +152,8 @@
   --spacing: 4px;
   /* landing column width, from ТЗ (not in tokens.json) */
   --container-page: 1200px;
+  /* text paragraph width, from ТЗ (not in tokens.json) */
+  --container-prose: 640px;
 
   /* fonts */
   --font-sans:
@@ -170,6 +172,11 @@
   --text-display--line-height: 60px;
   --text-display--letter-spacing: -0.03em;
   --text-display--font-weight: 600;
+  /* display on mobile: 36px per ТЗ (not in tokens.json) */
+  --text-display-mobile: 36px;
+  --text-display-mobile--line-height: 40px;
+  --text-display-mobile--letter-spacing: -0.03em;
+  --text-display-mobile--font-weight: 600;
   --text-h1: 28px;
   --text-h1--line-height: 34px;
   --text-h1--letter-spacing: -0.02em;
@@ -204,6 +211,8 @@
   }
   html {
     @apply font-sans;
+    /* anchors land below the sticky header (56px) */
+    scroll-padding-top: calc(var(--spacing) * 16);
   }
   body {
     @apply bg-bg text-body text-ink;
@@ -214,6 +223,11 @@
     outline-offset: 2px;
   }
   @media (prefers-reduced-motion: reduce) {
+    /* scroll-reveal wrappers: visible at once, no fade (also before hydration) */
+    [data-reveal] {
+      opacity: 1 !important;
+      transform: none !important;
+    }
     *,
     ::before,
     ::after {

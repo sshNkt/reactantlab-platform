@@ -13,6 +13,11 @@ const eslintConfig = defineConfig([
     "build/**",
     "next-env.d.ts",
   ]),
+  // Generated React Bits component, kept verbatim: it writes a ref during render.
+  {
+    files: ["components/FaultyTerminal.tsx"],
+    rules: { "react-hooks/refs": "off" },
+  },
 ]);
 
 export default eslintConfig;
