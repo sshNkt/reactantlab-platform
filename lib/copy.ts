@@ -52,6 +52,8 @@ export const copy = {
   },
   personas: {
     ana: { name: "Ana", role: "Tech Lead" },
+    kai: { name: "Kai", role: "Engineer" },
+    noor: { name: "Noor", role: "PM" },
   },
   idea: {
     title: "Courses teach the syntax. Your first job expects the rest.",
@@ -121,6 +123,19 @@ export const copy = {
     stepBranch: "feat/slot-102",
     stepPassedCount: "3 of 3 passed",
     stepApprovedLine: "Ana approved these changes",
+    // Step fragments, from ТЗ block 4
+    standupLine2: "Start from the working hours in the spec. Breaks are where it gets tricky.",
+    ticketTitle: "Show free time slots",
+    ticketDescription: "Clients pick a day and see the times they can book.",
+    ticketCriteria: [
+      "Slots follow the salon's working hours",
+      "Booked times are not shown",
+      "Breaks between appointments are respected",
+    ],
+    ticketSpec: "Spec: Booking › Free slots",
+    stepBase: "main",
+    prTitle: "Show free time slots for a day",
+    reviewComment: "Clean split between the query and the screen. Merge when ready.",
     footer:
       "Three tickets make a sprint. The sprint ends with a retro: what you shipped, what slowed you down, and one thing to work on next.",
   },
@@ -137,6 +152,19 @@ export const copy = {
       { icon: "messages-square", title: "Ask Kai", text: "Stuck? Your teammate points you the right way — a question, a direction, a small hint. Never the whole answer." },
       { icon: "flag", title: "Sprint retro", text: "What you shipped, how many tries it took, and one thing to work on next." },
     ],
+    // Mini illustrations, from ТЗ block 5
+    illustrations: {
+      memory: "Remembers: you skip edge cases with dates",
+      standup: "Priority: SLOT-102. Hint: start from working hours.",
+      spec: "Spec · Booking › Free slots",
+      prOpen: "Open",
+      testFail: "A taken slot returns 409 Conflict",
+      testDetail: "expected 409 Conflict, got 201",
+      diff: "+ if (slot.isTaken) return conflict()",
+      reviewComment: "What if two requests arrive at once?",
+      kai: "Look at how the test books the second slot. What's different?",
+      retro: ["Sprint 1 · 3 tickets shipped", "SLOT-103 · 2 tries", "Next: write the edge case first"],
+    },
   },
   product: {
     title: "It looks like work, because it is.",
@@ -176,6 +204,11 @@ export const copy = {
       { persona: "kai", name: "Kai", role: "Engineer", text: "Sits next to you. Ask him when you're stuck; he'll point the way, not do it for you." },
       { persona: "noor", name: "Noor", role: "PM", text: "Knows why each feature matters to the people who'll use it." },
     ],
+    chat: [
+      { persona: "ana", text: "Your PR for SLOT-103 is up. Two comments, both about the booking constraint." },
+      { persona: "kai", text: "Stuck on the 409? Check what the database says about duplicates. The answer is there." },
+      { persona: "noor", text: "Double bookings cost salons real clients. This fix matters more than it looks." },
+    ],
     memoryLead: "They remember how you work.",
     memoryText:
       "Your team notices what you're good at and what you keep missing, and brings it up next time. You can see and delete anything they remember.",
@@ -196,7 +229,7 @@ export const copy = {
       { title: "More projects and stacks", badge: "Next", text: "New products to build, from APIs to full apps." },
       { title: "Designs from real designers", badge: "Next", text: "Tickets with Figma mockups, the way product teams hand off work." },
       { title: "Defend your code", badge: "Planned", text: "Your tech lead asks why you built it that way, and you answer." },
-      { title: "Russian language", badge: "Planned", text: "The full platform and tickets in Russian." },
+      { title: "More languages", badge: "Planned", text: "The full platform and tickets in other languages, starting with Russian." },
     ],
     note: "Priorities follow what beta testers tell us.",
   },

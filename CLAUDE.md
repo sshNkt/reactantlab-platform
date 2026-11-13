@@ -25,7 +25,7 @@
 - Next.js (App Router), TypeScript strict, деплой на Vercel.
 - Tailwind + shadcn/ui; цвета, шрифты, отступы и радиусы только из токенов дизайн-системы (CSS-переменные, соответствие shadcn описано в дизайн-системе).
 - motion для анимаций, lucide для иконок, шрифты Geist и Geist Mono через `next/font`.
-- React Bits — только на лендинге, не больше трёх компонентов на странице (сейчас: FaultyTerminal, MagicBento, PixelCard).
+- React Bits — только на лендинге, не больше трёх компонентов на странице (сейчас: FaultyTerminal, MagicBento).
 - Supabase: Postgres, позже вход через GitHub. Сейчас только таблица `waitlist`.
 - PostHog для аналитики.
 - Позже, для дашборда: assistant-ui (чат с Kai), GitHub App и вебхуки.

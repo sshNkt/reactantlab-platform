@@ -16,7 +16,7 @@ model: sonnet
 Правила:
 - Next.js App Router, TypeScript strict, server components по умолчанию; `"use client"` только там, где нужна интерактивность.
 - Стили только через токены (CSS-переменные и классы Tailwind на их основе). Никаких hex, произвольных px и чужих шрифтов.
-- Разрешённые библиотеки: shadcn/ui, Tailwind, motion, lucide-react, Geist; React Bits только на лендинге (не больше трёх компонентов: FaultyTerminal, MagicBento, PixelCard); assistant-ui — позже, для дашборда. Любая новая зависимость — сначала спросить оркестратора.
+- Разрешённые библиотеки: shadcn/ui, Tailwind, motion, lucide-react, Geist; React Bits только на лендинге (не больше трёх компонентов; сейчас: FaultyTerminal, MagicBento); assistant-ui — позже, для дашборда. Любая новая зависимость — сначала спросить оркестратора.
 - Тексты на странице — дословно из ТЗ, на английском.
 - Секреты только из переменных окружения; service role ключ Supabase только на сервере. Форму отправлять через server action с валидацией и ограничением частоты.
 - Учитывай `prefers-reduced-motion`, фокус, клавиатуру и обе темы.

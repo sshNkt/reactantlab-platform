@@ -21,7 +21,7 @@ export function Roadmap() {
             >
               <div className="flex flex-wrap items-center gap-3">
                 <h3 className="text-h3 text-ink">{item.title}</h3>
-                <span className="rounded-sm border border-border px-2 py-0.5 text-caption text-ink-muted">
+                <span className="rounded-sm border border-border px-2 py-1 text-caption text-ink-muted">
                   {item.badge}
                 </span>
               </div>

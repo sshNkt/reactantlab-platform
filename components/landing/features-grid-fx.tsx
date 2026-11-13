@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react"
 
-import { FeatureIconMark } from "@/components/landing/features-icons"
+import { FeatureCardBody } from "@/components/landing/feature-card-body"
 import { PlainGrid } from "@/components/landing/features-plain"
 import MagicBento from "@/components/MagicBento"
 import { copy } from "@/lib/copy"
@@ -28,8 +28,7 @@ function useAccent() {
 const BENTO_ITEMS = copy.features.items.map((item) => ({
   id: item.title,
   title: item.title,
-  description: item.text,
-  icon: <FeatureIconMark name={item.icon} />,
+  content: <FeatureCardBody item={item} />,
 }))
 
 /** Lazy chunk: only loaded on desktop, near the screen, without reduced motion. */
@@ -40,7 +39,7 @@ export default function FeaturesGridFx() {
     <MagicBento
       items={BENTO_ITEMS}
       columns={4}
-      rowHeight={256}
+      rowHeight={320}
       gap={16}
       radius={12}
       glowColor={accent}

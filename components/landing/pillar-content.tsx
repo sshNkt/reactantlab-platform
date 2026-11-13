@@ -6,25 +6,19 @@ import { copy } from "@/lib/copy"
 
 const ICONS = [Layers, GitPullRequest, Bot] as const
 
-export type PillarItem = (typeof copy.pillars.items)[number]
+type PillarItem = (typeof copy.pillars.items)[number]
 
-/** Outer card box, shared by the plain and the PixelCard variants (same size). */
-export const PILLAR_CARD_CLASS =
-  "flex h-full w-full flex-col place-items-start! rounded-md border border-border bg-surface"
+/** Outer box of a pillar card. */
+const PILLAR_CARD_CLASS =
+  "flex h-full w-full flex-col rounded-md border border-border bg-surface"
+
+const PILLAR_LIST_CLASS = "grid gap-4 lg:grid-cols-3"
 
 /** Card inner content: icon, h3, text. */
-export function PillarContent({
-  item,
-  index,
-  className = "",
-}: {
-  item: PillarItem
-  index: number
-  className?: string
-}) {
+function PillarContent({ item, index }: { item: PillarItem; index: number }) {
   const Icon = ICONS[index]
   return (
-    <div className={`flex w-full flex-1 flex-col gap-3 p-6 ${className}`.trim()}>
+    <div className="flex w-full flex-1 flex-col gap-3 p-6">
       <Icon
         aria-hidden="true"
         strokeWidth={1.5}
@@ -35,8 +29,6 @@ export function PillarContent({
     </div>
   )
 }
-
-export const PILLAR_LIST_CLASS = "grid gap-4 lg:grid-cols-3"
 
 export function PlainPillarList() {
   return (

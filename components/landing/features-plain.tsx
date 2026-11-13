@@ -1,4 +1,4 @@
-import { FeatureIconMark } from "@/components/landing/features-icons"
+import { FeatureCardBody } from "@/components/landing/feature-card-body"
 import { copy } from "@/lib/copy"
 
 export function PlainGrid() {
@@ -9,9 +9,7 @@ export function PlainGrid() {
           key={item.title}
           className="flex flex-col gap-3 rounded-md border border-border bg-surface p-6"
         >
-          <FeatureIconMark name={item.icon} />
-          <h3 className="text-h3 text-ink">{item.title}</h3>
-          <p className="text-body text-ink-muted">{item.text}</p>
+          <FeatureCardBody item={item} />
         </li>
       ))}
     </ul>

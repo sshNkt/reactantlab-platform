@@ -23,11 +23,6 @@ const eslintConfig = defineConfig([
     files: ["components/MagicBento.tsx"],
     rules: { "@next/next/no-img-element": "off" },
   },
-  // PixelCard: generated, logic kept verbatim; it writes a ref during render.
-  {
-    files: ["components/PixelCard.tsx"],
-    rules: { "react-hooks/refs": "off" },
-  },
 ]);
 
 export default eslintConfig;
