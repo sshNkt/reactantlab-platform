@@ -9,7 +9,7 @@ export function Build() {
       aria-labelledby="build-title"
       className="border-t border-border py-6 lg:py-8"
     >
-      <Reveal className="mx-auto flex max-w-page flex-col gap-8 px-4 sm:px-8">
+      <Reveal className="page-container flex flex-col gap-8">
         <div className="flex max-w-prose flex-col gap-4">
           <h2 id="build-title" className="text-h1 text-ink">
             {build.title}

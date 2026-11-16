@@ -8,7 +8,7 @@ export function Pillars() {
       aria-labelledby="pillars-title"
       className="border-t border-border py-6 lg:py-8"
     >
-      <Reveal className="mx-auto max-w-page px-4 sm:px-8">
+      <Reveal className="page-container">
         <h2 id="pillars-title" className="sr-only">
           {copy.pillars.srTitle}
         </h2>

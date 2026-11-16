@@ -238,3 +238,15 @@
     }
   }
 }
+
+/* One container for every landing section (header, blocks 1-12, footer):
+   same max width and side padding, so all blocks share one left edge. */
+@utility page-container {
+  margin-inline: auto;
+  width: 100%;
+  max-width: var(--container-page);
+  padding-inline: calc(var(--spacing) * 4);
+  @media (min-width: 40rem) {
+    padding-inline: calc(var(--spacing) * 8);
+  }
+}

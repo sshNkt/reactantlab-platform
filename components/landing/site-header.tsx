@@ -7,7 +7,7 @@ import { copy } from "@/lib/copy"
 export function SiteHeader() {
   return (
     <header className="sticky top-0 z-50 border-b border-border bg-bg/80 backdrop-blur-md">
-      <div className="mx-auto flex h-14 max-w-page items-center gap-6 px-4 sm:px-8">
+      <div className="page-container flex h-14 items-center gap-6">
         <Link href="/" className="rounded-sm text-h3 text-ink">
           {copy.siteName}
         </Link>

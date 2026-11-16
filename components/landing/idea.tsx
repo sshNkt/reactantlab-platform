@@ -8,7 +8,7 @@ export function Idea() {
       aria-labelledby="idea-title"
       className="border-t border-border py-6 lg:py-8"
     >
-      <Reveal className="mx-auto flex max-w-page flex-col gap-8 px-4 sm:px-8">
+      <Reveal className="page-container flex flex-col gap-8">
         <h2 id="idea-title" className="max-w-prose text-h1 text-ink">
           {idea.title}
         </h2>

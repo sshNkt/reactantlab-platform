@@ -54,7 +54,7 @@ export function MobileNav() {
         hidden={!open}
         className="absolute inset-x-0 top-full border-b border-border bg-bg"
       >
-        <ul className="mx-auto flex max-w-page flex-col px-4 py-2 sm:px-8">
+        <ul className="page-container flex flex-col py-2">
           {copy.header.nav.map((link) => (
             <li key={link.href}>
               <a

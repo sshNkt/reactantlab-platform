@@ -14,7 +14,7 @@ export function Join() {
       aria-labelledby="join-title"
       className="border-t border-border py-6 lg:py-8"
     >
-      <Reveal className="mx-auto flex max-w-page flex-col gap-8 px-4 sm:px-8">
+      <Reveal className="page-container flex flex-col gap-8">
         <div className="flex max-w-prose flex-col gap-4">
           <h2 id="join-title" className="text-h1 text-ink">
             {join.title}

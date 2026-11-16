@@ -11,7 +11,7 @@ export function Features() {
       aria-labelledby="features-title"
       className="border-t border-border py-6 lg:py-8"
     >
-      <Reveal className="mx-auto flex max-w-page flex-col gap-8 px-4 sm:px-8">
+      <Reveal className="page-container flex flex-col gap-8">
         <h2 id="features-title" className="max-w-prose text-h1 text-ink">
           {features.title}
         </h2>

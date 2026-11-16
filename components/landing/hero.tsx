@@ -17,8 +17,8 @@ export function Hero() {
         aria-hidden="true"
         className="pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-12 bg-linear-to-b from-transparent to-bg"
       />
-      <div className="mx-auto grid w-full max-w-page gap-12 px-4 pt-12 pb-6 sm:px-8 lg:grid-cols-5 lg:items-center lg:gap-16 lg:py-8">
-        <div className="flex flex-col items-start gap-6 rounded-lg bg-bg/80 p-4 backdrop-blur-md sm:p-6 lg:col-span-3">
+      <div className="page-container grid gap-12 pt-12 pb-6 lg:grid-cols-5 lg:items-center lg:gap-16 lg:py-8">
+        <div className="flex flex-col items-start gap-6 -ml-3 rounded-lg bg-bg/80 p-3 backdrop-blur-md sm:-ml-6 sm:p-6 lg:col-span-3">
           <span className="rounded-sm border border-border bg-bg px-2 py-1 text-caption text-ink-muted">
             {hero.badge}
           </span>

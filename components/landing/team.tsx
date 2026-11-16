@@ -17,7 +17,7 @@ export function Team() {
       aria-labelledby="team-title"
       className="border-t border-border py-6 lg:py-8"
     >
-      <Reveal className="mx-auto grid max-w-page gap-8 px-4 sm:px-8 lg:grid-cols-2 lg:gap-16">
+      <Reveal className="page-container grid gap-8 lg:grid-cols-2 lg:gap-16">
         <div className="flex flex-col gap-8">
           <h2 id="team-title" className="max-w-prose text-h1 text-ink">
             {team.title}
