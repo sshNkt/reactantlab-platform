@@ -30,6 +30,24 @@ export async function POST(request: Request): Promise<NextResponse> {
   }
 
   const handled = (HANDLED_EVENTS as readonly string[]).includes(event);
-  console.info(`[github-webhook] event=${event} delivery=${deliveryId} handled=${handled}`);
+  const { action, merged } = readActionAndMerged(rawBody);
+  console.info(
+    `[github-webhook] event=${event} action=${action ?? "-"} merged=${merged ?? "-"} delivery=${deliveryId} handled=${handled}`,
+  );
   return NextResponse.json({ ok: true, handled });
+}
+
+/** Only `action` and `pull_request.merged` are extracted for logging; the body itself is never logged. */
+function readActionAndMerged(rawBody: string): { action?: string; merged?: boolean } {
+  try {
+    const body: unknown = JSON.parse(rawBody);
+    if (typeof body !== "object" || body === null) return {};
+    const { action, pull_request: pr } = body as { action?: unknown; pull_request?: { merged?: unknown } };
+    return {
+      action: typeof action === "string" ? action : undefined,
+      merged: typeof pr?.merged === "boolean" ? pr.merged : undefined,
+    };
+  } catch {
+    return {};
+  }
 }
