@@ -919,7 +919,7 @@ export default function FaultyTerminal({
       gl.deleteVertexArray(vao);
       gl.deleteProgram(cellShader.program);
       gl.deleteProgram(mainShader.program);
-      gl.getExtension('WEBGL_lose_context')?.loseContext();
+      // loseContext() is not called: React StrictMode (dev) remounts with the same lost context.
     };
   }, []);
 

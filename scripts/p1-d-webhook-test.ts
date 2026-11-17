@@ -4,7 +4,8 @@
 // Docs: https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries
 import { randomUUID } from "node:crypto";
 import { sign } from "@octokit/webhooks-methods";
-import { loadEnvLocal, requireEnv } from "../lib/github/env.ts";
+import { loadEnvLocal } from "../lib/github/load-env.ts";
+import { requireEnv } from "../lib/github/env.ts";
 
 loadEnvLocal();
 const mode = process.argv[2] ?? "local";

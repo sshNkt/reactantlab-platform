@@ -1,0 +1,125 @@
+import { HANDLED_EVENTS, PayloadTooLargeError, isValidSignature, readBodyLimited } from "./webhook"
+
+export type StoredEvent = {
+  delivery_id: string
+  event: string
+  action: string | null
+  repo: string | null
+  payload: unknown
+}
+
+export type EventStore = {
+  /** Insert on unique delivery_id. `duplicate` carries whether the first delivery was fully processed. */
+  insertEvent(e: StoredEvent): Promise<{ duplicate: false } | { duplicate: true; processed: boolean }>
+  markProcessed(deliveryId: string): Promise<void>
+  /** Runs that use this GitHub repository id (one user; later one row per sprint). */
+  findRunsByRepoId(repoId: number): Promise<{ id: string; user_id: string }[]>
+  getGithubId(userId: string): Promise<number | null>
+  /** The invite belongs to the repository: all runs of this user with this repo id become accepted. */
+  markInviteAccepted(userId: string, repoId: number): Promise<void>
+}
+
+type Json = Record<string, unknown>
+const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v)
+const str = (v: unknown) => (typeof v === "string" ? v : null)
+
+/** jsonb cannot store U+0000; strip it from every string and key before the insert. */
+export function stripNulls(value: unknown): unknown {
+  if (typeof value === "string") return value.replaceAll("\u0000", "")
+  if (Array.isArray(value)) return value.map(stripNulls)
+  if (isObject(value)) return Object.fromEntries(Object.entries(value).map(([k, v]) => [k.replaceAll("\u0000", ""), stripNulls(v)]))
+  return value
+}
+
+function json(body: Json, status = 200) {
+  return Response.json(body, { status })
+}
+
+/** `member` / `added`: the invitee accepted, so the invite of every run with this repository id is accepted. */
+async function handleMemberAdded(store: EventStore, payload: Json) {
+  const repoId = isObject(payload.repository) && typeof payload.repository.id === "number" ? payload.repository.id : null
+  const memberId = isObject(payload.member) && typeof payload.member.id === "number" ? payload.member.id : null
+  if (repoId === null || memberId === null) return
+  const runs = await store.findRunsByRepoId(repoId)
+  if (runs.length === 0) return
+  const userId = runs[0].user_id
+  // Match by the stable numeric GitHub id, not by the login (logins can change).
+  if ((await store.getGithubId(userId)) !== memberId) return
+  await store.markInviteAccepted(userId, repoId)
+}
+
+async function processEvent(store: EventStore, event: string, action: string | null, payload: Json) {
+  if (event === "member" && action === "added") return handleMemberAdded(store, payload)
+  // pull_request opened / closed (merged), pull_request_review, workflow_run: recorded only for now.
+}
+
+export type WebhookDeps = { secret: string | undefined; store: () => EventStore }
+
+/**
+ * Receiver: size cap while streaming -> signature over raw bytes -> dedup by delivery id via the
+ * github_events unique key -> process -> processed_at. Only event names and delivery ids are logged.
+ */
+export async function handleWebhook(request: Request, deps: WebhookDeps): Promise<Response> {
+  if (!deps.secret) {
+    console.error("[github-webhook] GITHUB_WEBHOOK_SECRET is not configured")
+    return json({ error: "not configured" }, 500)
+  }
+
+  let raw: Buffer
+  try {
+    raw = await readBodyLimited(request)
+  } catch (error) {
+    if (error instanceof PayloadTooLargeError) return json({ error: "payload too large" }, 413)
+    return json({ error: "bad request" }, 400)
+  }
+
+  if (!isValidSignature(deps.secret, raw, request.headers.get("x-hub-signature-256"))) {
+    return json({ error: "invalid signature" }, 401)
+  }
+
+  const deliveryId = request.headers.get("x-github-delivery")
+  const event = request.headers.get("x-github-event")
+  if (!deliveryId || !event) return json({ error: "missing headers" }, 400)
+
+  let payload: unknown
+  try {
+    payload = JSON.parse(raw.toString("utf8"))
+  } catch {
+    return json({ error: "invalid json" }, 400)
+  }
+  if (!isObject(payload)) return json({ error: "invalid json" }, 400)
+
+  const action = str(payload.action)
+  const repo = isObject(payload.repository) ? str(payload.repository.full_name) : null
+
+  try {
+    const store = deps.store()
+    // The signature was checked on the original bytes above; the stored copy has U+0000 removed.
+    // TODO: a parallel redelivery of the same id can run the handler twice while the first is still
+    // running (processed_at is not set yet). Handlers are idempotent, so this is harmless; claim the row
+    // (e.g. a processing lease column) if a handler ever stops being idempotent.
+    // TODO: rate limiting of this endpoint and of the server actions is not done; add before opening beyond the beta.
+    const inserted = await store.insertEvent({
+      delivery_id: deliveryId,
+      event,
+      action,
+      repo,
+      payload: stripNulls(payload),
+    })
+    // Same delivery id again (GitHub redelivery keeps it): skip only if the first one finished.
+    // If it crashed before processed_at, the redelivery runs the handler again (handlers are idempotent).
+    if (inserted.duplicate && inserted.processed) {
+      console.info(`[github-webhook] duplicate ignored event=${event} delivery=${deliveryId}`)
+      return json({ ok: true, duplicate: true })
+    }
+    await processEvent(store, event, action, payload)
+    await store.markProcessed(deliveryId)
+    const handled = (HANDLED_EVENTS as readonly string[]).includes(event)
+    console.info(`[github-webhook] event=${event} action=${action ?? "-"} delivery=${deliveryId} handled=${handled}`)
+    return json({ ok: true, handled })
+  } catch (error) {
+    // A 5xx shows the failed delivery in GitHub, where it can be redelivered.
+    console.error(`[github-webhook] failed event=${event} delivery=${deliveryId}`, error instanceof Error ? error.message : "unknown")
+    return json({ error: "processing failed" }, 500)
+  }
+}

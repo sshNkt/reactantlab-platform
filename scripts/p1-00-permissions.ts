@@ -1,6 +1,7 @@
 // P1 step 0: show permissions actually granted to the installation.
 // Docs: https://docs.github.com/en/rest/apps/apps#get-an-installation-for-the-authenticated-app
-import { loadEnvLocal, requireEnv } from "../lib/github/env.ts";
+import { loadEnvLocal } from "../lib/github/load-env.ts";
+import { requireEnv } from "../lib/github/env.ts";
 import { createGitHubApp } from "../lib/github/client.ts";
 
 loadEnvLocal();

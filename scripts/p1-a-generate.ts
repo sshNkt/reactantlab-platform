@@ -2,7 +2,8 @@
 // Docs: https://docs.github.com/en/rest/apps/apps#create-an-installation-access-token-for-an-app
 //       https://docs.github.com/en/rest/repos/repos#create-a-repository-using-a-template
 import { Octokit } from "@octokit/rest";
-import { loadEnvLocal, requireEnv } from "../lib/github/env.ts";
+import { loadEnvLocal } from "../lib/github/load-env.ts";
+import { requireEnv } from "../lib/github/env.ts";
 import { createGitHubApp, getInstallationClient, getOrg } from "../lib/github/client.ts";
 import { assertP1Repo, generateFromTemplate, safeError } from "../lib/github/repos.ts";
 

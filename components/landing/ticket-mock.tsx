@@ -34,12 +34,6 @@ export function TicketMock() {
 
   const { ticket } = copy
   const lastIndex = ticket.criteria.length - 1
-  // With prefers-reduced-motion the final state is shown by CSS alone
-  // (motion-reduce:), so it is correct before hydration. The animated
-  // variant is display:none there, so screen readers see one copy only.
-  const animated = "motion-reduce:hidden"
-  const finalOnly = "hidden motion-reduce:flex"
-
   return (
     <article
       aria-label={`${ticket.code} ${ticket.title}`}
@@ -63,18 +57,10 @@ export function TicketMock() {
           text={ticket.criteria[lastIndex].text}
           failing={stage === "failed"}
           showDetail
-          className={animated}
-        />
-        <Criterion
-          text={ticket.criteria[lastIndex].text}
-          failing={false}
-          showDetail
-          className={finalOnly}
         />
       </ul>
 
-      <Review phase={stage} className={animated} />
-      <Review phase="approved" className={finalOnly} />
+      <Review phase={stage} />
     </article>
   )
 }

@@ -56,14 +56,30 @@ function readRuntime(): Runtime | null {
   }
 }
 
+/** One-shot check; the probe canvas is released right away. */
+function supportsWebgl2(): boolean {
+  const gl = document.createElement("canvas").getContext("webgl2")
+  if (!gl || gl.isContextLost()) return false
+  gl.getExtension("WEBGL_lose_context")?.loseContext()
+  return true
+}
+
 /** Faulty Terminal behind the Hero (absolute, fills the Hero section). */
 export function HeroBackground() {
   const rootRef = useRef<HTMLDivElement>(null)
   const [runtime, setRuntime] = useState<Runtime | null>(null)
   const [visible, setVisible] = useState(true)
+  // Once failed, FaultyTerminal is never mounted again (no remount loop).
+  const [failed, setFailed] = useState(false)
 
   useEffect(() => {
-    const update = () => setRuntime(readRuntime())
+    const update = () => {
+      if (!supportsWebgl2()) {
+        setFailed(true)
+        return
+      }
+      setRuntime(readRuntime())
+    }
     const handle =
       window.requestIdleCallback?.(update) ?? window.setTimeout(update, 200)
     const queries = [LIGHT, REDUCED, FINE_POINTER].map((q) =>
@@ -88,13 +104,23 @@ export function HeroBackground() {
     return () => observer.disconnect()
   }, [])
 
+  // webglcontextlost does not bubble, so listen in the capture phase.
+  useEffect(() => {
+    const root = rootRef.current
+    if (!root) return
+    const onLost = () => setFailed(true)
+    root.addEventListener("webglcontextlost", onLost, { capture: true })
+    return () =>
+      root.removeEventListener("webglcontextlost", onLost, { capture: true })
+  }, [])
+
   return (
     <div
       ref={rootRef}
       aria-hidden="true"
-      className="pointer-events-none absolute inset-0 -z-20"
+      className="pointer-events-none absolute inset-0 -z-20 bg-bg"
     >
-      {runtime ? (
+      {runtime && !failed ? (
         <FaultyTerminal
           {...TERMINAL_PROPS}
           tint={runtime.tint}

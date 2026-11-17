@@ -2,7 +2,7 @@
 // Docs: https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request
 //       https://docs.github.com/en/rest/pulls/reviews#create-a-review-for-a-pull-request
 //       https://docs.github.com/en/rest/pulls/reviews#list-reviews-for-a-pull-request
-import { loadEnvLocal } from "../lib/github/env.ts";
+import { loadEnvLocal } from "../lib/github/load-env.ts";
 import { getInstallationClient, getOrg } from "../lib/github/client.ts";
 import { requireP1RepoArg } from "../lib/github/repos.ts";
 loadEnvLocal();

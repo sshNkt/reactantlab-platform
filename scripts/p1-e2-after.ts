@@ -1,5 +1,6 @@
 // P1 e2 "after". Docs: https://docs.github.com/en/rest/collaborators/collaborators#get-repository-permissions-for-a-user
-import { loadEnvLocal, requireEnv } from "../lib/github/env.ts";
+import { loadEnvLocal } from "../lib/github/load-env.ts";
+import { requireEnv } from "../lib/github/env.ts";
 import { getInstallationClient, getOrg } from "../lib/github/client.ts";
 import { getInviteState, requireP1RepoArg } from "../lib/github/repos.ts";
 loadEnvLocal();

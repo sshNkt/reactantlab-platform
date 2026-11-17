@@ -1,12 +1,11 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { App } from "@octokit/app";
 import { Octokit } from "@octokit/rest";
 import { requireEnv } from "./env.ts";
+import { readPrivateKey } from "./private-key.ts";
 
-/** Server-only. The private key is read from the file at GITHUB_APP_PRIVATE_KEY_PATH. */
+/** Server-only. The private key comes from GITHUB_APP_PRIVATE_KEY (PEM), locally also from GITHUB_APP_PRIVATE_KEY_PATH. */
 export function createGitHubApp(): App {
-  const privateKey = readFileSync(resolve(requireEnv("GITHUB_APP_PRIVATE_KEY_PATH")), "utf8");
+  const privateKey = readPrivateKey();
   return new App({
     appId: requireEnv("GITHUB_APP_ID"),
     privateKey,
