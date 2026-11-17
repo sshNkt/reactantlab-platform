@@ -39,7 +39,7 @@ function toRun(row: RunRow): SprintRunCtx {
 }
 
 const TICKET_RUN_COLUMNS =
-  "id, user_id, sprint_run_id, ticket_id, status, pr_number, head_sha, branch, branch_pushed_at, pushed_at, attempts, last_run_id, last_run_attempt, started_at, merged_at, tests_result, tickets!inner(code, position)"
+  "id, user_id, sprint_run_id, ticket_id, status, pr_number, head_sha, branch, read_at, branch_pushed_at, pushed_at, attempts, last_run_id, last_run_attempt, started_at, merged_at, tests_result, tickets!inner(code, position)"
 type TicketRunRow = Omit<TicketRun, "code" | "position" | "last_run_id"> & {
   last_run_id: number | string | null
   tickets: { code: string; position: number } | { code: string; position: number }[]

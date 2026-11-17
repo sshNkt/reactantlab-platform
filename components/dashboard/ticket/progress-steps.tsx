@@ -1,6 +1,6 @@
 import { Check, CircleX } from "lucide-react"
 import { dashboardCopy } from "@/lib/copy"
-import type { MockStep } from "@/lib/mock"
+import type { StepKey, StepState } from "@/lib/dashboard/ticket-view"
 import { CommandLine } from "@/components/dashboard/shared/command-line"
 import { cn } from "@/lib/utils"
 
@@ -20,7 +20,9 @@ const SR_STATUS = {
   current: null,
 } as const
 
-function Marker({ state, index }: { state: MockStep["state"]; index: number }) {
+type Step = { key: StepKey; state: StepState }
+
+function Marker({ state, index }: { state: StepState; index: number }) {
   if (state === "done") return <Check aria-hidden="true" strokeWidth={1.5} className="size-4 text-ink" />
   if (state === "failed") return <CircleX aria-hidden="true" strokeWidth={1.5} className="size-4 text-danger" />
   return (
@@ -33,7 +35,7 @@ function Marker({ state, index }: { state: MockStep["state"]; index: number }) {
   )
 }
 
-type Props = { steps: ReadonlyArray<MockStep>; hint?: { text: string; command: string } }
+type Props = { steps: ReadonlyArray<Step>; hint?: { text: string; command: string } }
 
 /** Six steps ticked off by GitHub events; the current one is accent, a red Tests step is danger. */
 export function ProgressSteps({ steps, hint }: Props) {

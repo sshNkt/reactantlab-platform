@@ -1,5 +1,5 @@
 import { appCopy, dashboardCopy } from "@/lib/copy"
-import { pickNextStep, type NextStepKey, type RunStage } from "@/lib/dashboard/next-step"
+import { pickNextStep, type NextStep, type NextStepInput } from "@/lib/dashboard/next-step"
 import type { RunView } from "@/lib/projects/start-project"
 import { repoUrlOf } from "@/lib/projects/repo-url"
 import { LinkButton } from "@/components/dashboard/shared/link-button"
@@ -8,12 +8,12 @@ import { StartProjectButton } from "@/app/app/start-project-button"
 
 const { nextStep } = dashboardCopy
 
-type Props = { accessStatus: string; run: RunView | null; stage?: RunStage }
+type Props = { accessStatus: string; run: RunView | null; progress?: NextStepInput["progress"] }
 
 type View = { lines: ReadonlyArray<string>; action: React.ReactNode }
 
-function view(key: NextStepKey, repoUrl: string | null): View {
-  switch (key) {
+function view(step: NextStep, repoUrl: string | null): View {
+  switch (step.key) {
     case "waiting":
       return { lines: [nextStep.waiting], action: null }
     case "start":
@@ -29,24 +29,18 @@ function view(key: NextStepKey, repoUrl: string | null): View {
       }
     case "resend-invite":
       return { lines: [appCopy.resendHint], action: <ResendInviteButton /> }
-    case "standup":
-      return { lines: [nextStep.standup], action: <LinkButton href="/app/standup">{nextStep.joinStandup}</LinkButton> }
     case "open-ticket":
-      return { lines: [nextStep.continueTicket], action: <LinkButton href="/app/ticket">{nextStep.openTicket}</LinkButton> }
-    case "see-results":
-      return { lines: [nextStep.testsFailed], action: <LinkButton href="/app/ticket">{nextStep.seeResults}</LinkButton> }
-    case "merge":
       return {
-        lines: [nextStep.approved],
-        // Mock PR number until the PR is real.
-        action: repoUrl ? (
-          <LinkButton href={`${repoUrl}/pull/3`} external>
-            {nextStep.mergeOnGithub}
-          </LinkButton>
-        ) : null,
+        lines: [nextStep.continueTicket(step.code)],
+        action: <LinkButton href={`/app/ticket?ticket=${step.code}`}>{nextStep.openTicket}</LinkButton>,
+      }
+    case "see-results":
+      return {
+        lines: [nextStep.testsFailed(step.failed, step.total)],
+        action: <LinkButton href={`/app/ticket?ticket=${step.code}`}>{nextStep.seeResults}</LinkButton>,
       }
     case "retro":
-      return { lines: [nextStep.sprintDone], action: <LinkButton href="/app/retro">{nextStep.openRetro}</LinkButton> }
+      return { lines: [nextStep.sprintDone(step.sprint)], action: <LinkButton href="/app/retro">{nextStep.openRetro}</LinkButton> }
     case "done":
       return {
         lines: [nextStep.allDone],
@@ -56,13 +50,15 @@ function view(key: NextStepKey, repoUrl: string | null): View {
           </LinkButton>
         ) : null,
       }
+    case "none":
+      return { lines: [], action: null }
   }
 }
 
-/** Home "Next step" block: always at most one button. States 1-4 use real data, 5-10 the mock stage. */
-export function NextStepCard({ accessStatus, run, stage }: Props) {
-  const key = pickNextStep({ accessStatus, inviteStatus: run?.invite_status ?? null, stage })
-  const { lines, action } = view(key, repoUrlOf(run))
+/** Home "Next step" block: always at most one button. States 5 (standup) and 8 (approved) do not occur yet. */
+export function NextStepCard({ accessStatus, run, progress }: Props) {
+  const step = pickNextStep({ accessStatus, inviteStatus: run?.invite_status ?? null, progress })
+  const { lines, action } = view(step, repoUrlOf(run))
   return (
     <section aria-labelledby="next-step-title" className="flex flex-col gap-4 rounded-md border border-border bg-surface p-4">
       <h2 id="next-step-title" className="text-h3 text-ink">

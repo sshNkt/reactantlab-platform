@@ -8,6 +8,7 @@ import { createSupabaseStartStore } from "@/lib/projects/store"
 import { startProject } from "@/lib/projects/start-project"
 import { ensureTicketRuns } from "@/lib/tickets/start"
 import { createSupabaseTicketStore } from "@/lib/tickets/supabase-store"
+import { isTicketCode, recordRead } from "@/lib/tickets/read"
 import { resendInvite } from "@/lib/projects/resend-invite"
 
 export type StartProjectState = { status: "idle" } | { status: "error" } | { status: "done" }
@@ -56,4 +57,24 @@ export async function resendInviteAction(): Promise<StartProjectState> {
   }
   revalidatePath("/app")
   return { status: "done" }
+}
+
+/**
+ * Step Read: the ticket page was opened. Called from a client effect (an RSC render must not write).
+ * Input is checked (ticket code shape); the user comes from the session; the write is a single conditional update.
+ * No revalidation: the page already treats an open ticket as read, nothing on it changes.
+ * https://nextjs.org/docs/app/getting-started/mutating-data#useeffect
+ */
+export async function markTicketReadAction(code: string): Promise<void> {
+  if (!isTicketCode(code)) return
+  const supabase = await createClient()
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+  if (!user) return
+  try {
+    await recordRead(user.id, code)
+  } catch (error) {
+    console.error("mark ticket read failed:", error instanceof Error ? error.message.split("\n")[0] : "unknown")
+  }
 }

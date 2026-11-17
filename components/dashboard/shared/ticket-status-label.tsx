@@ -1,6 +1,6 @@
 import { CircleCheck, CircleDashed, CircleDot, LoaderCircle } from "lucide-react"
 import { dashboardCopy } from "@/lib/copy"
-import type { TicketStatus } from "@/lib/mock"
+import type { UiStatus as TicketStatus } from "@/lib/dashboard/ticket-view"
 import { cn } from "@/lib/utils"
 
 const VIEW = {

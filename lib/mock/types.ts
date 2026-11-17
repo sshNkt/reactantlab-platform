@@ -1,31 +1,5 @@
 // Types of the dashboard test data. Real data replaces the mocks screen by screen.
 export type PersonaKey = "ana" | "kai" | "noor"
-export type TicketStatus = "todo" | "in-progress" | "in-review" | "done"
-export type TicketType = "bug-fix" | "feature" | "code-review"
-export type TestsState = "passed" | "failed" | "running"
-
-export type MockTicket = {
-  code: string
-  title: string
-  type: TicketType
-  status: TicketStatus
-  /** Test state of the PR; null while there is no PR. */
-  tests: TestsState | null
-  /** Code of the ticket that has to be merged first; set while the ticket is locked. */
-  opensAfter: string | null
-}
-
-export type MockSprint = { number: number; day: number }
-
-export type FeedEvent = { id: string; text: string; href: string; at: string }
-
-export type StepState = "done" | "current" | "failed" | "todo"
-export type StepKey = "read" | "branch" | "push" | "pr" | "tests" | "merge"
-export type MockStep = { key: StepKey; state: StepState }
-
-export type CriterionResult = "not-run" | "passed" | "failed"
-export type MockCriterion = { text: string; result: CriterionResult; detail?: string }
-export type MockTestRun = { time: string; attempt: number; logsHref: string }
 
 export type RubricKey = "edgeCases" | "structure" | "readability" | "robustness" | "fitsCodebase"
 export type RubricLevel = "good" | "improve" | "attention"
@@ -38,18 +12,11 @@ export type MockReview = {
   block?: { explanation: string }
 }
 
+/** Test data kept for the parts of the ticket screen that are not real yet: Ana's review, the AI tip and the chat with Kai. */
 export type MockTicketDetail = {
-  ticket: MockTicket
-  steps: ReadonlyArray<MockStep>
-  description: string
-  specLink: string
-  criteria: ReadonlyArray<MockCriterion>
-  testRun: MockTestRun
-  pr: { number: number; href: string; branch: string }
   review: MockReview
   earlierReviews: ReadonlyArray<MockReview>
   aiTip: string
-  commands: ReadonlyArray<{ id: string; command: string }>
   chat: { messagesLeft: number; messages: ReadonlyArray<{ persona: PersonaKey; text: string }> }
 }
 

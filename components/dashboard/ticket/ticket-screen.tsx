@@ -1,40 +1,89 @@
 import type { MockTicketDetail } from "@/lib/mock"
 import { dashboardCopy } from "@/lib/copy"
+import { criteriaRows, noticeOf } from "@/lib/dashboard/criteria-view"
+import type { TicketItem } from "@/lib/dashboard/load-sprint"
+import { currentReport, currentStepKey, isHardBlock, stepsOf, testsStateOf, typeKeyOf, uiStatusOf } from "@/lib/dashboard/ticket-view"
+import { repoUrlFromName } from "@/lib/projects/repo-url"
 import { AiTip } from "./ai-tip"
 import { AskKaiDialog } from "./ask-kai-dialog"
 import { Commands } from "./commands"
 import { Criteria } from "./criteria"
 import { KaiChat } from "./kai-chat"
+import { MarkRead } from "./mark-read"
 import { PrBlock } from "./pr-block"
 import { ProgressSteps } from "./progress-steps"
 import { ReviewSection } from "./review-section"
 import { TicketHeader } from "./ticket-header"
 
+type Props = {
+  ticket: TicketItem
+  /** Code of the previous ticket while this one is locked. */
+  opensAfter: string | null
+  /** `owner/name` of the user's repository. */
+  repo: string | null
+  /** Review of Ana, AI tip and chat with Kai stay test data until those features are real. */
+  stub: MockTicketDetail
+}
+
 /** Ticket screen: wide left column, sticky right column (AI tip, Commands, chat). One column on mobile. */
-export function TicketScreen({ detail, codespaceHref }: { detail: MockTicketDetail; codespaceHref: string }) {
-  const current = detail.steps.find((step) => step.state === "current" || step.state === "failed")
-  const checkout = detail.commands.find((item) => item.id === "checkout")
-  // Only the Branch step has a hint text so far (ТЗ).
+export function TicketScreen({ ticket, opensAfter, repo, stub }: Props) {
+  const locked = ticket.status === "locked"
+  const repoUrl = repoUrlFromName(repo)
+  const report = currentReport(ticket)
+  const steps = stepsOf(ticket, !locked)
   const hint =
-    current?.key === "branch" && checkout ? { text: dashboardCopy.ticket.branchHint, command: checkout.command } : undefined
-  const chat = <KaiChat chat={detail.chat} />
+    currentStepKey(steps) === "branch"
+      ? { text: dashboardCopy.ticket.branchHint, command: `git checkout -b ${ticket.branchName}` }
+      : undefined // Only the Branch step has a hint text so far (ТЗ).
+
+  const commands = [
+    ...(repoUrl ? [{ id: "clone", command: `git clone ${repoUrl}.git` }] : []),
+    { id: "checkout", command: `git checkout -b ${ticket.branchName}` },
+    { id: "push", command: `git push -u origin ${ticket.branchName}` },
+  ]
+  const notice = noticeOf(report, ticket.code)
+  const summary =
+    report && !notice ? { passed: report.passed, total: report.total, completedAt: report.run.completed_at, attempt: ticket.attempts } : null
+  const logsHref = report?.run.url && /^https:\/\//.test(report.run.url) ? report.run.url : null
+  const chat = <KaiChat chat={stub.chat} />
+
   return (
     <div className="flex flex-col gap-8 pb-16 lg:flex-row lg:pb-0">
+      {!locked && ticket.read_at === null ? <MarkRead code={ticket.code} /> : null}
       <div className="flex min-w-0 max-w-ticket flex-1 flex-col gap-6">
-        <TicketHeader ticket={detail.ticket} />
-        <ProgressSteps steps={detail.steps} hint={hint} />
+        <TicketHeader ticket={{ code: ticket.code, title: ticket.title, type: typeKeyOf(ticket.type), status: uiStatusOf(ticket.status) }} />
+        {locked ? (
+          opensAfter ? (
+            <p className="text-body-sm text-ink-muted">
+              {dashboardCopy.board.opensAfter} {opensAfter}
+            </p>
+          ) : null
+        ) : (
+          <ProgressSteps steps={steps} hint={hint} />
+        )}
         <Criteria
-          description={detail.description}
-          specLink={detail.specLink}
-          criteria={detail.criteria}
-          run={detail.testRun}
+          description={ticket.description}
+          criteria={criteriaRows(ticket.criteria, report)}
+          summary={summary}
+          notice={notice}
+          logsHref={logsHref}
         />
-        <PrBlock pr={detail.pr} tests={detail.ticket.tests} />
-        <ReviewSection review={detail.review} earlier={detail.earlierReviews} />
+        {ticket.pr_number !== null ? (
+          <>
+            <PrBlock
+              number={ticket.pr_number}
+              href={repoUrl ? `${repoUrl}/pull/${ticket.pr_number}` : null}
+              branch={ticket.branch ?? ticket.branchName}
+              tests={testsStateOf(ticket)}
+              testsHard={isHardBlock(report)}
+            />
+            <ReviewSection review={stub.review} earlier={stub.earlierReviews} />
+          </>
+        ) : null}
       </div>
       <aside className="flex w-full flex-col gap-4 lg:sticky lg:top-20 lg:w-80 lg:shrink-0 lg:self-start">
-        <AiTip text={detail.aiTip} />
-        <Commands commands={detail.commands} codespaceHref={codespaceHref} />
+        <AiTip text={stub.aiTip} />
+        <Commands commands={commands} codespaceHref={repoUrl} />
         <div className="hidden lg:block">{chat}</div>
       </aside>
       <AskKaiDialog>{chat}</AskKaiDialog>

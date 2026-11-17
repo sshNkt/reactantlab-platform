@@ -31,6 +31,8 @@ export type TicketRun = {
   pr_number: number | null
   head_sha: string | null
   branch: string | null
+  /** Step Read: the ticket page was opened (set by the screen, not by GitHub events). */
+  read_at: string | null
   branch_pushed_at: string | null
   pushed_at: string | null
   attempts: number

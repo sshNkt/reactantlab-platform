@@ -1,11 +1,25 @@
 import { getDashboardSession } from "@/lib/dashboard/session"
-import { mockRepo, mockTicketDetail } from "@/lib/mock"
+import { currentTicket, loadSprintView, reconcileForScreen } from "@/lib/dashboard/load-sprint"
+import { mockTicketDetail } from "@/lib/mock"
 import { TicketScreen } from "@/components/dashboard/ticket/ticket-screen"
+import { PageTitle } from "@/components/dashboard/shared/page-title"
+import { dashboardCopy } from "@/lib/copy"
 
-export default async function TicketPage() {
+type Props = { searchParams: Promise<{ ticket?: string | string[] }> }
+
+/** `/app/ticket` shows the current ticket; `/app/ticket?ticket=SLOT-102` a given one of the user's sprint (unknown code -> current). */
+export default async function TicketPage({ searchParams }: Props) {
   const session = await getDashboardSession()
-  const detail = mockTicketDetail(session.login)
-  // Placeholder: the repository page until the Codespace link is wired to the real repo.
-  const codespaceHref = `https://github.com/${mockRepo(session.login)}`
-  return <TicketScreen detail={detail} codespaceHref={codespaceHref} />
+  const { ticket: requested } = await searchParams
+  await reconcileForScreen(session.userId)
+  const view = await loadSprintView(session.userId)
+  const code = typeof requested === "string" ? requested : null
+  const ticket = view ? (view.tickets.find((t) => t.code === code) ?? currentTicket(view.tickets)) : null
+  if (!view || !ticket) {
+    // No project or no tickets yet: nothing to show on this screen beyond its title.
+    return <PageTitle>{dashboardCopy.nav.ticket}</PageTitle>
+  }
+  const index = view.tickets.indexOf(ticket)
+  const opensAfter = ticket.status === "locked" ? (view.tickets[index - 1]?.code ?? null) : null
+  return <TicketScreen ticket={ticket} opensAfter={opensAfter} repo={view.run.repo} stub={mockTicketDetail()} />
 }

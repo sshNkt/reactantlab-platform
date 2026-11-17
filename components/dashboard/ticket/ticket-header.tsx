@@ -1,9 +1,9 @@
 import { dashboardCopy } from "@/lib/copy"
-import type { MockTicket } from "@/lib/mock"
+import type { TicketTypeKey, UiStatus } from "@/lib/dashboard/ticket-view"
 import { TicketStatusLabel } from "@/components/dashboard/shared/ticket-status-label"
 import { PageTitle } from "@/components/dashboard/shared/page-title"
 
-export function TicketHeader({ ticket }: { ticket: MockTicket }) {
+export function TicketHeader({ ticket }: { ticket: { code: string; title: string; type: TicketTypeKey; status: UiStatus } }) {
   return (
     <header className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">

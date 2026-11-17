@@ -1,32 +1,12 @@
 import { copy } from "@/lib/copy"
-import { mockRepo, mockTickets, MOCK_NOW } from "./project"
+import { MOCK_NOW } from "./project"
 import type { MockTicketDetail } from "./types"
 
 const minutesAgo = (minutes: number) => new Date(MOCK_NOW.getTime() - minutes * 60_000).toISOString()
 
-/** SLOT-102 in the "tests failed, changes requested" state. Texts: ТЗ "Тестовые данные" and the landing. */
-export function mockTicketDetail(login: string): MockTicketDetail {
-  const repo = mockRepo(login)
-  const branch = "slot-102-free-slots"
+/** Test data for the review of Ana, the AI tip and the chat with Kai (not real yet). Texts: ТЗ "Тестовые данные" and the landing. */
+export function mockTicketDetail(): MockTicketDetail {
   return {
-    ticket: mockTickets[1],
-    steps: [
-      { key: "read", state: "done" },
-      { key: "branch", state: "done" },
-      { key: "push", state: "done" },
-      { key: "pr", state: "done" },
-      { key: "tests", state: "failed" },
-      { key: "merge", state: "todo" },
-    ],
-    description: copy.how.ticketDescription,
-    specLink: copy.how.ticketSpec,
-    criteria: [
-      { text: copy.how.ticketCriteria[0], result: "passed" },
-      { text: copy.how.ticketCriteria[1], result: "passed" },
-      { text: copy.how.ticketCriteria[2], result: "failed", detail: "expected 9 slots, got 10" },
-    ],
-    testRun: { time: "14:32", attempt: 2, logsHref: `https://github.com/${repo}/actions` },
-    pr: { number: 3, href: `https://github.com/${repo}/pull/3`, branch },
     review: {
       status: "changes-requested",
       at: minutesAgo(35),
@@ -54,11 +34,6 @@ export function mockTicketDetail(login: string): MockTicketDetail {
       },
     ],
     aiTip: "Paste the spec section into your assistant first, then ask for the edge cases before any code.",
-    commands: [
-      { id: "clone", command: `git clone https://github.com/${repo}.git` },
-      { id: "checkout", command: `git checkout -b ${branch}` },
-      { id: "push", command: `git push -u origin ${branch}` },
-    ],
     chat: {
       messagesLeft: 12,
       messages: [{ persona: "kai", text: copy.features.illustrations.kai }],

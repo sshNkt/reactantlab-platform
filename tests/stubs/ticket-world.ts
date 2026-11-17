@@ -44,7 +44,7 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[] } = {})
         const id = `tr${++seq}`
         ticketRuns.set(id, {
           id, user_id: r.user_id, sprint_run_id: r.sprint_run_id, ticket_id: r.ticket_id, code: t.code, position: t.position,
-          status: r.status, pr_number: null, head_sha: null, branch: null, branch_pushed_at: null, pushed_at: null, attempts: 0,
+          status: r.status, pr_number: null, head_sha: null, branch: null, read_at: null, branch_pushed_at: null, pushed_at: null, attempts: 0,
           last_run_id: null, last_run_attempt: null, started_at: r.started_at, merged_at: null, tests_result: null,
         })
       }
