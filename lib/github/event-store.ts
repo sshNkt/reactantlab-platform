@@ -2,33 +2,34 @@ import "server-only"
 import { createAdminClient } from "@/lib/supabase/admin"
 import type { EventStore } from "./events"
 
-const UNIQUE_VIOLATION = "23505"
-
 export function createSupabaseEventStore(db = createAdminClient()): EventStore {
   return {
-    async insertEvent(e) {
-      const { error } = await db.from("github_events").insert({
-        delivery_id: e.delivery_id,
-        event: e.event,
-        action: e.action,
-        repo: e.repo,
-        payload: e.payload,
+    async claimEvent(e, leaseSeconds) {
+      const { data, error } = await db.rpc("claim_github_event", {
+        p_delivery_id: e.delivery_id,
+        p_event: e.event,
+        p_action: e.action,
+        p_repo: e.repo,
+        p_payload: e.payload,
+        p_lease_seconds: leaseSeconds,
       })
-      if (!error) return { duplicate: false }
-      if (error.code !== UNIQUE_VIOLATION) throw new Error(`github_events insert: ${error.message}`)
-      const { data, error: selectError } = await db
-        .from("github_events")
-        .select("processed_at")
-        .eq("delivery_id", e.delivery_id)
-        .maybeSingle()
-      if (selectError) throw new Error(`github_events select: ${selectError.message}`)
-      return { duplicate: true, processed: Boolean(data?.processed_at) }
+      if (error) throw new Error(`claim_github_event: ${error.message}`)
+      const r = data as { status?: unknown; token?: unknown } | null
+      if (r?.status === "claimed" && typeof r.token === "string") return { status: "claimed", token: r.token }
+      if (r?.status === "processed") return { status: "processed" }
+      if (r?.status === "in_progress") return { status: "in_progress" }
+      throw new Error("claim_github_event: unexpected result")
     },
-    async markProcessed(deliveryId) {
+    async releaseClaim(deliveryId, token) {
+      const { error } = await db.from("github_events").update({ claimed_at: null, claim_token: null }).eq("delivery_id", deliveryId).eq("claim_token", token).is("processed_at", null)
+      if (error) throw new Error(`github_events release: ${error.message}`)
+    },
+    async markProcessed(deliveryId, token) {
       const { error } = await db
         .from("github_events")
         .update({ processed_at: new Date().toISOString() })
         .eq("delivery_id", deliveryId)
+        .eq("claim_token", token)
       if (error) throw new Error(`github_events update: ${error.message}`)
     },
     async findRunsByRepoId(repoId) {

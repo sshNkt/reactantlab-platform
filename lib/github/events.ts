@@ -8,10 +8,19 @@ export type StoredEvent = {
   payload: unknown
 }
 
+export type ClaimResult = { status: "claimed"; token: string } | { status: "processed" } | { status: "in_progress" }
+
 export type EventStore = {
-  /** Insert on unique delivery_id. `duplicate` carries whether the first delivery was fully processed. */
-  insertEvent(e: StoredEvent): Promise<{ duplicate: false } | { duplicate: true; processed: boolean }>
-  markProcessed(deliveryId: string): Promise<void>
+  /**
+   * Atomic claim of a delivery (one DB statement): `claimed` means the caller must process it (new row, or an
+   * unfinished row whose claim is free or older than `leaseSeconds`) and carries the token of this claim;
+   * `processed` - finished earlier; `in_progress` - another handler holds a fresh claim. Time comes from the database.
+   */
+  claimEvent(e: StoredEvent, leaseSeconds: number): Promise<ClaimResult>
+  /** Frees the claim after a failed handler, only if the row is still claimed with this token. */
+  releaseClaim(deliveryId: string, token: string): Promise<void>
+  /** Marks the delivery processed, only if the row is still claimed with this token. */
+  markProcessed(deliveryId: string, token: string): Promise<void>
   /** Runs that use this GitHub repository id (one user; later one row per sprint). */
   findRunsByRepoId(repoId: number): Promise<{ id: string; user_id: string }[]>
   getGithubId(userId: string): Promise<number | null>
@@ -53,11 +62,14 @@ async function processEvent(store: EventStore, event: string, action: string | n
   // pull_request opened / closed (merged), pull_request_review, workflow_run: recorded only for now.
 }
 
+/** How long a claim blocks other handlers of the same delivery before it counts as abandoned. */
+export const CLAIM_TIMEOUT_SECONDS = 5 * 60
+
 export type WebhookDeps = { secret: string | undefined; store: () => EventStore }
 
 /**
- * Receiver: size cap while streaming -> signature over raw bytes -> dedup by delivery id via the
- * github_events unique key -> process -> processed_at. Only event names and delivery ids are logged.
+ * Receiver: size cap while streaming -> signature over raw bytes -> atomic claim of the delivery id
+ * (claim_github_event) -> process -> processed_at. Only event names and delivery ids are logged.
  */
 export async function handleWebhook(request: Request, deps: WebhookDeps): Promise<Response> {
   if (!deps.secret) {
@@ -95,25 +107,25 @@ export async function handleWebhook(request: Request, deps: WebhookDeps): Promis
   try {
     const store = deps.store()
     // The signature was checked on the original bytes above; the stored copy has U+0000 removed.
-    // TODO: a parallel redelivery of the same id can run the handler twice while the first is still
-    // running (processed_at is not set yet). Handlers are idempotent, so this is harmless; claim the row
-    // (e.g. a processing lease column) if a handler ever stops being idempotent.
     // TODO: rate limiting of this endpoint and of the server actions is not done; add before opening beyond the beta.
-    const inserted = await store.insertEvent({
-      delivery_id: deliveryId,
-      event,
-      action,
-      repo,
-      payload: stripNulls(payload),
-    })
-    // Same delivery id again (GitHub redelivery keeps it): skip only if the first one finished.
-    // If it crashed before processed_at, the redelivery runs the handler again (handlers are idempotent).
-    if (inserted.duplicate && inserted.processed) {
-      console.info(`[github-webhook] duplicate ignored event=${event} delivery=${deliveryId}`)
-      return json({ ok: true, duplicate: true })
+    const claim = await store.claimEvent(
+      { delivery_id: deliveryId, event, action, repo, payload: stripNulls(payload) },
+      CLAIM_TIMEOUT_SECONDS,
+    )
+    // Not claimed: finished earlier, or another handler is working on it. Both answer 2xx so GitHub does not retry.
+    if (claim.status !== "claimed") {
+      console.info(`[github-webhook] duplicate ignored event=${event} delivery=${deliveryId} state=${claim.status}`)
+      return claim.status === "processed" ? json({ ok: true, duplicate: true }) : json({ ok: true, duplicate: true, in_progress: true })
     }
-    await processEvent(store, event, action, payload)
-    await store.markProcessed(deliveryId)
+    try {
+      await processEvent(store, event, action, payload)
+      await store.markProcessed(deliveryId, claim.token)
+    } catch (error) {
+      await store.releaseClaim(deliveryId, claim.token).catch(() => {
+        console.error(`[github-webhook] release failed event=${event} delivery=${deliveryId}`)
+      })
+      throw error
+    }
     const handled = (HANDLED_EVENTS as readonly string[]).includes(event)
     console.info(`[github-webhook] event=${event} action=${action ?? "-"} delivery=${deliveryId} handled=${handled}`)
     return json({ ok: true, handled })
