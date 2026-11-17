@@ -60,6 +60,12 @@ export type StartDeps = {
   org: string
   waitForMain?: typeof waitForBranch
   randomSuffix?: () => string
+  /**
+   * Creates the ticket runs of the sprint run (first ticket open, the rest locked) and the "Sprint N started" feed line.
+   * Idempotent, so it also runs for a run that was set up earlier (catch-up). A failure here does not fail the start:
+   * the loop creates missing ticket runs again when the first event or screen needs them.
+   */
+  ensureTicketRuns?: (runId: string) => Promise<void>
 }
 
 const GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/
@@ -116,6 +122,14 @@ async function reserve(deps: StartDeps, gh: InstallationClient, userId: string, 
   return null
 }
 
+async function prepareTickets(deps: StartDeps, runId: string): Promise<void> {
+  try {
+    await deps.ensureTicketRuns?.(runId)
+  } catch (error) {
+    console.error(`start project: ticket runs not created: ${safeError(error)}`)
+  }
+}
+
 /**
  * Order: validate -> finished run? return it -> reserve a name (run row, repo_id null) -> create the repo
  * from the template -> wait for main -> protect main -> invite -> store repo_id + invite status (completes
@@ -141,7 +155,10 @@ export async function startProject(userId: string, deps: StartDeps): Promise<Sta
 
     let run = await store.findRun(userId, sprint.id)
     const done = run ? toRunView(run) : null
-    if (done) return { ok: true, run: done, created: false }
+    if (done) {
+      await prepareTickets(deps, done.id)
+      return { ok: true, run: done, created: false }
+    }
 
     const gh = await deps.getGh()
     if (!run) {
@@ -151,7 +168,10 @@ export async function startProject(userId: string, deps: StartDeps): Promise<Sta
         return { ok: false, reason: "failed" }
       }
       const finished = toRunView(run)
-      if (finished) return { ok: true, run: finished, created: false }
+      if (finished) {
+        await prepareTickets(deps, finished.id)
+        return { ok: true, run: finished, created: false }
+      }
     }
 
     const parts = run.repo ? splitRepo(run.repo) : null
@@ -193,6 +213,7 @@ export async function startProject(userId: string, deps: StartDeps): Promise<Sta
       invite_status,
       invited_at: new Date().toISOString(),
     })
+    await prepareTickets(deps, completed.id)
     return { ok: true, run: completed, created }
   } catch (error) {
     console.error(`start project failed: ${safeError(error)}`)

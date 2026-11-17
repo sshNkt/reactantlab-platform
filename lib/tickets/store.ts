@@ -1,0 +1,56 @@
+import type {
+  ApplyTestRunInput,
+  ApplyTestRunOutcome,
+  NewActivity,
+  SprintRunCtx,
+  SprintTicket,
+  TicketRun,
+} from "./types"
+
+/**
+ * Persistence of the ticket loop. Every method that changes a row is one atomic, conditional statement
+ * (`update ... where <precondition> returning`): the boolean result says whether this call made the change,
+ * so a repeated or concurrent event does nothing the second time. Implementation: ./supabase-store.ts.
+ */
+export type TicketStore = {
+  /** Active (not completed) run on this GitHub repository; with two sprints in one repo, the lower sprint position. */
+  findActiveSprintRun(repoId: number): Promise<SprintRunCtx | null>
+  findActiveSprintRunForUser(userId: string): Promise<SprintRunCtx | null>
+  getSprintRun(id: string): Promise<SprintRunCtx | null>
+  listSprintTickets(sprintId: string): Promise<SprintTicket[]>
+  /** Ordered by ticket position. */
+  listTicketRuns(sprintRunId: string): Promise<TicketRun[]>
+  /** Insert, ignoring rows that exist already (unique sprint_run_id + ticket_id). */
+  insertTicketRuns(rows: { user_id: string; sprint_run_id: string; ticket_id: string; status: "open" | "locked"; started_at: string | null }[]): Promise<void>
+
+  /** Sets branch + branch_pushed_at only if no branch was recorded yet. True = first time. */
+  recordBranch(ticketRunId: string, branch: string, at: string): Promise<boolean>
+  /** Last push with commits wins (older timestamps do not overwrite newer ones). */
+  recordPush(ticketRunId: string, at: string): Promise<void>
+  /** open -> in_progress. */
+  markInProgress(ticketRunId: string): Promise<void>
+  /** Binds the PR and its head. Only while the ticket is working and has no other PR. False = not linked. */
+  linkPr(ticketRunId: string, pr: number, headSha: string): Promise<boolean>
+  /** in_review -> in_progress (a new commit made the last report outdated). */
+  demoteFromReview(ticketRunId: string): Promise<void>
+  /** PR closed without merge: pr_number and head_sha cleared, status in_progress. Only if the ticket still has this PR and is not done. */
+  unlinkPr(ticketRunId: string, pr: number): Promise<boolean>
+  /**
+   * Counts one grade run: tests_result, attempts + 1, last_run_*, status. Atomic with the checks: head_sha equals
+   * `headSha`, the status is working, and (runId, attempt) is newer than the last counted run.
+   */
+  applyTestRun(ticketRunId: string, input: ApplyTestRunInput): Promise<ApplyTestRunOutcome>
+
+  /** status <> done -> done, merged_at. True = this call closed the ticket. */
+  markDone(ticketRunId: string, mergedAt: string): Promise<boolean>
+  /** locked -> open, started_at. True = this call opened it. */
+  openTicket(ticketRunId: string, at: string): Promise<boolean>
+  /** current_day = day only if it is lower now. */
+  raiseDay(sprintRunId: string, day: number): Promise<void>
+  /** completed_at where it is null. True = this call completed the sprint. */
+  completeSprint(sprintRunId: string, at: string): Promise<boolean>
+  /** Throttle: reconciled_at = now where it is null or older than `seconds`. True = the caller may reconcile. */
+  claimReconcile(sprintRunId: string, seconds: number, now: Date): Promise<boolean>
+  /** Insert ignoring a repeated dedupe_key. True = a row was added. */
+  addActivity(activity: NewActivity): Promise<boolean>
+}

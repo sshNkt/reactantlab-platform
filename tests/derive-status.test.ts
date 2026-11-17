@@ -33,6 +33,17 @@ describe("deriveStatus on fixtures", () => {
   it("ignores the status field of the report", () => {
     expect(deriveStatus({ ...load("failed.json"), status: "passed" } as GradeReportLike)).toEqual({ status: "failed" })
   })
+  it("failed only in a past suite while the current suite passed is failed", () => {
+    const report = load("passed.json")
+    const criteria = [...report.criteria, { suite: "SLOT-101", status: "failed" as const }]
+    expect(report.criteria.some((c) => c.suite === report.ticket && c.status === "passed")).toBe(true)
+    expect(deriveStatus({ ...report, criteria })).toEqual({ status: "failed" })
+  })
+  it("an error from the reference wins over the criteria", () => {
+    const report = load("passed.json")
+    const error = { kind: "internal" as const, message: "x" }
+    expect(deriveStatus({ ...report, error })).toEqual({ status: "error", kind: "internal" })
+  })
   it("no criteria at all is no_tests", () => {
     expect(deriveStatus({ ticket: "SLOT-101", error: null, criteria: [] })).toEqual({ status: "error", kind: "no_tests" })
   })

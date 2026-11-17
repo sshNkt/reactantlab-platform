@@ -35,7 +35,9 @@ export function claimRows() {
     },
     markProcessed: async (id, token) => {
       const row = rows.get(id)
-      if (row && row.token === token) row.processed = true
+      if (!row || row.token !== token) return false
+      row.processed = true
+      return true
     },
   }
   return { rows, clock, methods }

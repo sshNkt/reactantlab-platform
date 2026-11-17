@@ -3,10 +3,12 @@ export type GradeCriterion = { suite: string; status: "passed" | "failed" | "ski
 export type GradeErrorKind = "build_failed" | "server_failed" | "unknown_ticket" | "internal" | "no_tests"
 export type GradeReportLike = {
   ticket: string | null
-  error: { kind: string; message: string } | null
+  error: { kind: GradeErrorKind; message: string } | null
   criteria: readonly GradeCriterion[]
 }
-export type DerivedStatus = { status: "passed" | "failed" } | { status: "error"; kind: string }
+/** `no_report` is known only to the platform (no artifact or an invalid report); the reference never writes it. */
+export type DerivedErrorKind = GradeErrorKind | "no_report"
+export type DerivedStatus = { status: "passed" | "failed" } | { status: "error"; kind: DerivedErrorKind }
 
 /** The suite of the current ticket; without a ticket only the scaffold is checked. */
 export const SCAFFOLD_SUITE = "scaffold"

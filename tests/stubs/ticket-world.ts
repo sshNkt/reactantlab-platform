@@ -1,0 +1,199 @@
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
+import { zipSync, strToU8 } from "fflate"
+import { vi } from "vitest"
+import { isRunCounted } from "@/lib/tickets/counted"
+import type { TicketDeps } from "@/lib/tickets/deps"
+import type { GradeGithub, GradeRunInfo, PullInfo } from "@/lib/tickets/github"
+import { ensureTicketRuns } from "@/lib/tickets/start"
+import type { TicketStore } from "@/lib/tickets/store"
+import { WORKING_STATUSES, type NewActivity, type SprintRunCtx, type SprintTicket, type TicketRun } from "@/lib/tickets/types"
+
+export const REPO_ID = 900
+export const REPO = "org/slotly-octo"
+export const HEAD = "77e6186a1b2c3d4e5f60718293a4b5c6d7e8f901"
+
+/** In-memory model of the ticket tables. Each method body is synchronous, so it is atomic like one SQL statement. */
+export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[] } = {}) {
+  const sprintRuns = new Map<string, SprintRunCtx>()
+  const ticketRuns = new Map<string, TicketRun>()
+  const activity: (NewActivity & { id: number })[] = []
+  const reconciledAt = new Map<string, number>()
+  const sprintTickets: Record<string, SprintTicket[]> = {
+    s1: [101, 102, 103].map((n, i) => ({ id: `t${n}`, code: `SLOT-${n}`, position: i + 1 })),
+    s2: [201, 202].map((n, i) => ({ id: `t${n}`, code: `SLOT-${n}`, position: i + 1 })),
+  }
+  const defaults: SprintRunCtx = { id: "sr1", user_id: "u1", sprint_id: "s1", sprint_position: 1, repo: REPO, repo_id: REPO_ID, current_day: 1, completed_at: null }
+  for (const r of opts.runs ?? [{}]) sprintRuns.set((r.id ?? defaults.id), { ...defaults, ...r })
+  let seq = 0
+
+  const codeOf = (ticketId: string) => Object.values(sprintTickets).flat().find((t) => t.id === ticketId)!
+  const sorted = (runId: string) => [...ticketRuns.values()].filter((t) => t.sprint_run_id === runId).sort((a, b) => a.position - b.position)
+  const active = (list: SprintRunCtx[]) => list.filter((r) => r.completed_at === null).sort((a, b) => a.sprint_position - b.sprint_position)[0] ?? null
+
+  const store: TicketStore = {
+    findActiveSprintRun: async (repoId) => active([...sprintRuns.values()].filter((r) => r.repo_id === repoId)),
+    findActiveSprintRunForUser: async (userId) => active([...sprintRuns.values()].filter((r) => r.user_id === userId && r.repo_id !== null)),
+    getSprintRun: async (id) => sprintRuns.get(id) ?? null,
+    listSprintTickets: async (sprintId) => sprintTickets[sprintId] ?? [],
+    listTicketRuns: async (runId) => sorted(runId).map((t) => ({ ...t })),
+    insertTicketRuns: async (rows) => {
+      for (const r of rows) {
+        if ([...ticketRuns.values()].some((t) => t.sprint_run_id === r.sprint_run_id && t.ticket_id === r.ticket_id)) continue
+        const t = codeOf(r.ticket_id)
+        const id = `tr${++seq}`
+        ticketRuns.set(id, {
+          id, user_id: r.user_id, sprint_run_id: r.sprint_run_id, ticket_id: r.ticket_id, code: t.code, position: t.position,
+          status: r.status, pr_number: null, head_sha: null, branch: null, branch_pushed_at: null, pushed_at: null, attempts: 0,
+          last_run_id: null, last_run_attempt: null, started_at: r.started_at, merged_at: null, tests_result: null,
+        })
+      }
+    },
+    recordBranch: async (id, branch, at) => {
+      const t = ticketRuns.get(id)
+      if (!t || t.branch_pushed_at !== null) return false
+      t.branch = branch
+      t.branch_pushed_at = at
+      return true
+    },
+    recordPush: async (id, at) => {
+      const t = ticketRuns.get(id)
+      if (t && (t.pushed_at === null || t.pushed_at < at)) t.pushed_at = at
+    },
+    markInProgress: async (id) => {
+      const t = ticketRuns.get(id)
+      if (t?.status === "open") t.status = "in_progress"
+    },
+    linkPr: async (id, pr, headSha) => {
+      const t = ticketRuns.get(id)
+      if (!t || !WORKING_STATUSES.includes(t.status) || (t.pr_number !== null && t.pr_number !== pr)) return false
+      t.pr_number = pr
+      t.head_sha = headSha
+      return true
+    },
+    demoteFromReview: async (id) => {
+      const t = ticketRuns.get(id)
+      if (t?.status === "in_review") t.status = "in_progress"
+    },
+    unlinkPr: async (id, pr) => {
+      const t = ticketRuns.get(id)
+      if (!t || t.pr_number !== pr || t.status === "done") return false
+      t.pr_number = null
+      t.head_sha = null
+      t.status = "in_progress"
+      return true
+    },
+    applyTestRun: async (id, input) => {
+      const t = ticketRuns.get(id)
+      if (!t || t.head_sha !== input.headSha || !WORKING_STATUSES.includes(t.status)) return "stale"
+      if (isRunCounted({ id: t.last_run_id, attempt: t.last_run_attempt }, { id: input.runId, attempt: input.attempt })) return "duplicate"
+      t.tests_result = input.result
+      t.attempts += 1
+      t.last_run_id = input.runId
+      t.last_run_attempt = input.attempt
+      t.status = input.nextStatus
+      return "applied"
+    },
+    markDone: async (id, mergedAt) => {
+      const t = ticketRuns.get(id)
+      if (!t || t.status === "done") return false
+      t.status = "done"
+      t.merged_at = mergedAt
+      return true
+    },
+    openTicket: async (id, at) => {
+      const t = ticketRuns.get(id)
+      if (!t || t.status !== "locked") return false
+      t.status = "open"
+      t.started_at = at
+      return true
+    },
+    raiseDay: async (id, day) => {
+      const r = sprintRuns.get(id)
+      if (r && r.current_day < day) r.current_day = day
+    },
+    completeSprint: async (id, at) => {
+      const r = sprintRuns.get(id)
+      if (!r || r.completed_at !== null) return false
+      r.completed_at = at
+      return true
+    },
+    claimReconcile: async (id, seconds, now) => {
+      const last = reconciledAt.get(id)
+      if (last !== undefined && last >= now.getTime() - seconds * 1000) return false
+      reconciledAt.set(id, now.getTime())
+      return true
+    },
+    addActivity: async (a) => {
+      if (activity.some((x) => x.user_id === a.user_id && x.dedupe_key === a.dedupe_key)) return false
+      activity.push({ ...a, id: ++seq })
+      return true
+    },
+  }
+  return { store, sprintRuns, ticketRuns, activity, byCode: (code: string, runId = "sr1") => sorted(runId).find((t) => t.code === code)! }
+}
+
+export type FakeGithubOptions = {
+  /** Changed files per PR number. */
+  files?: Record<number, string[]>
+}
+
+/** GitHub stub: nothing leaves the process. Fill `pulls`, `runs`, `artifacts` per test. */
+export function fakeGradeGithub(opts: FakeGithubOptions = {}) {
+  const pulls = new Map<number, PullInfo>()
+  const files = new Map<number, string[]>(Object.entries(opts.files ?? {}).map(([k, v]) => [Number(k), v]))
+  const runs = new Map<string, GradeRunInfo[]>() // by head sha
+  const artifacts = new Map<number, Uint8Array | null | Error>() // by run id
+  const fail = { pulls: false }
+  const gh: GradeGithub = {
+    listOpenPulls: vi.fn(async (_repo, limit) => {
+      if (fail.pulls) throw new Error("boom")
+      return [...pulls.values()].filter((p) => p.state === "open").slice(0, limit)
+    }),
+    getPull: vi.fn(async (_repo, n) => {
+      if (fail.pulls) throw Object.assign(new Error("HTTP 502"), { status: 502 })
+      return pulls.get(n) ?? null
+    }),
+    listPullFilePaths: vi.fn(async (_repo, n) => ({ paths: files.get(n) ?? ["src/app.ts"], truncated: false })),
+    listGradeRuns: vi.fn(async (_repo, sha) => runs.get(sha) ?? []),
+    downloadGradeArtifact: vi.fn(async (_repo, runId) => {
+      const a = artifacts.get(runId)
+      if (a instanceof Error) throw a
+      return a ?? null
+    }),
+  }
+  return { gh, pulls, files, runs, artifacts, fail }
+}
+
+export function world(opts: { runs?: Partial<SprintRunCtx>[]; files?: Record<number, string[]>; clock?: { now: number } } = {}) {
+  const mem = memoryTicketStore({ runs: opts.runs })
+  const g = fakeGradeGithub({ files: opts.files })
+  const clock = opts.clock ?? { now: Date.parse("2027-01-11T14:00:00Z") }
+  const deps: TicketDeps = { store: mem.store, gh: g.gh, now: () => new Date(clock.now) }
+  return { ...mem, ...g, deps, clock, start: () => ensureTicketRuns(deps, "sr1") }
+}
+
+export const openPull = (number: number, over: Partial<PullInfo> = {}): PullInfo => ({
+  number, state: "open", merged: false, mergedAt: null, title: "Work", headRef: "slot-101-fix", headSha: HEAD, headRepoId: REPO_ID, ...over,
+})
+/** The report of the fixture, as written by the run (id, attempt). */
+export const withRun = (report: Record<string, unknown>, id: number, attempt = 1) => ({ ...report, run: { id, attempt } })
+export const reportZip = (report: unknown, name = "grade-report.json") => zipSync({ [name]: strToU8(JSON.stringify(report)) })
+export const fixture = (name: string) => JSON.parse(readFileSync(join(process.cwd(), "tests/fixtures/grade-report", name), "utf8")) as Record<string, unknown>
+/** A fixture report adapted to the run under test. */
+export const reportFor = (name: string, over: Record<string, unknown>) => ({ ...fixture(name), ...over })
+
+export const repository = { id: REPO_ID, full_name: REPO }
+export const pushPayload = (ref: string, extra: Record<string, unknown> = {}) => ({
+  ref: `refs/heads/${ref}`, repository, deleted: false, commits: [{ id: "c1" }], head_commit: { timestamp: "2027-01-11T14:05:00Z" }, ...extra,
+})
+export const pullPayload = (number: number, headRef: string, sha = HEAD, title = "Work", extra: Record<string, unknown> = {}) => ({
+  repository, pull_request: { number, title, head: { ref: headRef, sha, repo: { id: REPO_ID } }, ...extra },
+})
+export const workflowPayload = (id: number, over: Record<string, unknown> = {}) => ({
+  repository,
+  workflow_run: {
+    id, run_attempt: 1, head_repository: { id: REPO_ID }, path: ".github/workflows/grade.yml", conclusion: "failure", head_sha: HEAD, head_branch: "slot-102-free-slots",
+    pull_requests: [{ number: 5 }], html_url: `https://github.com/${REPO}/actions/runs/${id}`, updated_at: "2027-01-11T14:33:00Z", ...over,
+  },
+})

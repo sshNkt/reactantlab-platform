@@ -35,7 +35,7 @@ Workflow `grade` (`.github/workflows/grade.yml`) кладёт артефакт �
   - `failed` — есть хотя бы один критерий `failed` (в любом наборе);
   - `passed` — только если у набора `ticket` есть хотя бы один критерий `passed` и нет ни одного `failed` (при `ticket = null` «текущий набор» — `scaffold`);
   - если у текущего набора нет ни одного прогнанного критерия (все `skipped` или их нет) — `status = error`, `error.kind = no_tests`, эталон пишет это сам.
-- Платформа не доверяет полю `status` отчёта: она сама выводит его по этим правилам из `criteria` (`lib/grading/derive-status.ts`); при `error` от эталона берёт его как есть.
+- Платформа не доверяет полю `status` отчёта: она сама выводит его по этим правилам из `criteria` (`lib/grading/derive-status.ts`); при `error` от эталона берёт его как есть (`error` приоритетнее вывода по `criteria`).
 - `criteria[].id` — `<набор>/<API|UI>/AC<n>` из префикса `AC<n>:` в названии теста (scaffold → `scaffold/API/AC1`). Один тест — один критерий.
 - `criteria[].kind`: `api` | `ui`. `criteria[].status`: `passed` | `failed` | `skipped`.
 - `expected` / `got` — короткие строки, только при `failed`, иначе `null`.

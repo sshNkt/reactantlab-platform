@@ -1,0 +1,199 @@
+import type { InstallationClient } from "@/lib/github/server"
+import type { GradeGithub, GradeRunInfo, PullInfo } from "./github"
+
+const GRADE_WORKFLOW_FILE = "grade.yml"
+const ARTIFACT_NAME = "grade-report"
+const FILES_PER_PAGE = 100
+/** GitHub lists at most 3000 files of a pull request; at the limit we cannot prove the PR is clean. */
+const FILES_LIMIT = 3000
+
+const statusOf = (e: unknown): number | undefined =>
+  typeof e === "object" && e !== null && "status" in e ? Number((e as { status: unknown }).status) : undefined
+
+type PullData = {
+  number: number
+  state: string
+  merged?: boolean
+  merged_at?: string | null
+  title: string
+  head: { ref: string; sha: string; repo?: { id: number } | null }
+  base?: { repo?: { id: number } | null }
+}
+const toPull = (p: PullData): PullInfo => ({
+  number: p.number,
+  state: p.state === "open" ? "open" : "closed",
+  merged: p.merged === true || (p.merged_at ?? null) !== null,
+  mergedAt: p.merged_at ?? null,
+  title: p.title,
+  headRef: p.head.ref,
+  headSha: p.head.sha,
+  headRepoId: p.head.repo?.id ?? null,
+})
+
+/**
+ * Real implementation on the installation client. Documentation of every call:
+ *  - list pull requests: https://docs.github.com/en/rest/pulls/pulls#list-pull-requests
+ *  - get a pull request: https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request
+ *  - list pull requests files: https://docs.github.com/en/rest/pulls/pulls#list-pull-requests-files
+ *  - list workflow runs for a workflow: https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-workflow
+ *  - list workflow run artifacts: https://docs.github.com/en/rest/actions/artifacts#list-workflow-run-artifacts
+ *  - download an artifact: https://docs.github.com/en/rest/actions/artifacts#download-an-artifact
+ */
+export function createGradeGithub(getGh: () => Promise<InstallationClient>, fetchImpl: typeof fetch = fetch): GradeGithub {
+  return {
+    async listOpenPulls(repo, limit) {
+      const gh = await getGh()
+      const { data } = await gh.request("GET /repos/{owner}/{repo}/pulls", {
+        owner: repo.owner,
+        repo: repo.name,
+        state: "open",
+        per_page: 100,
+      })
+      // PRs from forks (public repositories) are never the user's PRs: the head must be in the base repository.
+      return (data as unknown as PullData[])
+        .filter((p) => p.head.repo?.id !== undefined && p.head.repo.id === p.base?.repo?.id)
+        .map(toPull)
+        .slice(0, Math.max(limit, 1))
+    },
+
+    async getPull(repo, number) {
+      const gh = await getGh()
+      try {
+        const { data } = await gh.request("GET /repos/{owner}/{repo}/pulls/{pull_number}", { owner: repo.owner, repo: repo.name, pull_number: number })
+        return toPull(data as unknown as PullData)
+      } catch (e) {
+        if (statusOf(e) === 404) return null
+        throw e
+      }
+    },
+
+    async listPullFilePaths(repo, number) {
+      const gh = await getGh()
+      const paths: string[] = []
+      for (let page = 1; paths.length < FILES_LIMIT; page++) {
+        const { data } = await gh.request("GET /repos/{owner}/{repo}/pulls/{pull_number}/files", {
+          owner: repo.owner,
+          repo: repo.name,
+          pull_number: number,
+          per_page: FILES_PER_PAGE,
+          page,
+        })
+        const files = data as unknown as { filename: string; previous_filename?: string }[]
+        for (const f of files) {
+          paths.push(f.filename)
+          // A rename out of tests/ or .github/ changes those files too.
+          if (f.previous_filename) paths.push(f.previous_filename)
+        }
+        if (files.length < FILES_PER_PAGE) return { paths, truncated: false }
+      }
+      return { paths, truncated: true }
+    },
+
+    async listGradeRuns(repo, headSha) {
+      const gh = await getGh()
+      const { data } = await gh.request("GET /repos/{owner}/{repo}/actions/workflows/{workflow_id}/runs", {
+        owner: repo.owner,
+        repo: repo.name,
+        workflow_id: GRADE_WORKFLOW_FILE,
+        head_sha: headSha,
+        status: "completed",
+        per_page: 10,
+      })
+      const runs = data.workflow_runs as unknown as {
+        id: number
+        run_attempt?: number
+        head_sha: string
+        head_branch: string | null
+        head_repository?: { id: number } | null
+        status: string | null
+        conclusion: string | null
+        html_url: string
+        updated_at: string
+      }[]
+      const mapped: GradeRunInfo[] = runs.map((r) => ({
+        id: r.id,
+        attempt: r.run_attempt ?? 1,
+        headSha: r.head_sha,
+        headBranch: r.head_branch,
+        headRepoId: r.head_repository?.id ?? null,
+        conclusion: r.conclusion,
+        status: r.status ?? "",
+        url: r.html_url,
+        completedAt: r.updated_at,
+      }))
+      return mapped.sort((a, b) => b.id - a.id || b.attempt - a.attempt)
+    },
+
+    async downloadGradeArtifact(repo, runId, maxBytes) {
+      const gh = await getGh()
+      const { data } = await gh.request("GET /repos/{owner}/{repo}/actions/runs/{run_id}/artifacts", {
+        owner: repo.owner,
+        repo: repo.name,
+        run_id: runId,
+        name: ARTIFACT_NAME,
+        per_page: 100,
+      })
+      // Artifact fields (id, name, size_in_bytes, expired, created_at, workflow_run) do not name the attempt, so the newest
+      // non-expired artifact is taken and the caller checks run.id and run.attempt inside the report.
+      const artifact = (data.artifacts as unknown as { id: number; expired: boolean; size_in_bytes: number; created_at: string | null }[])
+        .filter((a) => !a.expired)
+        .sort((a, b) => Date.parse(b.created_at ?? "") - Date.parse(a.created_at ?? "") || b.id - a.id)[0]
+      if (!artifact || artifact.size_in_bytes > maxBytes) return null
+
+      // The signed link lives one minute: if the storage refuses it, ask for a new one once.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const url = await artifactLocation(gh, repo, artifact.id)
+        if (!url) return null // 410: expired or deleted
+        const res = await fetchImpl(url)
+        if (res.ok) return readLimited(res, maxBytes)
+      }
+      throw new Error("artifact download failed")
+    },
+  }
+}
+
+/** 302 -> Location. `redirect: "manual"` keeps the token away from the storage host and lets us read the header. */
+async function artifactLocation(gh: InstallationClient, repo: { owner: string; name: string }, artifactId: number): Promise<string | null> {
+  try {
+    const res = await gh.request("GET /repos/{owner}/{repo}/actions/artifacts/{artifact_id}/{archive_format}", {
+      owner: repo.owner,
+      repo: repo.name,
+      artifact_id: artifactId,
+      archive_format: "zip",
+      request: { redirect: "manual" },
+    })
+    const location = (res.headers as Record<string, string | undefined>).location
+    if (location && new URL(location).protocol === "https:") return location
+    throw new Error("artifact download: no https Location header")
+  } catch (e) {
+    if (statusOf(e) === 410 || statusOf(e) === 404) return null
+    throw e
+  }
+}
+
+/** Reads the body while counting; above the cap the read is aborted and the artifact counts as missing. */
+async function readLimited(res: Response, maxBytes: number): Promise<Uint8Array | null> {
+  const declared = Number(res.headers.get("content-length") ?? 0)
+  if (Number.isFinite(declared) && declared > maxBytes) return null
+  if (!res.body) return null
+  const reader = res.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    total += value.byteLength
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => undefined)
+      return null
+    }
+    chunks.push(value)
+  }
+  const out = new Uint8Array(total)
+  let offset = 0
+  for (const c of chunks) {
+    out.set(c, offset)
+    offset += c.byteLength
+  }
+  return out
+}

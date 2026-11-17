@@ -25,17 +25,23 @@ export function createSupabaseEventStore(db = createAdminClient()): EventStore {
       if (error) throw new Error(`github_events release: ${error.message}`)
     },
     async markProcessed(deliveryId, token) {
-      const { error } = await db
+      const { data, error } = await db
         .from("github_events")
         .update({ processed_at: new Date().toISOString() })
         .eq("delivery_id", deliveryId)
         .eq("claim_token", token)
+        .select("id")
       if (error) throw new Error(`github_events update: ${error.message}`)
+      return (data?.length ?? 0) > 0
     },
     async findRunsByRepoId(repoId) {
-      const { data, error } = await db.from("sprint_runs").select("id, user_id").eq("repo_id", repoId)
+      const { data, error } = await db.from("sprint_runs").select("id, user_id, sprints!inner(position)").eq("repo_id", repoId)
       if (error) throw new Error(`sprint_runs select: ${error.message}`)
-      return data ?? []
+      // Explicit order: the run of the lowest sprint position first (sprint 1 and 2 share the repository).
+      const position = (r: { sprints: { position: number } | { position: number }[] }) => (Array.isArray(r.sprints) ? r.sprints[0] : r.sprints).position
+      return [...((data ?? []) as unknown as { id: string; user_id: string; sprints: { position: number } | { position: number }[] }[])]
+        .sort((a, b) => position(a) - position(b))
+        .map(({ id, user_id }) => ({ id, user_id }))
     },
     async getGithubId(userId) {
       const { data, error } = await db.from("users").select("github_id").eq("id", userId).maybeSingle()

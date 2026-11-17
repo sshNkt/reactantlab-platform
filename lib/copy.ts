@@ -321,6 +321,20 @@ export const dashboardCopy = {
     activityTitle: "Recent activity",
     activityEmpty: "Your activity will show up here.",
   },
+  // Feed lines (ТЗ дашборд: «Главная», «Дополнения P6»). The row stores the kind and parameters, the text is made here.
+  activity: {
+    sprintStarted: (sprint: number) => `Sprint ${sprint} started`,
+    joined: (repo: string) => `You joined ${repo}`,
+    branchPushed: (branch: string) => `You pushed ${branch}`,
+    prOpened: (pr: number, ticket: string) => `You opened PR #${pr} for ${ticket}`,
+    prNotLinked: (pr: number, ticket: string, after: string) => `PR #${pr} isn't linked: ${ticket} opens after ${after}`,
+    testsResult: (passed: number, total: number, ticket: string) => `Tests: ${passed} of ${total} passed on ${ticket}`,
+    testsBuildFailed: (ticket: string) => `Tests couldn't run on ${ticket}: the project doesn't build`,
+    testsNoReport: (ticket: string) => `Tests didn't report on ${ticket}`,
+    testsBlocked: (ticket: string) => `Tests not counted on ${ticket}: tests or CI changed`,
+    merged: (ticket: string) => `${ticket} merged · ticket done`,
+    sprintDone: (sprint: number) => `Sprint ${sprint} is done.`,
+  },
   ticketStatus: {
     done: "Done",
     inReview: "In review",
@@ -332,7 +346,7 @@ export const dashboardCopy = {
     opensAfter: "Opens after",
     empty: "Nothing here yet.",
     types: { "bug-fix": "Bug fix", feature: "Feature", "code-review": "Code review" },
-    tests: { passed: "Passed", failed: "Failed", running: "Running" },
+    tests: { passed: "Passed", failed: "Failed", running: "Running", error: "Error" },
   },
   ticket: {
     steps: { read: "Read", branch: "Branch", push: "Push", pr: "PR", tests: "Tests", merge: "Merge" },
@@ -343,6 +357,15 @@ export const dashboardCopy = {
     notRun: "not run yet",
     passed: "passed",
     failed: "failed",
+    skipped: "skipped",
+    // Notices above the test results (ТЗ дашборд, «Дополнения P6»). `number` is the digits of the current ticket.
+    notices: {
+      buildFailed: "The project doesn't build. Fix the build and push again.",
+      testsNotRun: "Tests didn't run. Push again or view logs on GitHub.",
+      testsOrCiChanged:
+        "This PR changes tests or CI settings. Revert the changes in .github/ and tests/, then push again.",
+      noTests: (number: string) => `No tests ran for this ticket. Name your branch slot-${number}-… and push again.`,
+    },
     viewLogs: "View logs on GitHub",
     pullRequest: "Pull request",
     reviewApproved: "Approved",

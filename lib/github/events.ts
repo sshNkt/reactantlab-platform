@@ -1,3 +1,5 @@
+import { handleTicketEvent, recordJoined } from "@/lib/tickets/handle-event"
+import type { TicketDeps } from "@/lib/tickets/deps"
 import { HANDLED_EVENTS, PayloadTooLargeError, isValidSignature, readBodyLimited } from "./webhook"
 
 export type StoredEvent = {
@@ -19,8 +21,8 @@ export type EventStore = {
   claimEvent(e: StoredEvent, leaseSeconds: number): Promise<ClaimResult>
   /** Frees the claim after a failed handler, only if the row is still claimed with this token. */
   releaseClaim(deliveryId: string, token: string): Promise<void>
-  /** Marks the delivery processed, only if the row is still claimed with this token. */
-  markProcessed(deliveryId: string, token: string): Promise<void>
+  /** Marks the delivery processed, only if the row is still claimed with this token. False = the claim was taken over meanwhile. */
+  markProcessed(deliveryId: string, token: string): Promise<boolean>
   /** Runs that use this GitHub repository id (one user; later one row per sprint). */
   findRunsByRepoId(repoId: number): Promise<{ id: string; user_id: string }[]>
   getGithubId(userId: string): Promise<number | null>
@@ -45,8 +47,9 @@ function json(body: Json, status = 200) {
 }
 
 /** `member` / `added`: the invitee accepted, so the invite of every run with this repository id is accepted. */
-async function handleMemberAdded(store: EventStore, payload: Json) {
+async function handleMemberAdded(store: EventStore, payload: Json, tickets: TicketDeps | null) {
   const repoId = isObject(payload.repository) && typeof payload.repository.id === "number" ? payload.repository.id : null
+  const repoName = isObject(payload.repository) ? str(payload.repository.full_name) : null
   const memberId = isObject(payload.member) && typeof payload.member.id === "number" ? payload.member.id : null
   if (repoId === null || memberId === null) return
   const runs = await store.findRunsByRepoId(repoId)
@@ -55,17 +58,25 @@ async function handleMemberAdded(store: EventStore, payload: Json) {
   // Match by the stable numeric GitHub id, not by the login (logins can change).
   if ((await store.getGithubId(userId)) !== memberId) return
   await store.markInviteAccepted(userId, repoId)
+  // "You joined <repo>": once (dedupe key in the feed), attached to the first run of this repository.
+  if (tickets && repoName) await recordJoined(tickets, runs[0], repoName)
 }
 
-async function processEvent(store: EventStore, event: string, action: string | null, payload: Json) {
-  if (event === "member" && action === "added") return handleMemberAdded(store, payload)
-  // pull_request opened / closed (merged), pull_request_review, workflow_run: recorded only for now.
+async function processEvent(store: EventStore, tickets: TicketDeps | null, event: string, action: string | null, payload: Json) {
+  if (event === "member" && action === "added") return handleMemberAdded(store, payload, tickets)
+  // push, pull_request, workflow_run: the ticket loop. pull_request_review is recorded only (reviews come later).
+  if (tickets) return handleTicketEvent(tickets, event, action, payload)
 }
 
 /** How long a claim blocks other handlers of the same delivery before it counts as abandoned. */
 export const CLAIM_TIMEOUT_SECONDS = 5 * 60
 
-export type WebhookDeps = { secret: string | undefined; store: () => EventStore }
+export type WebhookDeps = {
+  secret: string | undefined
+  store: () => EventStore
+  /** Ticket loop (state of tickets, GitHub reads); without it only member / invite events are handled. */
+  tickets?: () => TicketDeps
+}
 
 /**
  * Receiver: size cap while streaming -> signature over raw bytes -> atomic claim of the delivery id
@@ -118,8 +129,11 @@ export async function handleWebhook(request: Request, deps: WebhookDeps): Promis
       return claim.status === "processed" ? json({ ok: true, duplicate: true }) : json({ ok: true, duplicate: true, in_progress: true })
     }
     try {
-      await processEvent(store, event, action, payload)
-      await store.markProcessed(deliveryId, claim.token)
+      await processEvent(store, deps.tickets?.() ?? null, event, action, payload)
+      if (!(await store.markProcessed(deliveryId, claim.token))) {
+        // The claim expired and another handler took the delivery over; the work is idempotent, so this is only a note.
+        console.info(`[github-webhook] claim taken over before processed mark event=${event} delivery=${deliveryId}`)
+      }
     } catch (error) {
       await store.releaseClaim(deliveryId, claim.token).catch(() => {
         console.error(`[github-webhook] release failed event=${event} delivery=${deliveryId}`)

@@ -4,7 +4,7 @@ import { createHmac, timingSafeEqual } from "node:crypto"
  * Events the platform handles (docs: https://docs.github.com/en/webhooks/webhook-events-and-payloads).
  * pull_request_review is kept: the app is subscribed to it and it will be needed for review state.
  */
-export const HANDLED_EVENTS = ["pull_request", "pull_request_review", "workflow_run", "member"] as const
+export const HANDLED_EVENTS = ["pull_request", "pull_request_review", "workflow_run", "member", "push"] as const
 
 /**
  * Body size cap, enforced while reading the stream. GitHub's own cap is 25 MB

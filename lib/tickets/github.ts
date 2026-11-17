@@ -1,0 +1,47 @@
+export type RepoRef = { owner: string; name: string }
+
+export type PullInfo = {
+  number: number
+  state: "open" | "closed"
+  merged: boolean
+  mergedAt: string | null
+  title: string
+  headRef: string
+  headSha: string
+  /** Id of the repository the head branch lives in; null if it was deleted. Differs from the base repository for fork PRs. */
+  headRepoId: number | null
+}
+
+export type GradeRunInfo = {
+  id: number
+  attempt: number
+  headSha: string
+  headBranch: string | null
+  headRepoId: number | null
+  /** completed + conclusion; null while the run is not finished. */
+  conclusion: string | null
+  status: string
+  url: string | null
+  completedAt: string | null
+}
+
+/**
+ * What the ticket loop needs from GitHub. The real implementation is ./github-api.ts (installation token);
+ * tests use a stub. Every method names its documentation page there.
+ */
+export type GradeGithub = {
+  /** Open pull requests whose head is in the same repository (fork PRs are left out), at most `limit`. */
+  listOpenPulls(repo: RepoRef, limit: number): Promise<PullInfo[]>
+  getPull(repo: RepoRef, number: number): Promise<PullInfo | null>
+  /** Paths of all changed files of a PR (for renames: both the new and the previous path). */
+  listPullFilePaths(repo: RepoRef, number: number): Promise<{ paths: string[]; truncated: boolean }>
+  /** Newest-first completed runs of grade.yml for a commit. */
+  listGradeRuns(repo: RepoRef, headSha: string): Promise<GradeRunInfo[]>
+  /** Zip bytes of the `grade-report` artifact of a run; null if there is none, it expired, or it is above the size cap. */
+  downloadGradeArtifact(repo: RepoRef, runId: number, maxBytes: number): Promise<Uint8Array | null>
+}
+
+export function splitRepoName(full: string | null | undefined): RepoRef | null {
+  const [owner, name, ...rest] = (full ?? "").split("/")
+  return owner && name && rest.length === 0 ? { owner, name } : null
+}

@@ -6,6 +6,8 @@ import { createAdminClient } from "@/lib/supabase/admin"
 import { getInstallationClient, getOrg } from "@/lib/github/server"
 import { createSupabaseStartStore } from "@/lib/projects/store"
 import { startProject } from "@/lib/projects/start-project"
+import { ensureTicketRuns } from "@/lib/tickets/start"
+import { createSupabaseTicketStore } from "@/lib/tickets/supabase-store"
 import { resendInvite } from "@/lib/projects/resend-invite"
 
 export type StartProjectState = { status: "idle" } | { status: "error" } | { status: "done" }
@@ -23,6 +25,7 @@ export async function startProjectAction(): Promise<StartProjectState> {
       store: createSupabaseStartStore(createAdminClient()),
       getGh: () => getInstallationClient(),
       org: getOrg(),
+      ensureTicketRuns: (runId) => ensureTicketRuns({ store: createSupabaseTicketStore() }, runId),
     })
     if (!result.ok) return { status: "error" }
   } catch (error) {
