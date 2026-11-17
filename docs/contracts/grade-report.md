@@ -30,8 +30,12 @@ Workflow `grade` (`.github/workflows/grade.yml`) кладёт артефакт �
 - `ticket` — тикет, по которому выбраны наборы, или `null` (только каркас).
 - `head_sha` — коммит головы PR (`github.event.pull_request.head.sha`); `tested_sha` — коммит, на котором шли тесты (пробное слияние, `GITHUB_SHA`).
 - `run` — `GITHUB_RUN_ID`, `GITHUB_RUN_ATTEMPT`.
-- `status`: `passed` | `failed` | `error`. `error` — проверка не дошла до тестов: `error = { "kind": "build_failed" | "server_failed" | "unknown_ticket" | "internal", "message": "<до 200 символов>" }`, `criteria` пустой. Иначе `error = null`.
-- `status = failed`, если есть хотя бы один критерий `failed`; иначе `passed` (в том числе когда все `skipped`).
+- `status`: `passed` | `failed` | `error`. `error` — проверка не дошла до тестов или у тикета нет прогнанных критериев: `error = { "kind": "build_failed" | "server_failed" | "unknown_ticket" | "no_tests" | "internal", "message": "<до 200 символов>" }`, `criteria` пустой (кроме `no_tests`: там критерии есть, но у текущего набора все `skipped`). Иначе `error = null`.
+- Правила `status`:
+  - `failed` — есть хотя бы один критерий `failed` (в любом наборе);
+  - `passed` — только если у набора `ticket` есть хотя бы один критерий `passed` и нет ни одного `failed` (при `ticket = null` «текущий набор» — `scaffold`);
+  - если у текущего набора нет ни одного прогнанного критерия (все `skipped` или их нет) — `status = error`, `error.kind = no_tests`, эталон пишет это сам.
+- Платформа не доверяет полю `status` отчёта: она сама выводит его по этим правилам из `criteria` (`lib/grading/derive-status.ts`); при `error` от эталона берёт его как есть.
 - `criteria[].id` — `<набор>/<API|UI>/AC<n>` из префикса `AC<n>:` в названии теста (scaffold → `scaffold/API/AC1`). Один тест — один критерий.
 - `criteria[].kind`: `api` | `ui`. `criteria[].status`: `passed` | `failed` | `skipped`.
 - `expected` / `got` — короткие строки, только при `failed`, иначе `null`.
