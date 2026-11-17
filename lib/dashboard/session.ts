@@ -1,0 +1,42 @@
+import "server-only"
+import { cache } from "react"
+import { redirect } from "next/navigation"
+import { createClient } from "@/lib/supabase/server"
+
+export type DashboardSession = {
+  userId: string
+  githubId: number
+  login: string
+  email: string | null
+  avatarUrl: string | null
+  accessStatus: string
+}
+
+/**
+ * Signed-in user and profile, loaded once per request (React cache) for the layout and every page.
+ * Re-checks the session: the proxy is only an optimistic check.
+ */
+export const getDashboardSession = cache(async (): Promise<DashboardSession> => {
+  const supabase = await createClient()
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+  if (!user) redirect("/login")
+
+  // RLS limits this to the signed-in user's own row.
+  const { data: profile } = await supabase
+    .from("users")
+    .select("github_id, github_login, email, avatar_url, access_status")
+    .eq("id", user.id)
+    .maybeSingle()
+  if (!profile) redirect("/login?error=profile")
+
+  return {
+    userId: user.id,
+    githubId: Number(profile.github_id),
+    login: profile.github_login,
+    email: profile.email,
+    avatarUrl: profile.avatar_url,
+    accessStatus: profile.access_status,
+  }
+})
