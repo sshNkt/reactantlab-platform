@@ -15,9 +15,9 @@ const LEVEL = {
 } as const satisfies Record<RubricLevel, unknown>
 
 /** One review by Ana: header, summary, optional hard block, five rubrics. */
-export function ReviewCard({ review, className }: { review: MockReview; className?: string }) {
+export function ReviewCard({ review }: { review: MockReview }) {
   return (
-    <div className={cn("flex flex-col gap-3 rounded-md border border-border bg-surface p-4", className)}>
+    <div className="flex flex-col gap-3 rounded-md border border-border bg-surface p-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <PersonaAvatar persona="ana" name={copy.personas.ana.name} className="size-6" />
         <span className="text-h3 text-ink">{copy.personas.ana.name}</span>

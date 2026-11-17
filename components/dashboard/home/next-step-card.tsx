@@ -1,7 +1,7 @@
 import { appCopy, dashboardCopy } from "@/lib/copy"
 import { pickNextStep, type NextStepKey, type RunStage } from "@/lib/dashboard/next-step"
 import type { RunView } from "@/lib/projects/start-project"
-import { repoUrlOf } from "@/lib/projects/load-run"
+import { repoUrlOf } from "@/lib/projects/repo-url"
 import { LinkButton } from "@/components/dashboard/shared/link-button"
 import { ResendInviteButton } from "@/app/app/resend-invite-button"
 import { StartProjectButton } from "@/app/app/start-project-button"

@@ -1,5 +1,6 @@
 import { getDashboardSession } from "@/lib/dashboard/session"
-import { loadRun, repoUrlOf } from "@/lib/projects/load-run"
+import { loadRun } from "@/lib/projects/load-run"
+import { repoUrlOf } from "@/lib/projects/repo-url"
 import { SettingsScreen } from "@/components/dashboard/settings/settings-screen"
 
 export default async function SettingsPage() {

@@ -36,8 +36,7 @@ export function RetroScreen({ data }: { data: MockRetro }) {
       <ol className="flex flex-col gap-2">
         {data.timeline.map((item) => (
           <li key={item.ticket} className="font-mono text-mono text-ink">
-            {dashboardCopy.home.day} {item.day} · {item.ticket} {retro.merged}, {item.tries}{" "}
-            {item.tries === 1 ? retro.try : retro.tries}
+            {dashboardCopy.home.day} {item.day} · {item.ticket} {retro.merged}, {retro.tries(item.tries)}
           </li>
         ))}
       </ol>

@@ -10,10 +10,10 @@ const VIEW = {
 } as const
 
 /** Tests state of a pull request: icon + word + colour. */
-export function TestsBadge({ state, className }: { state: TestsState; className?: string }) {
+export function TestsBadge({ state }: { state: TestsState }) {
   const { Icon, tone, word } = VIEW[state]
   return (
-    <span className={cn("inline-flex items-center gap-1 text-caption", tone, className)}>
+    <span className={cn("inline-flex items-center gap-1 text-caption", tone)}>
       <Icon
         aria-hidden="true"
         strokeWidth={1.5}

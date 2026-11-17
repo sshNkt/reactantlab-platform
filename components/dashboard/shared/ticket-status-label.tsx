@@ -11,10 +11,10 @@ const VIEW = {
 } as const
 
 /** Ticket status: icon + word + colour (design system, "Статусы"). */
-export function TicketStatusLabel({ status, className }: { status: TicketStatus; className?: string }) {
+export function TicketStatusLabel({ status }: { status: TicketStatus }) {
   const { Icon, tone, word } = VIEW[status]
   return (
-    <span className={cn("inline-flex items-center gap-1 text-caption", tone, className)}>
+    <span className={cn("inline-flex items-center gap-1 text-caption", tone)}>
       <Icon
         aria-hidden="true"
         strokeWidth={1.5}

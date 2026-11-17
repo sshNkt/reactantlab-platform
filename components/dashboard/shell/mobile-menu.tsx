@@ -37,7 +37,6 @@ export function MobileMenu() {
       </Button>
       <dialog
         ref={dialogRef}
-        aria-label={dashboardCopy.nav.label}
         onClose={() => setOpen(false)}
         onClick={(event) => {
           if (event.target === event.currentTarget) hide()
