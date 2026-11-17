@@ -7,13 +7,6 @@ import { createSupabaseStartStore } from "@/lib/projects/store"
 import { reconcileInvite } from "@/lib/projects/reconcile"
 import type { RunView } from "@/lib/projects/start-project"
 
-const REPO_FULL_NAME = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/
-
-/** `https://github.com/<org>/<repo>` for a well-formed repo name, otherwise null. */
-export function repoUrlOf(run: RunView | null): string | null {
-  return run && REPO_FULL_NAME.test(run.repo) ? `https://github.com/${run.repo}` : null
-}
-
 /**
  * The user's finished run with its invite status reconciled against GitHub (moved from the old /app page,
  * behaviour unchanged). Cached per request: Home and Settings share one lookup.

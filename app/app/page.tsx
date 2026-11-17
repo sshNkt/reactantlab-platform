@@ -1,6 +1,7 @@
 import { dashboardCopy } from "@/lib/copy"
 import { getDashboardSession } from "@/lib/dashboard/session"
-import { loadRun, repoUrlOf } from "@/lib/projects/load-run"
+import { loadRun } from "@/lib/projects/load-run"
+import { repoUrlOf } from "@/lib/projects/repo-url"
 import { mockEvents, mockSprint, mockTickets } from "@/lib/mock"
 import { PageTitle } from "@/components/dashboard/shared/page-title"
 import { ActivityFeed } from "@/components/dashboard/home/activity-feed"
