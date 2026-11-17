@@ -36,7 +36,7 @@
 2. Никаких «сырых» цветов и размеров в коде: только токены. Обе темы (тёмная по умолчанию, светлая по системной настройке).
 3. Доступность: контраст не ниже 4.5:1, видимый фокус, работа с клавиатуры, `prefers-reduced-motion` отключает анимации.
 4. Секреты только в `.env.local` (в `.gitignore`). Ключ service role Supabase никогда не попадает в браузер. Запись в базу — только на сервере (server action или route handler) с проверкой ввода.
-   - Имена переменных — в `.env.local`; приватный ключ GitHub App читается из файла по пути `GITHUB_APP_PRIVATE_KEY_PATH`. Значения ключа и секретов не выводить в логи, отчёты и сообщения — только имена переменных.
+   - Имена переменных — в `.env.local`; приватный ключ GitHub App читается из переменной `GITHUB_APP_PRIVATE_KEY` (содержимое PEM, не путь; на Vercel только так — файла `.pem` там нет); локально допустим fallback на файл по пути `GITHUB_APP_PRIVATE_KEY_PATH`. Значения ключа и секретов не выводить в логи, отчёты и сообщения — только имена переменных.
    - Права GitHub App: Contents — Read and write (нужно для PR от Kai); полный набор — в «План MVP.md».
    - Supabase: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (браузер), `SUPABASE_SECRET_KEY` (только сервер, модули с `import "server-only"`).
    - `SITE_URL` — origin сайта для `redirectTo` при входе через GitHub (локально `http://localhost:3000`, на Vercel — боевой домен). Только сервер, без `NEXT_PUBLIC_`; заголовки `host`/`x-forwarded-*` для этого не использовать. `${SITE_URL}/auth/callback` должен быть в Redirect URLs Supabase.

@@ -110,30 +110,78 @@ export async function generateFromTemplate(
 ) {
   const existing = await getRepo(gh, p.owner, p.name);
   if (existing) return { repo: existing, created: false };
-  const { data } = await gh.request("POST /repos/{template_owner}/{template_repo}/generate", {
-    template_owner: p.templateOwner,
-    template_repo: p.templateRepo,
-    owner: p.owner,
-    name: p.name,
-    description: p.description,
-    private: false,
-  });
-  return { repo: data, created: true };
+  try {
+    const { data } = await gh.request("POST /repos/{template_owner}/{template_repo}/generate", {
+      template_owner: p.templateOwner,
+      template_repo: p.templateRepo,
+      owner: p.owner,
+      name: p.name,
+      description: p.description,
+      private: false,
+    });
+    return { repo: data, created: true };
+  } catch (e) {
+    // A parallel request (double click) or an earlier partial run created it first: 422 "name already exists".
+    if (status(e) === 422) {
+      const raced = await getRepo(gh, p.owner, p.name);
+      if (raced) return { repo: raced, created: false };
+    }
+    throw e;
+  }
 }
 
 /**
- * https://docs.github.com/en/rest/branches/branch-protection#update-branch-protection
- * PR required, 1 approval, required status check context, applies to admins too.
+ * Generation is asynchronous: the default branch may appear a moment after the 201.
+ * https://docs.github.com/en/rest/branches/branches#get-a-branch
  */
-export async function protectMain(gh: Gh, owner: string, repo: string, checkContext: string) {
+export async function waitForBranch(
+  gh: Gh,
+  owner: string,
+  repo: string,
+  branch: string,
+  opts: { attempts?: number; delayMs?: number; sleep?: (ms: number) => Promise<void> } = {},
+): Promise<boolean> {
+  const { attempts = 10, delayMs = 1000, sleep = (ms) => new Promise<void>((r) => setTimeout(r, ms)) } = opts;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      await gh.request("GET /repos/{owner}/{repo}/branches/{branch}", { owner, repo, branch });
+      return true;
+    } catch (e) {
+      if (status(e) !== 404) throw e;
+    }
+    if (i < attempts - 1) await sleep(delayMs);
+  }
+  return false;
+}
+
+/**
+ * Id of the GitHub Actions app (slug "github-actions"), from GET /apps/github-actions:
+ * https://docs.github.com/en/rest/apps/apps#get-an-app
+ * Pinning the required check to this app stops another app from satisfying `grade` with a same-named check:
+ * https://docs.github.com/en/rest/branches/branch-protection#update-branch-protection
+ */
+export const GITHUB_ACTIONS_APP_ID = 15368;
+
+/**
+ * Idempotent (PUT), also safe to run on an existing repository, e.g. from a script: protectMain(octokit, org, repo).
+ * PR required; 1 approval, stale approvals dismissed on new commits; required check `grade` from GitHub Actions
+ * (non-strict); applies to admins too.
+ * Only `checks` is sent, not `contexts`: `contexts` is the deprecated form of the same list. octokit's types still
+ * mark `contexts` as required, hence the cast.
+ */
+export async function protectMain(gh: Gh, owner: string, repo: string, checkContext = "grade") {
+  const requiredStatusChecks = {
+    strict: false,
+    checks: [{ context: checkContext, app_id: GITHUB_ACTIONS_APP_ID }],
+  } as unknown as { strict: boolean; contexts: string[] };
   return (
     await gh.request("PUT /repos/{owner}/{repo}/branches/{branch}/protection", {
       owner,
       repo,
       branch: "main",
-      required_status_checks: { strict: false, contexts: [checkContext] },
+      required_status_checks: requiredStatusChecks,
       enforce_admins: true,
-      required_pull_request_reviews: { required_approving_review_count: 1 },
+      required_pull_request_reviews: { required_approving_review_count: 1, dismiss_stale_reviews: true },
       restrictions: null,
     })
   ).data;
@@ -158,20 +206,32 @@ export async function inviteCollaborator(gh: Gh, owner: string, repo: string, us
   return { httpStatus: code, invitationId: (data as { id?: number } | undefined)?.id };
 }
 
-export type InviteState = "pending" | "accepted" | "none";
+export type InviteState = "pending" | "expired" | "accepted" | "none";
+
+/** Identify the invitee by the stable GitHub id (preferred); a plain string matches by login (P1 scripts). */
+export type Invitee = string | { id: number; login: string };
 
 /**
- * Invitation state via API: a pending invitation is listed in
+ * Invitation state via API. The invitation list is read through all pages (paginate follows Link headers):
  * https://docs.github.com/en/rest/collaborators/invitations#list-repository-invitations
- * an accepted one makes this return 204 on
+ * An invitation with `expired: true` is "expired"; a listed one otherwise is "pending". Not listed:
+ * a collaborator (204) is "accepted", 404 means "none" (expired and removed, or declined):
  * https://docs.github.com/en/rest/collaborators/collaborators#check-if-a-user-is-a-repository-collaborator
  */
-export async function getInviteState(gh: Gh, owner: string, repo: string, username: string) {
+export async function getInviteState(gh: Gh, owner: string, repo: string, invitee: Invitee) {
+  const login = typeof invitee === "string" ? invitee : invitee.login;
   const invitations = await gh.paginate("GET /repos/{owner}/{repo}/invitations", { owner, repo, per_page: 100 });
-  const pending = invitations.find((i) => i.invitee?.login?.toLowerCase() === username.toLowerCase());
-  if (pending) return { state: "pending" as InviteState, permissions: pending.permissions, invitationId: pending.id };
+  const found = invitations.find((i) =>
+    typeof invitee === "string"
+      ? i.invitee?.login?.toLowerCase() === invitee.toLowerCase()
+      : Number(i.invitee?.id) === invitee.id,
+  );
+  if (found) {
+    const state: InviteState = found.expired === true ? "expired" : "pending";
+    return { state, permissions: found.permissions, invitationId: found.id };
+  }
   try {
-    await gh.request("GET /repos/{owner}/{repo}/collaborators/{username}", { owner, repo, username });
+    await gh.request("GET /repos/{owner}/{repo}/collaborators/{username}", { owner, repo, username: login });
     return { state: "accepted" as InviteState };
   } catch (e) {
     if (status(e) === 404) return { state: "none" as InviteState };

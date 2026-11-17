@@ -41,4 +41,24 @@ describe("parseGithubProfile", () => {
     const u = { id: "u", user_metadata: {}, identities: [] } as unknown as User
     expect(parseGithubProfile(u)).toBeNull()
   })
+
+  it("returns null when only user_metadata carries GitHub data (no github identity)", () => {
+    const u = {
+      id: "u",
+      email: "a@b.co",
+      user_metadata: { provider_id: "7", user_name: "octo" },
+      identities: [{ provider: "google", id: "7", identity_data: { provider_id: "7", user_name: "octo" } }],
+    } as unknown as User
+    expect(parseGithubProfile(u)).toBeNull()
+  })
+
+  it("does not let user_metadata override or fill values from identity_data", () => {
+    const u = {
+      id: "u",
+      email: "a@b.co",
+      user_metadata: { provider_id: "999", user_name: "spoof", avatar_url: "https://evil.test/a.png" },
+      identities: [{ provider: "github", id: "7", identity_data: { provider_id: "7", user_name: "octo" } }],
+    } as unknown as User
+    expect(parseGithubProfile(u)).toMatchObject({ github_id: 7, github_login: "octo", avatar_url: null })
+  })
 })

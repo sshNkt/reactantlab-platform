@@ -1,7 +1,7 @@
 // P1 step a: create the template repository (idempotent). Stops cleanly if the app lacks "Workflows: write".
 // Run: node --no-warnings scripts/p1-a-template.ts
 // Docs: see lib/github/repos.ts for each endpoint.
-import { loadEnvLocal } from "../lib/github/env.ts";
+import { loadEnvLocal } from "../lib/github/load-env.ts";
 import { getInstallationClient, getOrg } from "../lib/github/client.ts";
 import { assertP1Repo, ensureOrgRepo, markAsTemplate, putFile, safeError } from "../lib/github/repos.ts";
 import { GRADE_WORKFLOW, TEMPLATE_FILES } from "../lib/github/p1-template.ts";

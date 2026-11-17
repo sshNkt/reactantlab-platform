@@ -2,7 +2,7 @@
 // Docs: refs https://docs.github.com/en/rest/git/refs#create-a-reference
 //       contents https://docs.github.com/en/rest/repos/contents#create-or-update-file-contents
 //       PR https://docs.github.com/en/rest/pulls/pulls#create-a-pull-request , get https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request
-import { loadEnvLocal } from "../lib/github/env.ts";
+import { loadEnvLocal } from "../lib/github/load-env.ts";
 import { getInstallationClient, getOrg } from "../lib/github/client.ts";
 import { putFile, requireP1RepoArg } from "../lib/github/repos.ts";
 

@@ -28,12 +28,13 @@ function parseHttpsUrl(value: unknown): string | null {
 }
 
 // Reads the GitHub identity of a Supabase user: identity_data holds provider_id, user_name,
-// avatar_url, email (user_metadata carries the same fields).
+// avatar_url, email. user_metadata is not used: it is not tied to the GitHub identity.
 export function parseGithubProfile(user: User): GithubProfile | null {
   const identity = user.identities?.find((i) => i.provider === "github")
-  const data: Record<string, unknown> = { ...user.user_metadata, ...identity?.identity_data }
+  if (!identity) return null
+  const data: Record<string, unknown> = { ...identity.identity_data }
 
-  const github_id = parseGithubId(data.provider_id ?? data.sub ?? identity?.id)
+  const github_id = parseGithubId(data.provider_id ?? data.sub ?? identity.id)
   const github_login = str(data.user_name) ?? str(data.preferred_username)
   if (!github_id || !github_login) return null
 

@@ -255,3 +255,21 @@ export const copy = {
     data: "We store your email only to send your invite.",
   },
 } as const
+
+// Dashboard /app strings. Approved by the owner; source: ТЗ дашборд (Obsidian).
+export const appCopy = {
+  startButton: "Start project",
+  startingButton: "Starting…",
+  startError: "Couldn't start the project. Try again.",
+  repoLabel: "Repository",
+  inviteLabel: "Invite",
+  invitePending: "pending",
+  inviteAccepted: "accepted",
+  inviteHint: "Accept the invite to get access to the repository.",
+  inviteLink: "Accept the invite",
+  inviteExpired: "expired",
+  resendHint: "Your invite expired or was declined. Send a new one to get access.",
+  resendButton: "Resend invite",
+  resendingButton: "Sending…",
+  resendError: "Couldn't send the invite. Try again in a minute.",
+} as const

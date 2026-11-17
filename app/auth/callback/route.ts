@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server"
 import { createClient } from "@/lib/supabase/server"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { parseGithubProfile } from "@/lib/auth/profile"
+import { syncProfile } from "@/lib/auth/sync-profile"
 
 function loginError(origin: string, code: string) {
   return NextResponse.redirect(new URL(`/login?error=${code}`, origin))
@@ -27,22 +28,8 @@ export async function GET(request: NextRequest) {
     return loginError(origin, "profile")
   }
 
-  // access_status is deliberately absent: new rows get the column default, existing rows keep their value.
-  const { error: upsertError } = await createAdminClient()
-    .from("users")
-    .upsert(
-      {
-        id: profile.id,
-        github_id: profile.github_id,
-        github_login: profile.github_login,
-        email: profile.email,
-        avatar_url: profile.avatar_url,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "id" }
-    )
-  if (upsertError) {
-    console.error("auth callback: user upsert failed", upsertError.code)
+  // Creates the row on first sign-in and refreshes login/avatar on every later one (see syncProfile).
+  if ((await syncProfile(createAdminClient(), profile)) === "failed") {
     await supabase.auth.signOut()
     return loginError(origin, "profile")
   }

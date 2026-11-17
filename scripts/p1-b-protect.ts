@@ -1,6 +1,6 @@
 // P1 step b: protect main and print the resulting protection. Usage: node --no-warnings scripts/p1-b-protect.ts <repo>
 // Check-run names: https://docs.github.com/en/rest/checks/runs#list-check-runs-for-a-git-reference
-import { loadEnvLocal } from "../lib/github/env.ts";
+import { loadEnvLocal } from "../lib/github/load-env.ts";
 import { getInstallationClient, getOrg } from "../lib/github/client.ts";
 import { getMainProtection, protectMain, requireP1RepoArg } from "../lib/github/repos.ts";
 

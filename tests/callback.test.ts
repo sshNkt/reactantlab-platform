@@ -3,11 +3,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 const exchange = vi.fn()
 const signOut = vi.fn()
 const upsert = vi.fn()
+const lookup = vi.fn()
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({ auth: { exchangeCodeForSession: exchange, signOut } }),
 }))
 vi.mock("@/lib/supabase/admin", () => ({
-  createAdminClient: () => ({ from: () => ({ upsert }) }),
+  createAdminClient: () => ({
+    from: () => ({ upsert, select: () => ({ eq: () => ({ maybeSingle: lookup }) }) }),
+  }),
 }))
 
 import { GET } from "@/app/auth/callback/route"
@@ -32,6 +35,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   vi.spyOn(console, "error").mockImplementation(() => {})
   upsert.mockResolvedValue({ error: null })
+  lookup.mockResolvedValue({ data: null, error: null })
 })
 
 describe("auth callback", () => {

@@ -3,7 +3,8 @@
 //       https://docs.github.com/en/rest/collaborators/invitations#list-repository-invitations
 //       https://docs.github.com/en/rest/collaborators/collaborators#check-if-a-user-is-a-repository-collaborator
 //       https://docs.github.com/en/rest/orgs/members#check-organization-membership-for-a-user
-import { loadEnvLocal, requireEnv } from "../lib/github/env.ts";
+import { loadEnvLocal } from "../lib/github/load-env.ts";
+import { requireEnv } from "../lib/github/env.ts";
 import { getInstallationClient, getOrg } from "../lib/github/client.ts";
 import { getInviteState, inviteCollaborator, requireP1RepoArg, safeError } from "../lib/github/repos.ts";
 

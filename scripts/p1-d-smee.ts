@@ -1,7 +1,8 @@
 // Forward smee.io deliveries (WEBHOOK_PROXY_URL) to the local dev server. The URL is never printed.
 // Usage: node --no-warnings scripts/p1-d-smee.ts   (dev server on PORT, default 3210)
 import SmeeClient from "smee-client";
-import { loadEnvLocal, requireEnv } from "../lib/github/env.ts";
+import { loadEnvLocal } from "../lib/github/load-env.ts";
+import { requireEnv } from "../lib/github/env.ts";
 
 loadEnvLocal();
 const target = `http://localhost:${process.env.PORT ?? "3210"}/api/github/webhook`;
