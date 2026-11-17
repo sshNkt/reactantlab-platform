@@ -154,6 +154,8 @@
   --container-page: 1200px;
   /* text paragraph width, from ТЗ (not in tokens.json) */
   --container-prose: 640px;
+  /* ticket text column width: max 720px, from the design system (not in tokens.json) */
+  --container-ticket: 720px;
 
   /* fonts */
   --font-sans:

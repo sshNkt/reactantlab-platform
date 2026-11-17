@@ -1,0 +1,25 @@
+import { dashboardCopy } from "@/lib/copy"
+import { getDashboardSession } from "@/lib/dashboard/session"
+import { loadRun, repoUrlOf } from "@/lib/projects/load-run"
+import { LinkButton } from "@/components/dashboard/shared/link-button"
+import { PageTitle } from "@/components/dashboard/shared/page-title"
+import { ProjectTabs } from "@/components/dashboard/project/project-tabs"
+
+export default async function ProjectPage() {
+  const session = await getDashboardSession()
+  const run = await loadRun(session.userId, session.githubId, session.login)
+  const repoUrl = repoUrlOf(run)
+  return (
+    <div className="flex flex-col gap-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <PageTitle>{dashboardCopy.nav.project}</PageTitle>
+        {repoUrl ? (
+          <LinkButton href={`${repoUrl}/tree/main/docs`} external variant="secondary">
+            {dashboardCopy.project.openInRepo}
+          </LinkButton>
+        ) : null}
+      </div>
+      <ProjectTabs />
+    </div>
+  )
+}

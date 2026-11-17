@@ -1,0 +1,17 @@
+import { PersonaAvatar } from "@/components/landing/persona-avatar"
+import { copy } from "@/lib/copy"
+import type { PersonaKey } from "@/lib/mock"
+
+/** Persona message: avatar and name above a surface card (design system, "Персонажи"). */
+export function PersonaLine({ persona, text }: { persona: PersonaKey; text: string }) {
+  const { name } = copy.personas[persona]
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center gap-2">
+        <PersonaAvatar persona={persona} name={name} className="size-6" />
+        <span className="text-h3 text-ink">{name}</span>
+      </div>
+      <p className="rounded-lg border border-border bg-surface p-4 text-body text-ink">{text}</p>
+    </div>
+  )
+}
