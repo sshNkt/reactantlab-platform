@@ -8,7 +8,15 @@ import type { GradeGithub, GradeRunInfo, PullInfo } from "@/lib/tickets/github"
 import { handleTicketEvent } from "@/lib/tickets/handle-event"
 import { ensureTicketRuns } from "@/lib/tickets/start"
 import type { TicketStore } from "@/lib/tickets/store"
-import { WORKING_STATUSES, type LinkPrInput, type LinkPrOutcome, type NewActivity, type SprintRunCtx, type SprintTicket, type TicketRun } from "@/lib/tickets/types"
+import { WORKING_STATUSES, type LinkPrInput, type LinkPrOutcome, type UnlinkOutcome, type NewActivity, type SprintRunCtx, type SprintTicket, type TicketRun } from "@/lib/tickets/types"
+
+/**
+ * `updatedAt` of a stub PR that the test did not set: the stub GitHub keeps `updated_at` like GitHub does, it moves one second forward
+ * every time the state of the PR (head, base, state, merge, title) differs from what was returned before. A test that races
+ * snapshots sets `updatedAt` itself.
+ */
+export const AUTO_TIME = "auto"
+const BASE_TIME = Date.parse("2027-01-11T14:00:00Z")
 
 export const REPO_ID = 900
 export const REPO = "org/slotly-octo"
@@ -28,6 +36,10 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[]; now?: 
   const defaults: SprintRunCtx = { id: "sr1", user_id: "u1", sprint_id: "s1", sprint_position: 1, repo: REPO, repo_id: REPO_ID, ticket_prefix: "SLOT", current_day: 1, completed_at: null }
   for (const r of opts.runs ?? [{}]) sprintRuns.set((r.id ?? defaults.id), { ...defaults, ...r })
   let seq = 0
+  /** pr_observed of the ticket runs: per ticket run, per PR number (see 20261119150000_ticket_observed_state.sql). */
+  const observed = new Map<string, Map<number, number>>()
+  const seenOf = (id: string, pr: number) => observed.get(id)?.get(pr) ?? null
+  const observe = (id: string, pr: number, at: number) => observed.set(id, (observed.get(id) ?? new Map()).set(pr, at))
 
   const codeOf = (ticketId: string) => Object.values(sprintTickets).flat().find((t) => t.id === ticketId)!
   const sorted = (runId: string) => [...ticketRuns.values()].filter((t) => t.sprint_run_id === runId).sort((a, b) => a.position - b.position)
@@ -80,9 +92,16 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[]; now?: 
   const link = (id: string, input: LinkPrInput): LinkPrOutcome => {
     const mode = input.mode ?? "keep"
     const t = ticketRuns.get(id)
-    const refused = { linked: false, previous_pr: t?.pr_number ?? null, head_changed: false }
-    if (!t || !WORKING_STATUSES.includes(t.status) || input.base !== "main") return refused
-    if (t.pr_number !== null && t.pr_number !== input.pr && (mode === "keep" || t.pr_number > input.pr)) return refused
+    const at = Date.parse(input.observedAt)
+    const refused = (reason: NonNullable<LinkPrOutcome["reason"]>): LinkPrOutcome => ({ linked: false, previous_pr: t?.pr_number ?? null, head_changed: false, reason })
+    if (!t) return refused("not_found")
+    if (!WORKING_STATUSES.includes(t.status)) return refused("not_working")
+    if (input.base !== "main") return refused("base")
+    const seen = seenOf(id, input.pr)
+    if (seen !== null && at < seen) return refused("stale")
+    if (seen !== null && at === seen && !input.reread && (t.pr_number !== input.pr || t.head_sha !== input.headSha)) return refused("same_time_conflict")
+    if (t.pr_number !== null && t.pr_number !== input.pr && (mode === "keep" || t.pr_number > input.pr)) return refused("other_pr")
+    observe(id, input.pr, at)
     const headChanged = t.head_sha !== null && t.head_sha !== input.headSha
     const previous = t.pr_number
     if (t.status === "in_review" && (headChanged || previous !== input.pr)) t.status = "in_progress"
@@ -92,7 +111,7 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[]; now?: 
     t.pr_branch = input.prBranch
     t.merged_head_sha = null
     t.merged_pr_number = null
-    return { linked: true, previous_pr: previous, head_changed: headChanged }
+    return { linked: true, previous_pr: previous, head_changed: headChanged, reason: null }
   }
 
   const store: TicketStore = {
@@ -138,14 +157,19 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[]; now?: 
       if (t) t.branch = branch
     },
     linkPr: async (id, input) => link(id, input),
-    unlinkPr: async (id, pr) => {
+    unlinkPr: async (id, pr, observedAt, reread): Promise<UnlinkOutcome> => {
       const t = ticketRuns.get(id)
-      if (!t || t.pr_number !== pr || t.status === "done") return false
+      if (!t || t.pr_number !== pr || t.status === "done") return { unlinked: false, reason: null }
+      const at = Date.parse(observedAt)
+      const seen = seenOf(id, pr)
+      if (seen !== null && at < seen) return { unlinked: false, reason: "stale" }
+      if (seen !== null && at === seen && !reread) return { unlinked: false, reason: "same_time_conflict" }
+      observe(id, pr, at)
       t.pr_number = null
       t.head_sha = null
       t.pr_branch = null
       t.status = "in_progress"
-      return true
+      return { unlinked: true, reason: null }
     },
     applyTestRun: async (id, input) => {
       const t = ticketRuns.get(id)
@@ -166,6 +190,9 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[]; now?: 
         return "already_done"
       }
       if (t.status === "locked") return "ignored"
+      const at = Date.parse(input.observedAt)
+      const seen = seenOf(id, input.pr)
+      if (seen !== null && at < seen) return "stale"
       const r = t.tests_result
       const passed = r !== null && r.status === "passed" && !r.block_reason && r.pr_number === input.pr && r.head_sha === input.headSha && (t.pr_number === input.pr || t.merged_pr_number === input.pr)
       if (passed) {
@@ -173,6 +200,7 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[]; now?: 
         return "done"
       }
       activityRow({ user_id: t.user_id, sprint_run_id: t.sprint_run_id, ticket_run_id: t.id, kind: "merged_unpassed", params: { pr: input.pr, ticket: t.code, head_sha: input.headSha }, url: `${input.repoUrl}/pull/${input.pr}`, dedupe_key: `merged_unpassed:${input.pr}` })
+      observe(id, input.pr, at)
       if (t.pr_number === input.pr) {
         const remember = t.merged_pr_number === null || t.merged_pr_number <= input.pr
         t.pr_number = null
@@ -231,14 +259,25 @@ export function fakeGradeGithub(opts: FakeGithubOptions = {}) {
   const branchDates = new Map<string, string>() // branch name -> last commit date
   const rate: { value: { remaining: number; limit: number } | null | Error } = { value: { remaining: 5000, limit: 5000 } }
   const fail = { pulls: false }
+  const seen = new Map<number, { sig: string; at: number }>()
+  let pullClock = BASE_TIME
+  const stamped = (p: PullInfo): PullInfo => {
+    if (p.updatedAt !== AUTO_TIME) return p
+    const { updatedAt: _ignored, ...state } = p
+    void _ignored
+    const sig = JSON.stringify(state)
+    const last = seen.get(p.number)
+    if (!last || last.sig !== sig) seen.set(p.number, { sig, at: (pullClock += 1000) })
+    return { ...p, updatedAt: new Date(seen.get(p.number)!.at).toISOString() }
+  }
   const gh: GradeGithub = {
     listOpenPulls: vi.fn(async (_repo, limit) => {
       if (fail.pulls) throw new Error("boom")
-      return [...pulls.values()].filter((p) => p.state === "open").slice(0, limit)
+      return [...pulls.values()].filter((p) => p.state === "open").slice(0, limit).map(stamped)
     }),
     listRecentPulls: vi.fn(async () => {
       if (fail.pulls) throw new Error("boom")
-      return [...pulls.values()].sort((a, b) => b.number - a.number)
+      return [...pulls.values()].sort((a, b) => b.number - a.number).map(stamped)
     }),
     listBranchNames: vi.fn(async () => {
       if (fail.pulls) throw new Error("boom")
@@ -252,7 +291,8 @@ export function fakeGradeGithub(opts: FakeGithubOptions = {}) {
     }),
     getPull: vi.fn(async (_repo, n) => {
       if (fail.pulls) throw Object.assign(new Error("HTTP 502"), { status: 502 })
-      return pulls.get(n) ?? null
+      const p = pulls.get(n)
+      return p ? stamped(p) : null
     }),
     listPullFilePaths: vi.fn(async (_repo, n) => ({ paths: files.get(n) ?? ["src/app.ts"], truncated: false })),
     listGradeRuns: vi.fn(async (_repo, sha) => runs.get(sha) ?? []),
@@ -274,7 +314,7 @@ export function world(opts: { runs?: Partial<SprintRunCtx>[]; files?: Record<num
 }
 
 export const openPull = (number: number, over: Partial<PullInfo> = {}): PullInfo => ({
-  number, state: "open", merged: false, mergedAt: null, title: "Work", headRef: "slot-101-fix", headSha: HEAD, baseRef: "main", headRepoId: REPO_ID, baseRepoId: REPO_ID, ...over,
+  number, state: "open", merged: false, mergedAt: null, title: "Work", headRef: "slot-101-fix", headSha: HEAD, baseRef: "main", headRepoId: REPO_ID, baseRepoId: REPO_ID, updatedAt: AUTO_TIME, ...over,
 })
 /** The report of the fixture, as written by the run (id, attempt). */
 export const withRun = (report: Record<string, unknown>, id: number, attempt = 1) => ({ ...report, run: { id, attempt } })
@@ -319,6 +359,7 @@ export function greenRun(w: { runs: Map<string, GradeRunInfo[]>; artifacts: Map<
 }
 
 const mirrored = new WeakSet<PullInfo>()
+
 type Obj = Record<string, unknown>
 const asObj = (v: unknown): Obj => (typeof v === "object" && v !== null ? (v as Obj) : {})
 
@@ -350,6 +391,7 @@ export async function evMirrored(w: { deps: TicketDeps; pulls: Map<number, PullI
         baseRef: String(asObj(pr.base).ref ?? ""),
         headRepoId: typeof asObj(head.repo).id === "number" ? (asObj(head.repo).id as number) : null,
         baseRepoId: typeof asObj(asObj(pr.base).repo).id === "number" ? (asObj(asObj(pr.base).repo).id as number) : REPO_ID,
+        updatedAt: typeof pr.updated_at === "string" ? pr.updated_at : AUTO_TIME,
       }
       mirrored.add(info)
       w.pulls.set(number, info)

@@ -99,7 +99,15 @@ export async function processGradeRun(deps: TicketDeps, loop: Loop, initial: Tic
   }
   if (ticket.head_sha !== run.headSha) {
     // The synchronize event has not arrived yet: bind the new head first, as synchronize would.
-    const linked = await deps.store.linkPr(ticket.id, { pr: prNumber, headSha: run.headSha, base: pr.baseRef, prBranch: pr.headRef, mode: "keep" })
+    const bind = (p: typeof pr, reread: boolean) =>
+      deps.store.linkPr(ticket.id, { pr: prNumber, headSha: run.headSha, base: p.baseRef, prBranch: p.headRef, observedAt: p.updatedAt, reread, mode: "keep" })
+    let linked = await bind(pr, false)
+    if (linked.reason === "same_time_conflict") {
+      // The same second, another state: read the PR again and judge by the fresh state; the re-read may write (database p_reread).
+      const again = await deps.gh.getPull(loop.repo, prNumber)
+      if (!again || again.state !== "open" || !isOwnPull(loop, again) || again.baseRef !== DEFAULT_BRANCH || again.headSha !== run.headSha) return "ignored"
+      linked = await bind(again, true)
+    }
     if (!linked.linked) return "ignored"
     ticket = { ...ticket, head_sha: run.headSha }
   }

@@ -3,7 +3,7 @@ import { isoNow, type TicketDeps } from "./deps"
 import type { Loop } from "./loop"
 import type { TicketRun } from "./types"
 
-export type MergedPull = { number: number; headSha: string; mergedAt: string | null; /** `base.ref` of the PR as GitHub has it now: only a merge into `main` counts. */ baseRef: string }
+export type MergedPull = { number: number; headSha: string; mergedAt: string | null; /** `base.ref` of the PR as GitHub has it now: only a merge into `main` counts. */ baseRef: string; /** `updated_at` of the PR snapshot. */ updatedAt: string }
 
 /**
  * A PR of the ticket was merged: one call to the database (`ticket_merge`, one transaction).
@@ -21,7 +21,11 @@ export async function handleMergedPull(deps: TicketDeps, loop: Loop, ticket: Tic
     console.info(`[tickets] pr #${pr.number} merged into ${pr.baseRef}, not ${DEFAULT_BRANCH}: ${ticket.code} is not closed`)
     return "ignored"
   }
-  const outcome = await deps.store.mergeTicket(ticket.id, { pr: pr.number, headSha: pr.headSha, mergedAt: pr.mergedAt ?? isoNow(deps), repoUrl: loop.repoUrl })
+  const outcome = await deps.store.mergeTicket(ticket.id, { pr: pr.number, headSha: pr.headSha, mergedAt: pr.mergedAt ?? isoNow(deps), repoUrl: loop.repoUrl, observedAt: pr.updatedAt })
+  if (outcome === "stale") {
+    console.info(`[tickets] pr #${pr.number} merged: a newer state of the PR is recorded already, ${ticket.code} unchanged`)
+    return "ignored"
+  }
   if (outcome === "ignored") console.info(`[tickets] pr #${pr.number} merged: ${ticket.code} is not in work`)
   return outcome === "already_done" ? "done" : outcome
 }

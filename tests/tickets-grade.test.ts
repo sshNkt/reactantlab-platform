@@ -218,6 +218,43 @@ describe("grade run: forks, the current head and the report identity", () => {
     expect(w.byCode("SLOT-102")).toMatchObject({ head_sha: "commitB", attempts: 1 })
   })
 
+  describe("same-second conflict while binding the head of the run", () => {
+    /** PR #5 is bound at HEAD; GitHub's first answer is commitB in the very same second as the recorded snapshot (conflict). */
+    async function conflict() {
+      const w = await secondTicket()
+      const recorded = (await w.gh.getPull({ owner: "org", name: "r" }, 5))!.updatedAt
+      const same = (over: Parameters<typeof openPull>[1] = {}) => openPull(5, { headRef: "slot-102-free-slots", updatedAt: recorded, ...over })
+      w.artifacts.set(33, reportZip(withRun({ ...fixture("failed.json"), head_sha: "commitB" }, 33)))
+      vi.mocked(w.gh.getPull).mockClear()
+      vi.mocked(w.gh.getPull).mockResolvedValueOnce(same({ headSha: "commitB" }))
+      return { w, same }
+    }
+
+    it("the PR is read again, linked with reread and the run is counted for the fresh head", async () => {
+      const { w, same } = await conflict()
+      w.pulls.set(5, same({ headSha: "commitB" })) // the re-read: still the same second, GitHub holds commitB
+      await run(w, 33, { head_sha: "commitB" })
+      expect(w.gh.getPull).toHaveBeenCalledTimes(2)
+      expect(w.byCode("SLOT-102")).toMatchObject({ pr_number: 5, head_sha: "commitB", attempts: 1, last_run_id: 33 })
+    })
+
+    it("a re-read that shows the PR closed ignores the run and writes nothing", async () => {
+      const { w, same } = await conflict()
+      w.pulls.set(5, same({ headSha: "commitB", state: "closed" }))
+      await run(w, 33, { head_sha: "commitB" })
+      expect(w.gh.getPull).toHaveBeenCalledTimes(2)
+      expect(w.byCode("SLOT-102")).toMatchObject({ pr_number: 5, head_sha: HEAD, attempts: 0, tests_result: null, last_run_id: null })
+    })
+
+    it("a re-read with another head than the run's ignores the run and writes nothing", async () => {
+      const { w, same } = await conflict()
+      w.pulls.set(5, same({ headSha: "commitC" }))
+      await run(w, 33, { head_sha: "commitB" })
+      expect(w.gh.getPull).toHaveBeenCalledTimes(2)
+      expect(w.byCode("SLOT-102")).toMatchObject({ pr_number: 5, head_sha: HEAD, attempts: 0, tests_result: null })
+    })
+  })
+
   it("a run of a closed PR or a PR whose head is in a fork is not counted", async () => {
     const w = await secondTicket()
     w.artifacts.set(32, reportZip(withRun(fixture("failed.json"), 32)))

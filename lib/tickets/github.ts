@@ -14,6 +14,10 @@ export type PullInfo = {
   headRepoId: number | null
   /** Id of the base repository (`base.repo.id`); null if GitHub did not return it (then the PR is not treated as own). With `headRepoId` it tells a fork PR from an own one. */
   baseRepoId: number | null
+  /** `updated_at` of the PR: orders snapshots of one PR (https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request). Resolution: one second. */
+  updatedAt: string
+  /** Set by `withFreshPull` on a snapshot read again after a same-time conflict (see `LinkPrInput.reread`). Never comes from GitHub. */
+  reread?: boolean
 }
 
 export type GradeRunInfo = {

@@ -227,8 +227,11 @@ describe("a closed PR without merge", () => {
     w.pulls.set(4, openPull(4, { headRef: "slot-102-other", headSha: "s4" }))
     w.pulls.set(5, openPull(5, { headRef: "slot-101-fork", headSha: "s5", headRepoId: 555 }))
     w.pulls.set(3, openPull(3, { headRef: "slot-101-services-page-3", headSha: "s3", state: "closed" }))
+    vi.mocked(w.gh.getPull).mockClear()
     await ev(w, "pull_request", "closed", pullPayload(3, "slot-101-services-page-3", "s3"))
     expect(w.byCode("SLOT-101")).toMatchObject({ pr_number: 2, head_sha: "s2", status: "in_progress" })
+    // PR #2 was recorded earlier under the same second (displaced by #3): the first bind is a same-time conflict, one re-read binds it.
+    expect(vi.mocked(w.gh.getPull).mock.calls.map((c) => c[1])).toEqual([3, 2])
   })
 
   it("leaves the ticket without a PR when no other open PR of it exists", async () => {
@@ -372,8 +375,10 @@ describe("second live run fixes", () => {
     w.pulls.set(1, openPull(1, { headRef: "slot-101-services-page" }))
     await ev(w, "pull_request", "opened", pullPayload(2, "slot-101-services-page-2", "s2"))
     w.pulls.set(2, openPull(2, { headRef: "slot-101-services-page-2", headSha: "s2", state: "closed" }))
+    vi.mocked(w.gh.getPull).mockClear()
     await ev(w, "pull_request", "closed", pullPayload(2, "slot-101-services-page-2", "s2"))
     expect(w.byCode("SLOT-101")).toMatchObject({ pr_number: 1, pr_branch: "slot-101-services-page" })
+    expect(vi.mocked(w.gh.getPull).mock.calls.map((c) => c[1])).toEqual([2, 1])
   })
 
   it("logs why a PR was linked: branch, title, only-open (no payload)", async () => {

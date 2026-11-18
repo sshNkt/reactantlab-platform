@@ -4,6 +4,7 @@ import type { TicketDeps } from "./deps"
 import { recordBranchPush } from "./push"
 import { GRADE_WORKFLOW_PATH, processGradeRun, processMergedGradeRun } from "./grade"
 import { byCode, loadLoop, type Loop } from "./loop"
+import { withFreshPull } from "./observed"
 import { applyPullState } from "./sync-pull"
 import { int, obj, str, type Obj } from "./payload"
 import { WORKING_STATUSES } from "./types"
@@ -61,8 +62,9 @@ async function handlePullRequestEvent(deps: TicketDeps, loop: Loop, action: stri
     console.info(`[tickets] pr #${number} ${action}: not found at GitHub, ignored`)
     return
   }
-  // Tickets are re-read by the store inside the RPCs; `loop` is only used to find the ticket of this PR.
-  await applyPullState(deps, loop, fresh, action === "opened" || action === "reopened")
+  // Tickets are re-read by the store inside the RPCs; `loop` is only used to find the ticket of this PR. A same-time conflict
+  // (the database cannot order two snapshots of one second) re-reads the PR and repeats, twice at most, then the error goes up.
+  await withFreshPull(deps, loop, fresh, (pr, current) => applyPullState(deps, current, pr, action === "opened" || action === "reopened"))
 }
 
 async function handleWorkflowRun(deps: TicketDeps, loop: Loop, action: string | null, run: Obj): Promise<void> {

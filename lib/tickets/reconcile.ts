@@ -6,6 +6,7 @@ import { isOwnPull, linkPullRequest, matchByName, unlinkAndRebind } from "./link
 import { recordBranchPush } from "./push"
 import { loadLoop, type Loop } from "./loop"
 import { handleMergedPull } from "./merge"
+import { withFreshPull } from "./observed"
 import { WORKING_STATUSES, type TicketRun } from "./types"
 
 /** Not more often than once per this many seconds per sprint run (a user has one active run, so: per user). */
@@ -35,8 +36,12 @@ export type ReconcileOptions = {
 const needsCheck = (t: TicketRun) => WORKING_STATUSES.includes(t.status)
 
 /** A sprint that is not settled: all tickets done (but not completed), or a locked ticket with everything before it done (nothing opened it). */
-const needsSettle = (tickets: TicketRun[]) =>
-  tickets.length > 0 && (tickets.every((t) => t.status === "done") || tickets.some((t) => t.status === "locked" && tickets.every((o) => o.position >= t.position || o.status === "done")))
+const needsSettle = (tickets: TicketRun[], currentDay: number) =>
+  tickets.length > 0 &&
+  (tickets.every((t) => t.status === "done") ||
+    tickets.some((t) => t.status === "locked" && tickets.every((o) => o.position >= t.position || o.status === "done")) ||
+    // The day lags behind the done tickets (older code opened the next ticket and failed before raising the day).
+    currentDay < Math.min(1 + tickets.filter((t) => t.status === "done").length, tickets.length))
 
 /**
  * Safety net for lost and late webhooks, called when Home, Board or Ticket is opened (wired in part C).
@@ -55,7 +60,7 @@ export async function reconcile(deps: TicketDeps, userId: string, options: Recon
     if (!run || run.completed_at !== null || run.repo_id === null || run.user_id !== userId) return { ran: false }
     const first = await loadLoop(deps, run)
     if (!first) return { ran: false }
-    if (!(first.tickets.some(needsCheck) || needsSettle(first.tickets))) {
+    if (!(first.tickets.some(needsCheck) || needsSettle(first.tickets, run.current_day))) {
       if (options.sweep) await deps.store.claimReconcile(run.id, RECONCILE_THROTTLE_SECONDS, nowOf(deps))
       return { ran: false }
     }
@@ -64,7 +69,7 @@ export async function reconcile(deps: TicketDeps, userId: string, options: Recon
     // A ticket that is done while the next one is still locked (a state left by older code, or a lost call) is settled first
     // (`sprint_settle`, idempotent); the steps below then see the opened ticket.
     let loop = first
-    if (needsSettle(first.tickets)) {
+    if (needsSettle(first.tickets, run.current_day)) {
       await step("settle sprint", async () => {
         await deps.store.settleSprint(run.id)
         loop = { ...first, tickets: await deps.store.listTicketRuns(run.id) }
@@ -112,12 +117,16 @@ async function reconcilePulls(deps: TicketDeps, loop: Loop): Promise<void> {
       // Closed without merge: nothing to link. Others are read against the stored state of this moment (a merge above may unlock a ticket).
       if (pr.state === "closed" && !pr.merged) continue
       if (remembered.has(pr.number)) continue
-      const fresh = { ...loop, tickets: await deps.store.listTicketRuns(loop.run.id) }
-      if (fresh.tickets.some((t) => t.pr_number === pr.number)) continue
-      const linked = await linkPullRequest(deps, fresh, pr, true)
-      if (!linked) continue
-      if (pr.merged) await handleMergedPull(deps, fresh, linked, { number: pr.number, headSha: pr.headSha, mergedAt: pr.mergedAt, baseRef: pr.baseRef })
-      else await reconcileGrade(deps, loop, linked)
+      await withFreshPull(deps, loop, pr, async (snapshot, current) => {
+        // The state is judged on THE snapshot of this attempt: a re-read may show a PR that was closed meanwhile.
+        if (snapshot.state === "closed" && !snapshot.merged) return
+        const fresh = { ...current, tickets: await deps.store.listTicketRuns(loop.run.id) }
+        if (fresh.tickets.some((t) => t.pr_number === snapshot.number)) return
+        const linked = await linkPullRequest(deps, fresh, snapshot, true)
+        if (!linked) return
+        if (snapshot.merged) await handleMergedPull(deps, fresh, linked, { number: snapshot.number, headSha: snapshot.headSha, mergedAt: snapshot.mergedAt, baseRef: snapshot.baseRef, updatedAt: snapshot.updatedAt })
+        else await reconcileGrade(deps, loop, linked)
+      })
     }
   })
 }
@@ -140,10 +149,14 @@ async function reconcileNewerPulls(deps: TicketDeps, loop: Loop): Promise<void> 
     if (!candidate) continue
     await step(`newer pr ${ticket.code}`, async () => {
       const pr = await deps.gh.getPull(loop.repo, candidate.number)
-      if (!pr || pr.state !== "open" || pr.merged || pr.baseRef !== DEFAULT_BRANCH) return
-      const fresh = { ...loop, tickets: await deps.store.listTicketRuns(loop.run.id) }
-      const relinked = await linkPullRequest(deps, fresh, pr, true)
-      if (relinked) await reconcileGrade(deps, loop, relinked)
+      if (!pr) return
+      await withFreshPull(deps, loop, pr, async (snapshot, current) => {
+        // Open, not merged, base main: judged on the snapshot of this attempt (a re-read may differ).
+        if (snapshot.state !== "open" || snapshot.merged || snapshot.baseRef !== DEFAULT_BRANCH) return
+        const fresh = { ...current, tickets: await deps.store.listTicketRuns(loop.run.id) }
+        const relinked = await linkPullRequest(deps, fresh, snapshot, true)
+        if (relinked) await reconcileGrade(deps, loop, relinked)
+      })
     })
   }
 }
@@ -156,25 +169,29 @@ async function reconcileLinkedPull(deps: TicketDeps, loop: Loop, ticket: TicketR
     console.info(`[tickets] reconcile: PR #${prNumber} of ${ticket.code} not found`)
     return
   }
-  if (!isOwnPull(loop, pr)) {
-    console.info(`[tickets] reconcile: PR #${prNumber} of ${ticket.code} has its head outside this repository`)
-    return
-  }
-  // Linked PR whose base is not main (the base was changed after linking, the event was lost): it does not count any more.
-  if (pr.baseRef !== DEFAULT_BRANCH) {
-    await unlinkAndRebind(deps, loop, ticket, prNumber)
-    return
-  }
-  if (pr.merged) {
-    await handleMergedPull(deps, loop, ticket, { number: pr.number, headSha: pr.headSha, mergedAt: pr.mergedAt, baseRef: pr.baseRef })
-    return
-  }
-  if (pr.state === "closed") {
-    await unlinkAndRebind(deps, loop, ticket, prNumber)
-    return
-  }
-  const linked = await linkPullRequest(deps, loop, pr, true)
-  if (linked) await reconcileGrade(deps, loop, linked)
+  await withFreshPull(deps, loop, pr, async (snapshot, current) => {
+    if (!isOwnPull(loop, snapshot)) {
+      console.info(`[tickets] reconcile: PR #${prNumber} of ${ticket.code} has its head outside this repository`)
+      return
+    }
+    const own = current.tickets.find((t) => t.id === ticket.id) ?? ticket
+    const number = snapshot.number
+    // Linked PR whose base is not main (the base was changed after linking, the event was lost): it does not count any more.
+    if (snapshot.baseRef !== DEFAULT_BRANCH) {
+      await unlinkAndRebind(deps, current, own, number, snapshot.updatedAt, snapshot.reread === true)
+      return
+    }
+    if (snapshot.merged) {
+      await handleMergedPull(deps, current, own, { number, headSha: snapshot.headSha, mergedAt: snapshot.mergedAt, baseRef: snapshot.baseRef, updatedAt: snapshot.updatedAt })
+      return
+    }
+    if (snapshot.state === "closed") {
+      await unlinkAndRebind(deps, current, own, number, snapshot.updatedAt, snapshot.reread === true)
+      return
+    }
+    const linked = await linkPullRequest(deps, current, snapshot, true)
+    if (linked) await reconcileGrade(deps, loop, linked)
+  })
 }
 
 /** The newest finished, not cancelled grade run of the current head commit; counted only if it is not counted yet. */

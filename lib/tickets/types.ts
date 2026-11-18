@@ -77,8 +77,9 @@ export type TestsResult = {
   head_sha: string
   /**
    * The PR this report belongs to. Written by `ticket_apply_run` / `ticket_apply_merged_run` from their arguments. Reports counted
-   * before the column existed may lack it (the migration fills in what it can): such a report never closes a ticket, because
-   * `ticket_merge` needs the number to match. Hence the field may be missing or null and nothing may treat it as a PR.
+   * before the column existed, or counted before 20261119150000 (which removed the number from every stored report), lack it: such a
+   * report never closes a ticket (`ticket_merge` needs the number to match) and is not shown as current. Hence the field may be
+   * missing or null.
    */
   pr_number?: number | null
   ticket: string
@@ -134,13 +135,35 @@ export type ApplyTestRunOutcome = "applied" | "duplicate" | "stale"
  */
 export type UnpassedMerge = { ticket_run_id: string; pr: number; head_sha: string }
 
-/** What `ticket_link_pr` did: `linked` false = nothing changed (ticket not in work, base is not main, another PR). */
-export type LinkPrOutcome = { linked: boolean; previous_pr: number | null; head_changed: boolean }
-export type LinkPrInput = { pr: number; headSha: string; /** Base branch of the PR (`base.ref`): only `main` links. */ base: string; prBranch: string | null; mode?: LinkMode }
+/**
+ * Why `ticket_link_pr` changed nothing. `stale`: the snapshot is older than the one recorded for this PR; `same_time_conflict`: same
+ * time, different state (the caller re-reads the PR and repeats); the others are ordinary refusals.
+ */
+export type LinkRefusal = "not_found" | "not_working" | "base" | "stale" | "same_time_conflict" | "other_pr"
+/** What `ticket_link_pr` did: `linked` false = nothing changed, `reason` says why (null when linked). */
+export type LinkPrOutcome = { linked: boolean; previous_pr: number | null; head_changed: boolean; reason: LinkRefusal | null }
+export type LinkPrInput = {
+  pr: number
+  headSha: string
+  /** Base branch of the PR (`base.ref`): only `main` links. */
+  base: string
+  prBranch: string | null
+  /** `updated_at` of the PR as GitHub returned it (get a pull request): orders snapshots of the same PR in the database. */
+  observedAt: string
+  /** The snapshot was read again after a same-time conflict: it may overwrite a record of the same second (database `p_reread`). */
+  reread?: boolean
+  mode?: LinkMode
+}
 
-export type MergeTicketInput = { pr: number; headSha: string; mergedAt: string; repoUrl: string }
-/** `done` closed now, `already_done` closed before, `unpassed` merged without a passing report, `ignored` no such ticket run / still locked. */
-export type MergeTicketOutcome = "done" | "already_done" | "unpassed" | "ignored"
+/** `ticket_unlink_pr`: `reason` only when nothing changed because of the snapshot's time. */
+export type UnlinkOutcome = { unlinked: boolean; reason: "stale" | "same_time_conflict" | null }
+
+export type MergeTicketInput = { pr: number; headSha: string; mergedAt: string; repoUrl: string; /** `updated_at` of the PR snapshot, see LinkPrInput. */ observedAt: string }
+/**
+ * `done` closed now, `already_done` closed before, `unpassed` merged without a passing report, `ignored` no such ticket run / still locked,
+ * `stale` an older snapshot than the recorded one (nothing written). A merge has no same-time conflict: it is terminal.
+ */
+export type MergeTicketOutcome = "done" | "already_done" | "unpassed" | "ignored" | "stale"
 
 export type MergedRunInput = {
   pr: number

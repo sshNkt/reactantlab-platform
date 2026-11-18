@@ -1,4 +1,4 @@
-// Check of the ticket transition functions (supabase/migrations/20261119120000_ticket_transitions.sql) on the dev database
+// Check of the ticket transition functions (supabase/migrations/20261119120000_ticket_transitions.sql and 20261119150000_ticket_observed_state.sql) on the dev database
 // from .env.local (NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SECRET_KEY, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY).
 // Run after the migration is applied: node scripts/check-ticket-transitions.ts
 // Parallel RPCs over HTTP may or may not overlap in the database; the checks hold for every order, so a PASS is
@@ -55,6 +55,7 @@ async function scenario(statuses: string[], extra: Row[] = []) {
   return { userId, sprintRunId: run.id as string, ids };
 }
 const ticket = async (id: string) => must(await db.from("ticket_runs").select("*").eq("id", id).single(), "ticket_runs select") as Row;
+const observedMs = (row: Row, pr: number) => Date.parse((row.pr_observed as Record<string, string>)[String(pr)]);
 const activity = async (sprintRunId: string, kind: string) =>
   must(await db.from("activity").select("id").eq("sprint_run_id", sprintRunId).eq("kind", kind), "activity select").length;
 const passed = (pr: number, head: string, code: string) => ({
@@ -66,7 +67,7 @@ try {
   // a) two parallel merges of the last ticket: one closing, one `merged` row, one `sprint_done`
   {
     const s = await scenario(["done", "done", "in_progress"], [{}, {}, { pr_number: 3, head_sha: "sha3", tests_result: passed(3, "sha3", "SLOT-103"), last_run_id: 1, last_run_attempt: 1, attempts: 1 }]);
-    const call = () => db.rpc("ticket_merge", { p_ticket_run_id: s.ids[2], p_pr: 3, p_head_sha: "sha3", p_merged_at: new Date().toISOString(), p_repo_url: REPO_URL });
+    const call = () => db.rpc("ticket_merge", { p_ticket_run_id: s.ids[2], p_pr: 3, p_head_sha: "sha3", p_merged_at: new Date().toISOString(), p_repo_url: REPO_URL, p_observed_at: new Date().toISOString() });
     const results = await Promise.all([call(), call()]);
     const errors = results.map((r) => r.error?.message).filter(Boolean);
     const outcomes = results.map((r) => (r.data as { result?: string } | null)?.result);
@@ -86,7 +87,7 @@ try {
     const s = await scenario(["in_progress", "locked", "locked"], [{ pr_number: 1, head_sha: "h1" }]);
     const [applied, linked] = await Promise.all([
       db.rpc("ticket_apply_run", { p_ticket_run_id: s.ids[0], p_pr: 1, p_head_sha: "h1", p_run_id: 5, p_attempt: 1, p_result: passed(1, "h1", "SLOT-101"), p_status: "in_review", p_block: false }),
-      db.rpc("ticket_link_pr", { p_ticket_run_id: s.ids[0], p_pr: 2, p_head_sha: "h2", p_base: "main", p_pr_branch: "slot-101-b", p_mode: "newer" }),
+      db.rpc("ticket_link_pr", { p_ticket_run_id: s.ids[0], p_pr: 2, p_head_sha: "h2", p_base: "main", p_pr_branch: "slot-101-b", p_mode: "newer", p_observed_at: new Date().toISOString() }),
     ]);
     const row = await ticket(s.ids[0]);
     const result = row.tests_result as { pr_number?: number } | null;
@@ -103,10 +104,10 @@ try {
   // c) a PR into another base is not linked
   {
     const s = await scenario(["open", "locked", "locked"]);
-    const r = await db.rpc("ticket_link_pr", { p_ticket_run_id: s.ids[0], p_pr: 1, p_head_sha: "h1", p_base: "develop", p_pr_branch: "b", p_mode: "keep" });
+    const r = await db.rpc("ticket_link_pr", { p_ticket_run_id: s.ids[0], p_pr: 1, p_head_sha: "h1", p_base: "develop", p_pr_branch: "b", p_mode: "keep", p_observed_at: new Date().toISOString() });
     const row = await ticket(s.ids[0]);
     report(!r.error && (r.data as { linked?: boolean } | null)?.linked === false && row.pr_number === null && row.status === "open", "c) base is not main", r.error ? `rpc error: ${r.error.message}` : `linked=${(r.data as { linked?: boolean }).linked}, pr=${row.pr_number}, status=${row.status}`);
-    const ok = await db.rpc("ticket_link_pr", { p_ticket_run_id: s.ids[0], p_pr: 1, p_head_sha: "h1", p_base: "main", p_pr_branch: "b", p_mode: "keep" });
+    const ok = await db.rpc("ticket_link_pr", { p_ticket_run_id: s.ids[0], p_pr: 1, p_head_sha: "h1", p_base: "main", p_pr_branch: "b", p_mode: "keep", p_observed_at: new Date().toISOString() });
     const after = await ticket(s.ids[0]);
     report(!ok.error && (ok.data as { linked?: boolean } | null)?.linked === true && after.pr_number === 1 && after.status === "in_progress", "c2) base main links, open -> in_progress", `pr=${after.pr_number}, status=${after.status}`);
   }
@@ -124,8 +125,8 @@ try {
   {
     const s = await scenario(["in_progress", "locked", "locked"]);
     const calls = await Promise.all([
-      anon.rpc("ticket_merge", { p_ticket_run_id: s.ids[0], p_pr: 1, p_head_sha: "h", p_merged_at: new Date().toISOString(), p_repo_url: REPO_URL }),
-      anon.rpc("ticket_link_pr", { p_ticket_run_id: s.ids[0], p_pr: 1, p_head_sha: "h", p_base: "main", p_pr_branch: "b", p_mode: "keep" }),
+      anon.rpc("ticket_merge", { p_ticket_run_id: s.ids[0], p_pr: 1, p_head_sha: "h", p_merged_at: new Date().toISOString(), p_repo_url: REPO_URL, p_observed_at: new Date().toISOString() }),
+      anon.rpc("ticket_link_pr", { p_ticket_run_id: s.ids[0], p_pr: 1, p_head_sha: "h", p_base: "main", p_pr_branch: "b", p_mode: "keep", p_observed_at: new Date().toISOString() }),
       anon.rpc("sprint_settle", { p_sprint_run_id: s.sprintRunId }),
     ]);
     const row = await ticket(s.ids[0]);
@@ -136,7 +137,7 @@ try {
     const s = await scenario(["in_progress", "locked", "locked"], [{ merged_pr_number: 1, merged_head_sha: "h1" }]);
     const [applied, linked] = await Promise.all([
       db.rpc("ticket_apply_merged_run", { p_ticket_run_id: s.ids[0], p_pr: 1, p_head_sha: "h1", p_pr_branch: "slot-101-a", p_run_id: 5, p_attempt: 1, p_result: passed(1, "h1", "SLOT-101"), p_merged_at: new Date().toISOString(), p_repo_url: REPO_URL, p_tests_url: null }),
-      db.rpc("ticket_link_pr", { p_ticket_run_id: s.ids[0], p_pr: 2, p_head_sha: "h2", p_base: "main", p_pr_branch: "slot-101-b", p_mode: "newer" }),
+      db.rpc("ticket_link_pr", { p_ticket_run_id: s.ids[0], p_pr: 2, p_head_sha: "h2", p_base: "main", p_pr_branch: "slot-101-b", p_mode: "newer", p_observed_at: new Date().toISOString() }),
     ]);
     const row = await ticket(s.ids[0]);
     const outcome = (applied.data as { outcome?: string } | null)?.outcome;
@@ -152,7 +153,7 @@ try {
       [{ pr_number: 1, head_sha: "h1", tests_result: passed(1, "h1", "SLOT-101"), last_run_id: 1, last_run_attempt: 1, attempts: 1 }, { pr_number: 2, head_sha: "h2" }],
     );
     const results = await Promise.all([
-      db.rpc("ticket_merge", { p_ticket_run_id: s.ids[0], p_pr: 1, p_head_sha: "h1", p_merged_at: new Date().toISOString(), p_repo_url: REPO_URL }),
+      db.rpc("ticket_merge", { p_ticket_run_id: s.ids[0], p_pr: 1, p_head_sha: "h1", p_merged_at: new Date().toISOString(), p_repo_url: REPO_URL, p_observed_at: new Date().toISOString() }),
       db.rpc("ticket_apply_run", { p_ticket_run_id: s.ids[1], p_pr: 2, p_head_sha: "h2", p_run_id: 6, p_attempt: 1, p_result: passed(2, "h2", "SLOT-102"), p_status: "in_review", p_block: false }),
       db.rpc("sprint_settle", { p_sprint_run_id: s.sprintRunId }),
     ]);
@@ -174,7 +175,7 @@ try {
     const s = await scenario(["in_progress", "locked", "locked"], [{ pr_number: 1, head_sha: "h1", tests_result: passed(1, "h1", "SLOT-101"), last_run_id: 1, last_run_attempt: 1, attempts: 1 }]);
     const failedResult = { ...passed(1, "h1", "SLOT-101"), status: "failed", passed: 0, run: { id: 9, attempt: 1, url: null, completed_at: new Date().toISOString() } };
     const [merge, apply] = await Promise.all([
-      db.rpc("ticket_merge", { p_ticket_run_id: s.ids[0], p_pr: 1, p_head_sha: "h1", p_merged_at: new Date().toISOString(), p_repo_url: REPO_URL }),
+      db.rpc("ticket_merge", { p_ticket_run_id: s.ids[0], p_pr: 1, p_head_sha: "h1", p_merged_at: new Date().toISOString(), p_repo_url: REPO_URL, p_observed_at: new Date().toISOString() }),
       db.rpc("ticket_apply_run", { p_ticket_run_id: s.ids[0], p_pr: 1, p_head_sha: "h1", p_run_id: 9, p_attempt: 1, p_result: failedResult, p_status: "in_progress", p_block: false }),
     ]);
     const row = await ticket(s.ids[0]);
@@ -194,11 +195,11 @@ try {
     const calls = await Promise.all([
       db.rpc("ticket_apply_run", { p_ticket_run_id: s.ids[0], p_pr: 0, p_head_sha: "h1", p_run_id: 5, p_attempt: 1, p_result: passed(1, "h1", "SLOT-101"), p_status: "in_review", p_block: false }),
       db.rpc("ticket_apply_run", { p_ticket_run_id: s.ids[0], p_pr: 1, p_head_sha: "h1", p_run_id: 5, p_attempt: 0, p_result: passed(1, "h1", "SLOT-101"), p_status: "in_review", p_block: false }),
-      db.rpc("ticket_merge", { p_ticket_run_id: s.ids[0], p_pr: 1, p_head_sha: "", p_merged_at: now, p_repo_url: REPO_URL }),
-      db.rpc("ticket_unlink_pr", { p_ticket_run_id: null, p_pr: 1 }),
+      db.rpc("ticket_merge", { p_ticket_run_id: s.ids[0], p_pr: 1, p_head_sha: "", p_merged_at: now, p_repo_url: REPO_URL, p_observed_at: new Date().toISOString() }),
+      db.rpc("ticket_unlink_pr", { p_ticket_run_id: null, p_pr: 1, p_observed_at: new Date().toISOString() }),
       db.rpc("sprint_settle", { p_sprint_run_id: null }),
-      db.rpc("ticket_link_pr", { p_ticket_run_id: s.ids[0], p_pr: 0, p_head_sha: "h9", p_base: "main", p_pr_branch: "b", p_mode: "keep" }),
-      db.rpc("ticket_link_pr", { p_ticket_run_id: s.ids[0], p_pr: 2, p_head_sha: "h9", p_base: "main", p_pr_branch: "b", p_mode: "force" }),
+      db.rpc("ticket_link_pr", { p_ticket_run_id: s.ids[0], p_pr: 0, p_head_sha: "h9", p_base: "main", p_pr_branch: "b", p_mode: "keep", p_observed_at: new Date().toISOString() }),
+      db.rpc("ticket_link_pr", { p_ticket_run_id: s.ids[0], p_pr: 2, p_head_sha: "h9", p_base: "main", p_pr_branch: "b", p_mode: "force", p_observed_at: new Date().toISOString() }),
       db.rpc("ticket_apply_merged_run", { p_ticket_run_id: s.ids[0], p_pr: 1, p_head_sha: "h1", p_pr_branch: null, p_run_id: 0, p_attempt: 1, p_result: passed(1, "h1", "SLOT-101"), p_merged_at: now, p_repo_url: REPO_URL, p_tests_url: null }),
     ]);
     const row = await ticket(s.ids[0]);
@@ -208,6 +209,119 @@ try {
       `errors=${calls.map((c) => (c.error ? (/bad input/.test(c.error.message) ? "bad input" : c.error.message) : "none")).join(" | ")}, ticket unchanged=${row.pr_number === 1 && row.attempts === 0}`,
     );
   }
+
+  // j) two ticket_link_pr of one PR in parallel, snapshots (t1, sha1) and (t2, sha2), t1 < t2: the result is (t2, sha2) in either order
+  {
+    const s = await scenario(["in_progress", "locked", "locked"], [{ pr_number: 1, head_sha: "h0" }]);
+    const t1 = "2027-01-12T10:00:01.000Z";
+    const t2 = "2027-01-12T10:00:02.000Z";
+    const link = (sha: string, t: string) => db.rpc("ticket_link_pr", { p_ticket_run_id: s.ids[0], p_pr: 1, p_head_sha: sha, p_base: "main", p_pr_branch: "slot-101-a", p_mode: "keep", p_observed_at: t });
+    const results = await Promise.all([link("sha1", t1), link("sha2", t2)]);
+    const row = await ticket(s.ids[0]);
+    const refused = results.map((r) => (r.data as { reason?: string } | null)?.reason ?? "linked");
+    report(
+      results.every((r) => !r.error) && row.head_sha === "sha2" && observedMs(row, 1) === Date.parse(t2) && refused.every((x) => x === "linked" || x === "stale"),
+      "j) parallel ticket_link_pr, older snapshot never wins",
+      results.find((r) => r.error) ? `rpc error: ${results.find((r) => r.error)?.error?.message}` : `outcomes=${refused.join(",")}, head=${row.head_sha}, observed=${JSON.stringify(row.pr_observed)}`,
+    );
+  }
+
+  // k) unlink by a closed snapshot (t1) in parallel with link by an open one (t2 > t1): the PR stays linked (the open one is newer)
+  {
+    const s = await scenario(["in_progress", "locked", "locked"], [{ pr_number: 1, head_sha: "h0", pr_observed: { "1": "2027-01-12T10:00:00.000Z" } }]);
+    const t1 = "2027-01-12T10:00:01.000Z";
+    const t2 = "2027-01-12T10:00:02.000Z";
+    const [unlinked, linked] = await Promise.all([
+      db.rpc("ticket_unlink_pr", { p_ticket_run_id: s.ids[0], p_pr: 1, p_observed_at: t1 }),
+      db.rpc("ticket_link_pr", { p_ticket_run_id: s.ids[0], p_pr: 1, p_head_sha: "h2", p_base: "main", p_pr_branch: "slot-101-a", p_mode: "keep", p_observed_at: t2 }),
+    ]);
+    const row = await ticket(s.ids[0]);
+    report(
+      !unlinked.error && !linked.error && row.pr_number === 1 && row.head_sha === "h2" && row.status === "in_progress" && observedMs(row, 1) === Date.parse(t2),
+      "k) closed (t1) vs open (t2) in parallel: stays linked",
+      unlinked.error || linked.error ? `rpc error: ${(unlinked.error ?? linked.error)?.message}` : `unlink=${JSON.stringify(unlinked.data)}, pr=${row.pr_number}, head=${row.head_sha}`,
+    );
+    // and in sequence: an open snapshot older than the closed one does not bind the PR again
+    const s2 = await scenario(["in_progress", "locked", "locked"], [{ pr_number: 1, head_sha: "h0", pr_observed: { "1": "2027-01-12T10:00:00.000Z" } }]);
+    const un = await db.rpc("ticket_unlink_pr", { p_ticket_run_id: s2.ids[0], p_pr: 1, p_observed_at: t2 });
+    const old = await db.rpc("ticket_link_pr", { p_ticket_run_id: s2.ids[0], p_pr: 1, p_head_sha: "h1", p_base: "main", p_pr_branch: "slot-101-a", p_mode: "keep", p_observed_at: t1 });
+    const after = await ticket(s2.ids[0]);
+    report(
+      !un.error && !old.error && (un.data as { unlinked?: boolean }).unlinked === true && (old.data as { reason?: string }).reason === "stale" && after.pr_number === null,
+      "k2) open (t1) after closed (t2): stale, not bound",
+      `unlink=${JSON.stringify(un.data)}, link=${JSON.stringify(old.data)}, pr=${after.pr_number}`,
+    );
+  }
+
+  // l) equal time, another head sha: same_time_conflict, nothing changes (link and unlink)
+  {
+    const s = await scenario(["in_progress", "locked", "locked"], [{ pr_number: 1, head_sha: "h1", pr_observed: { "1": "2027-01-12T10:00:01.000Z" } }]);
+    const t = "2027-01-12T10:00:01.000Z";
+    const linked = await db.rpc("ticket_link_pr", { p_ticket_run_id: s.ids[0], p_pr: 1, p_head_sha: "h2", p_base: "main", p_pr_branch: "slot-101-a", p_mode: "keep", p_observed_at: t });
+    const unlinked = await db.rpc("ticket_unlink_pr", { p_ticket_run_id: s.ids[0], p_pr: 1, p_observed_at: t });
+    const same = await db.rpc("ticket_link_pr", { p_ticket_run_id: s.ids[0], p_pr: 1, p_head_sha: "h1", p_base: "main", p_pr_branch: "slot-101-a", p_mode: "keep", p_observed_at: t });
+    const row = await ticket(s.ids[0]);
+    report(
+      !linked.error && !unlinked.error && !same.error &&
+        (linked.data as { reason?: string }).reason === "same_time_conflict" && (unlinked.data as { reason?: string }).reason === "same_time_conflict" &&
+        (same.data as { linked?: boolean }).linked === true && row.pr_number === 1 && row.head_sha === "h1",
+      "l) same time, other state: same_time_conflict; same state: idempotent",
+      `link=${JSON.stringify(linked.data)}, unlink=${JSON.stringify(unlinked.data)}, same=${JSON.stringify(same.data)}, head=${row.head_sha}`,
+    );
+  }
+
+  // l2) the same second, another head: with p_reread the write is allowed, without it nothing changes
+  {
+    const s = await scenario(["in_progress", "locked", "locked"], [{ pr_number: 1, head_sha: "h1", pr_observed: { "1": "2027-01-12T10:00:01.000Z" } }]);
+    const t = "2027-01-12T10:00:01.000Z";
+    const args = { p_ticket_run_id: s.ids[0], p_pr: 1, p_head_sha: "h2", p_base: "main", p_pr_branch: "slot-101-a", p_mode: "keep", p_observed_at: t };
+    const without = await db.rpc("ticket_link_pr", args);
+    const mid = await ticket(s.ids[0]);
+    const withReread = await db.rpc("ticket_link_pr", { ...args, p_reread: true });
+    const older = await db.rpc("ticket_link_pr", { ...args, p_head_sha: "h3", p_observed_at: "2027-01-12T10:00:00.000Z", p_reread: true });
+    const row = await ticket(s.ids[0]);
+    report(
+      !without.error && !withReread.error && !older.error && (without.data as { reason?: string }).reason === "same_time_conflict" && mid.head_sha === "h1" &&
+        (withReread.data as { linked?: boolean }).linked === true && (older.data as { reason?: string }).reason === "stale" && row.head_sha === "h2",
+      "l2) same second: p_reread writes, no p_reread conflicts, older is stale even with p_reread",
+      `without=${JSON.stringify(without.data)}, reread=${JSON.stringify(withReread.data)}, older=${JSON.stringify(older.data)}, head=${row.head_sha}`,
+    );
+  }
+
+  // l3) the same second, the PR recorded as unlinked: an open snapshot conflicts without p_reread, binds with it
+  {
+    const s = await scenario(["in_progress", "locked", "locked"], [{ pr_observed: { "1": "2027-01-12T10:00:02.000Z" } }]);
+    const args = { p_ticket_run_id: s.ids[0], p_pr: 1, p_head_sha: "h1", p_base: "main", p_pr_branch: "slot-101-a", p_mode: "keep", p_observed_at: "2027-01-12T10:00:02.000Z" };
+    const without = await db.rpc("ticket_link_pr", args);
+    const mid = await ticket(s.ids[0]);
+    const withReread = await db.rpc("ticket_link_pr", { ...args, p_reread: true });
+    const row = await ticket(s.ids[0]);
+    report(
+      !without.error && !withReread.error && (without.data as { reason?: string }).reason === "same_time_conflict" && mid.pr_number === null &&
+        (withReread.data as { linked?: boolean }).linked === true && row.pr_number === 1,
+      "l3) same second, PR not linked: conflict without p_reread, binds with it",
+      `without=${JSON.stringify(without.data)}, reread=${JSON.stringify(withReread.data)}, pr=${row.pr_number}`,
+    );
+  }
+
+  // n) observations are per PR: PR 5 closed, PR 6 linked and closed, then an older open snapshot of PR 5 does not bind it
+  {
+    const s = await scenario(["in_progress", "locked", "locked"]);
+    const T = (n: number) => `2027-01-12T10:00:0${n}.000Z`;
+    const link = (pr: number, t: string) => db.rpc("ticket_link_pr", { p_ticket_run_id: s.ids[0], p_pr: pr, p_head_sha: `h${pr}`, p_base: "main", p_pr_branch: `slot-101-${pr}`, p_mode: "newer", p_observed_at: t });
+    const unlink = (pr: number, t: string) => db.rpc("ticket_unlink_pr", { p_ticket_run_id: s.ids[0], p_pr: pr, p_observed_at: t });
+    const steps = [await link(5, T(1)), await unlink(5, T(3)), await link(6, T(4)), await unlink(6, T(6))];
+    const late = await link(5, T(2));
+    const row = await ticket(s.ids[0]);
+    report(
+      steps.every((r) => !r.error) && !late.error && (late.data as { reason?: string }).reason === "stale" && row.pr_number === null && observedMs(row, 5) === Date.parse(T(3)) && observedMs(row, 6) === Date.parse(T(6)),
+      "n) per-PR observations: a late open snapshot of PR 5 is stale after PR 6 came and went",
+      `late=${JSON.stringify(late.data)}, pr=${row.pr_number}, observed=${JSON.stringify(row.pr_observed)}`,
+    );
+  }
+  // (m, the backfill that removes pr_number from old reports, is not checked here: the dev database holds real reports with a
+  // number written by the functions, so "no report has a number" would fail for the right reason, and a test row cannot be made
+  // to look like pre-migration data without writing the number back by hand.)
 } catch (error) {
   failed = true;
   console.log(`FAIL script error: ${error instanceof Error ? error.message : "unknown"}`);

@@ -32,7 +32,7 @@ describe("closing a ticket is one transition", () => {
   it("two merges at once and a redelivery: one closing, one `merged` row, one `sprint_done`", async () => {
     const w = await lastTicket()
     const id = w.byCode("SLOT-103").id
-    const input = { pr: 3, headSha: HEAD, mergedAt: "2027-01-12T10:00:00.000Z", repoUrl: "https://github.com/org/slotly-octo" }
+    const input = { pr: 3, headSha: HEAD, mergedAt: "2027-01-12T10:00:00.000Z", repoUrl: "https://github.com/org/slotly-octo", observedAt: "2027-01-12T10:00:00Z" }
     const outcomes = await Promise.all([w.store.mergeTicket(id, input), w.store.mergeTicket(id, input)])
     expect(outcomes.filter((o) => o === "done")).toHaveLength(1)
     expect(outcomes.filter((o) => o === "already_done")).toHaveLength(1)
@@ -118,7 +118,7 @@ describe("a late result cannot undo a newer binding", () => {
     const zip = w.artifacts.get(70) as Uint8Array
     // The new PR is linked while the report is being downloaded: after the checks of the caller, before its write.
     vi.mocked(w.gh.downloadGradeArtifact).mockImplementationOnce(async () => {
-      await w.store.linkPr(w.byCode("SLOT-101").id, { pr: 2, headSha: "newsha", base: "main", prBranch: "slot-101-services-page-2", mode: "newer" })
+      await w.store.linkPr(w.byCode("SLOT-101").id, { pr: 2, headSha: "newsha", base: "main", prBranch: "slot-101-services-page-2", observedAt: "2027-01-12T10:00:00Z", mode: "newer" })
       return zip
     })
     const out = await processMergedGradeRun(w.deps, loopOf(w), merges[0], { id: 70, attempt: 1, headSha: HEAD, url: null, completedAt: null })
@@ -144,7 +144,7 @@ describe("a late result cannot undo a newer binding", () => {
     greenRun(w, "SLOT-101", HEAD, 80)
     const zip = w.artifacts.get(80) as Uint8Array
     vi.mocked(w.gh.downloadGradeArtifact).mockImplementationOnce(async () => {
-      await w.store.linkPr(w.byCode("SLOT-101").id, { pr: 2, headSha: "newsha", base: "main", prBranch: "b2", mode: "newer" })
+      await w.store.linkPr(w.byCode("SLOT-101").id, { pr: 2, headSha: "newsha", base: "main", prBranch: "b2", observedAt: "2027-01-12T10:00:00Z", mode: "newer" })
       return zip
     })
     const out = await processGradeRun(w.deps, { ...loopOf(w), tickets: await w.store.listTicketRuns("sr1") }, w.byCode("SLOT-101"), { id: 80, attempt: 1, headSha: HEAD, url: null, completedAt: null })
@@ -179,7 +179,7 @@ describe("what is written is checked at the moment of the write", () => {
     await w.start()
     await ev(w, "pull_request", "opened", pullPayload(1, "slot-101-services-page", HEAD, "Work", { base: { ref: "develop" } }))
     expect(w.byCode("SLOT-101")).toMatchObject({ pr_number: null, status: "open" })
-    expect(await w.store.linkPr(w.byCode("SLOT-101").id, { pr: 1, headSha: HEAD, base: "develop", prBranch: "x" })).toMatchObject({ linked: false })
+    expect(await w.store.linkPr(w.byCode("SLOT-101").id, { pr: 1, headSha: HEAD, base: "develop", prBranch: "x", observedAt: "2027-01-12T10:00:00Z" })).toMatchObject({ linked: false })
     expect(w.byCode("SLOT-101").pr_number).toBeNull()
   })
 
@@ -187,9 +187,9 @@ describe("what is written is checked at the moment of the write", () => {
     const w = await withPr()
     const id = w.byCode("SLOT-101").id
     await w.store.applyTestRun(id, input())
-    expect(await w.store.linkPr(id, { pr: 1, headSha: HEAD, base: "main", prBranch: "x" })).toMatchObject({ linked: true, previous_pr: 1, head_changed: false })
+    expect(await w.store.linkPr(id, { pr: 1, headSha: HEAD, base: "main", prBranch: "x", observedAt: "2027-01-12T10:00:00Z" })).toMatchObject({ linked: true, previous_pr: 1, head_changed: false })
     expect(w.byCode("SLOT-101").status).toBe("in_review")
-    expect(await w.store.linkPr(id, { pr: 1, headSha: "newer", base: "main", prBranch: "x" })).toMatchObject({ linked: true, head_changed: true })
+    expect(await w.store.linkPr(id, { pr: 1, headSha: "newer", base: "main", prBranch: "x", observedAt: "2027-01-12T10:05:00Z" })).toMatchObject({ linked: true, head_changed: true })
     expect(w.byCode("SLOT-101").status).toBe("in_progress")
   })
 })

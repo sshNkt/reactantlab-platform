@@ -2,9 +2,10 @@ import { errorText, type TicketDeps } from "./deps"
 import { DEFAULT_BRANCH } from "./github"
 import { byCode, prUrl, type Loop } from "./loop"
 import { ticketCodeFromBranch, ticketCodeFromTitle } from "./branch"
+import { SameTimeConflictError, withFreshPull } from "./observed"
 import { WORKING_STATUSES, type TicketRun } from "./types"
 
-export type PullRef = { number: number; title: string; headRef: string; headSha: string; baseRef: string; headRepoId: number | null; baseRepoId: number | null }
+export type PullRef = { number: number; title: string; headRef: string; headSha: string; baseRef: string; headRepoId: number | null; baseRepoId: number | null; /** `updated_at` of the PR snapshot. */ updatedAt: string; /** Read again after a same-time conflict. */ reread?: boolean }
 
 /** Only PRs whose head branch is in the user's own repository count; PRs from forks of the public repository never do. */
 export const isOwnPull = (loop: Loop, pr: { headRepoId: number | null; baseRepoId: number | null }) =>
@@ -81,7 +82,9 @@ export async function linkPullRequest(deps: TicketDeps, loop: Loop, pr: PullRef,
   // opened / reopened (announce): the newest open PR of the ticket takes over from an older one; a synchronize of the old PR, or a reopened older one, does not.
   // One transaction in the database: the conditions (ticket in work, base is main, no other PR) are checked at the moment of the write;
   // open -> in_progress and in_review -> in_progress after a new head are part of it.
-  const outcome = await store.linkPr(ticket.id, { pr: pr.number, headSha: pr.headSha, base: pr.baseRef, prBranch: pr.headRef, mode: announce ? "newer" : "keep" })
+  const outcome = await store.linkPr(ticket.id, { pr: pr.number, headSha: pr.headSha, base: pr.baseRef, prBranch: pr.headRef, observedAt: pr.updatedAt, reread: pr.reread === true, mode: announce ? "newer" : "keep" })
+  if (outcome.reason === "same_time_conflict") throw new SameTimeConflictError(`link pr #${pr.number}`)
+  if (outcome.reason === "stale") return null
   if (!outcome.linked) {
     console.info(`[tickets] pr #${pr.number}: not linked to ${ticket.code} (another PR, base is not ${DEFAULT_BRANCH}, or the ticket left the work)`)
     return null
@@ -108,8 +111,10 @@ export async function linkPullRequest(deps: TicketDeps, loop: Loop, pr: PullRef,
  * own (by the branch / title rules, the highest number), that one is linked instead. A failure of the GitHub read is only
  * logged: the ticket is then without a PR, and the reconcile links the remaining open PR on its next cycle.
  */
-export async function unlinkAndRebind(deps: TicketDeps, loop: Loop, ticket: TicketRun, closedNumber: number): Promise<boolean> {
-  if (!(await deps.store.unlinkPr(ticket.id, closedNumber))) return false
+export async function unlinkAndRebind(deps: TicketDeps, loop: Loop, ticket: TicketRun, closedNumber: number, observedAt: string, reread = false): Promise<boolean> {
+  const unlinked = await deps.store.unlinkPr(ticket.id, closedNumber, observedAt, reread)
+  if (unlinked.reason === "same_time_conflict") throw new SameTimeConflictError(`unlink pr #${closedNumber}`)
+  if (!unlinked.unlinked) return false
   try {
     const open = (await deps.gh.listOpenPulls(loop.repo, 100)).filter(
       (p) => p.number !== closedNumber && isOwnPull(loop, p) && matchByName(loop, p).ticket?.id === ticket.id,
@@ -117,7 +122,11 @@ export async function unlinkAndRebind(deps: TicketDeps, loop: Loop, ticket: Tick
     const next = open.sort((a, b) => b.number - a.number)[0]
     if (!next) return true
     const fresh = { ...loop, tickets: await deps.store.listTicketRuns(loop.run.id) }
-    await linkPullRequest(deps, fresh, next, false)
+    // A same-time conflict (the PR was recorded under this very second as displaced / closed) re-reads the PR; only a PR that is still open is bound.
+    await withFreshPull(deps, fresh, next, async (snapshot, current) => {
+      if (snapshot.state !== "open" || snapshot.merged) return
+      await linkPullRequest(deps, current, snapshot, false)
+    })
   } catch (error) {
     console.error(`[tickets] rebind after closing pr #${closedNumber} failed: ${errorText(error)}`)
   }

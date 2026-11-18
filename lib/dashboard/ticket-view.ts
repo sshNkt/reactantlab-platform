@@ -11,7 +11,7 @@ export type StepState = "done" | "current" | "failed" | "todo"
 
 export const STEP_KEYS: readonly StepKey[] = ["read", "branch", "push", "pr", "tests", "merge"]
 
-type RunLike = Pick<TicketRun, "status" | "pr_number" | "head_sha" | "tests_result"> & { merged_head_sha?: string | null }
+type RunLike = Pick<TicketRun, "status" | "pr_number" | "head_sha" | "tests_result"> & { merged_head_sha?: string | null; merged_pr_number?: number | null }
 
 /** locked -> To Do; open and in_progress -> In Progress; in_review -> In Review; done -> Done. */
 export function uiStatusOf(status: TicketStatus): UiStatus {
@@ -34,14 +34,18 @@ const TYPE_KEYS: Record<string, TicketTypeKey> = { bugfix: "bug-fix", feature: "
 export const typeKeyOf = (type: string): TicketTypeKey => TYPE_KEYS[type] ?? "feature"
 
 /**
- * The stored report is current only while it belongs to the head commit of the PR. With no PR linked after a merge without
- * passing tests, the head of that merged PR (`merged_head_sha`) stands in, so its report stays visible (red Tests step)
- * until a new PR is linked.
+ * The stored report is current only while it belongs to the PR and the head commit of the ticket. A PR with the same head sha as
+ * an earlier one (a rebound or reopened branch) must not inherit the earlier PR's report, so the report's own `pr_number` has to
+ * be the number of the linked PR; a report without a number (counted before the number was stored) is never current.
+ * With no PR linked after a merge without passing tests, the number and head of that merged PR (`merged_pr_number`,
+ * `merged_head_sha`) stand in, so its report stays visible (red Tests step) until a new PR is linked.
  */
-export function currentReport(run: Pick<TicketRun, "head_sha" | "tests_result"> & { merged_head_sha?: string | null }): TestsResult | null {
+export function currentReport(run: Pick<TicketRun, "head_sha" | "tests_result" | "pr_number"> & { merged_head_sha?: string | null; merged_pr_number?: number | null }): TestsResult | null {
   const result = run.tests_result
   const head = run.head_sha ?? run.merged_head_sha ?? null
-  if (!result || head === null || result.head_sha !== head) return null
+  const pr = run.pr_number ?? run.merged_pr_number ?? null
+  if (!result || head === null || pr === null || result.head_sha !== head) return null
+  if (typeof result.pr_number !== "number" || result.pr_number !== pr) return null
   return result
 }
 

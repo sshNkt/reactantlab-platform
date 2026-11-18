@@ -3,7 +3,7 @@ import { boardCards, currentReport, stepsOf, testsStateOf, typeKeyOf, uiStatusOf
 import type { TestsResult, TicketStatus } from "@/lib/tickets/types"
 
 const report = (over: Partial<TestsResult> = {}): TestsResult => ({
-  version: 1, status: "passed", error_kind: null, block_reason: null, passed: 3, total: 3, head_sha: "h1", pr_number: 5, ticket: "SLOT-102",
+  version: 1, status: "passed", error_kind: null, block_reason: null, passed: 3, total: 3, head_sha: "h1", pr_number: 3, ticket: "SLOT-102",
   run: { id: 1, attempt: 1, url: null, completed_at: "2027-01-12T14:32:00Z" }, criteria: [], ...over,
 })
 const run = (over: Record<string, unknown> = {}) => ({
@@ -41,7 +41,19 @@ describe("testsStateOf", () => {
     expect(testsStateOf(run({ pr_number: 3, head_sha: "h1", tests_result: blocked }))).toBe("error")
   })
   it("currentReport is null for a stale report", () => {
-    expect(currentReport({ head_sha: "h2", tests_result: report() })).toBeNull()
+    expect(currentReport({ head_sha: "h2", pr_number: 3, tests_result: report() })).toBeNull()
+  })
+  it("currentReport is the report of the linked PR only: another PR's number, or none, is not current", () => {
+    expect(currentReport({ head_sha: "h1", pr_number: 3, tests_result: report() })).not.toBeNull()
+    expect(currentReport({ head_sha: "h1", pr_number: 4, tests_result: report() })).toBeNull()
+    expect(currentReport({ head_sha: "h1", pr_number: 3, tests_result: report({ pr_number: undefined }) })).toBeNull()
+    expect(currentReport({ head_sha: "h1", pr_number: 3, tests_result: report({ pr_number: null }) })).toBeNull()
+    expect(testsStateOf(run({ pr_number: 4, head_sha: "h1", tests_result: report() }))).toBe("running")
+  })
+  it("after a merge without a pass the merged PR's number and head stand in", () => {
+    const r = { head_sha: null, pr_number: null, merged_head_sha: "h1", merged_pr_number: 3, tests_result: report() }
+    expect(currentReport(r)).not.toBeNull()
+    expect(currentReport({ ...r, merged_pr_number: 9 })).toBeNull()
   })
 })
 

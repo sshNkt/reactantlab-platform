@@ -1,7 +1,7 @@
 import "server-only"
 import { createAdminClient } from "@/lib/supabase/admin"
 import type { TicketStore } from "./store"
-import type { ApplyTestRunOutcome, MergeTicketOutcome, MergedRunOutcome, SprintRunCtx, TicketRun } from "./types"
+import type { ApplyTestRunOutcome, LinkRefusal, MergeTicketOutcome, MergedRunOutcome, SprintRunCtx, TicketRun } from "./types"
 
 const UNIQUE_VIOLATION = "23505"
 // Values inside .or(...) are double-quoted: PostgREST reserved characters (":" "," "(" ")" ".") need it,
@@ -153,13 +153,22 @@ export function createSupabaseTicketStore(db: Db = createAdminClient()): TicketS
         p_base: input.base,
         p_pr_branch: input.prBranch,
         p_mode: input.mode ?? "keep",
+        p_observed_at: input.observedAt,
+        p_reread: input.reread === true,
       })
       const previous = out.previous_pr
       if (previous !== null && typeof previous !== "number") fail("rpc ticket_link_pr", { message: "unexpected outcome" })
-      return { linked: bool("ticket_link_pr", out.linked), previous_pr: previous, head_changed: bool("ticket_link_pr", out.head_changed) }
+      const linked = bool("ticket_link_pr", out.linked)
+      const reason = out.reason === undefined ? null : oneOf<LinkRefusal>("ticket_link_pr", out.reason, ["not_found", "not_working", "base", "stale", "same_time_conflict", "other_pr"])
+      if (linked !== (reason === null)) fail("rpc ticket_link_pr", { message: "unexpected outcome" })
+      return { linked, previous_pr: previous, head_changed: bool("ticket_link_pr", out.head_changed), reason }
     },
-    async unlinkPr(id, pr) {
-      return bool("ticket_unlink_pr", (await rpc("ticket_unlink_pr", { p_ticket_run_id: id, p_pr: pr })).unlinked)
+    async unlinkPr(id, pr, observedAt, reread) {
+      const out = await rpc("ticket_unlink_pr", { p_ticket_run_id: id, p_pr: pr, p_observed_at: observedAt, p_reread: reread === true })
+      const unlinked = bool("ticket_unlink_pr", out.unlinked)
+      const reason = out.reason === undefined ? null : oneOf<"stale" | "same_time_conflict">("ticket_unlink_pr", out.reason, ["stale", "same_time_conflict"])
+      if (unlinked && reason !== null) fail("rpc ticket_unlink_pr", { message: "unexpected outcome" })
+      return { unlinked, reason }
     },
     async applyTestRun(id, input) {
       const out = await rpc("ticket_apply_run", {
@@ -181,8 +190,9 @@ export function createSupabaseTicketStore(db: Db = createAdminClient()): TicketS
         p_head_sha: input.headSha,
         p_merged_at: input.mergedAt,
         p_repo_url: input.repoUrl,
+        p_observed_at: input.observedAt,
       })
-      const result = oneOf("ticket_merge", out.result, ["done", "already_done", "unpassed", "locked", "not_found"] as const)
+      const result = oneOf("ticket_merge", out.result, ["done", "already_done", "unpassed", "locked", "not_found", "stale"] as const)
       return (result === "locked" || result === "not_found" ? "ignored" : result) satisfies MergeTicketOutcome
     },
     async applyMergedRun(id, input) {

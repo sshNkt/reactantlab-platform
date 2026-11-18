@@ -15,6 +15,7 @@ type PullData = {
   state: string
   merged?: boolean
   merged_at?: string | null
+  updated_at: string
   title: string
   head: { ref: string; sha: string; repo?: { id: number } | null }
   base: { ref: string; repo?: { id: number } | null }
@@ -30,6 +31,7 @@ const toPull = (p: PullData): PullInfo => ({
   baseRef: p.base.ref,
   headRepoId: p.head.repo?.id ?? null,
   baseRepoId: p.base.repo?.id ?? null,
+  updatedAt: p.updated_at,
 })
 
 /**
@@ -40,7 +42,7 @@ const toPull = (p: PullData): PullInfo => ({
  *  - compare two commits: https://docs.github.com/en/rest/commits/commits#compare-two-commits
  *  - get a commit: https://docs.github.com/en/rest/commits/commits#get-a-commit (response field used: commit.committer.date)
  *  - get a pull request: https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request
- *    (response fields used: number, state, merged, merged_at, title, head.ref, head.sha, head.repo.id, base.ref, base.repo.id)
+ *    (response fields used: number, state, merged, merged_at, updated_at, title, head.ref, head.sha, head.repo.id, base.ref, base.repo.id)
  *  - list pull requests files: https://docs.github.com/en/rest/pulls/pulls#list-pull-requests-files
  *  - list workflow runs for a workflow: https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-workflow
  *  - list workflow run artifacts: https://docs.github.com/en/rest/actions/artifacts#list-workflow-run-artifacts
