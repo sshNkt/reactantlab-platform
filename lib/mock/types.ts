@@ -12,10 +12,8 @@ export type MockReview = {
   block?: { explanation: string }
 }
 
-/** Test data kept for the parts of the ticket screen that are not real yet: Ana's review, the AI tip and the chat with Kai. */
+/** Test data kept for the parts of the ticket screen that are not real yet: the AI tip and the chat with Kai. */
 export type MockTicketDetail = {
-  review: MockReview
-  earlierReviews: ReadonlyArray<MockReview>
   aiTip: string
   chat: { messagesLeft: number; messages: ReadonlyArray<{ persona: PersonaKey; text: string }> }
 }

@@ -4,7 +4,7 @@ import { TestsBadge } from "@/components/dashboard/shared/tests-badge"
 
 type Props = { number: number; href: string | null; branch: string; tests: TestsState | null; testsHard: boolean }
 
-/** Pull request: link, branch, state (the tests badge). */
+/** Pull request: link, branch, state (the tests badge). TODO(texts pending approval): a text for the PR state; none is shown yet. */
 export function PrBlock({ number, href, branch, tests, testsHard }: Props) {
   const label = dashboardCopy.ticket.prLabel(number)
   return (

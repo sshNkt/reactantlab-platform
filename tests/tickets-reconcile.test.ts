@@ -34,11 +34,20 @@ describe("reconcile: throttle and scope", () => {
     expect([a.ran, b.ran].sort()).toEqual([false, true])
   })
 
-  it("does nothing, and does not ask GitHub, when the only ticket is open without a PR", async () => {
+  it("asks GitHub for a ticket in work without a PR, and does nothing when there is no PR", async () => {
     const w = world()
     await w.start()
+    expect(await reconcile(w.deps, "u1")).toEqual({ ran: true })
+    expect(w.gh.listRecentPulls).toHaveBeenCalledTimes(1)
+    expect(w.byCode("SLOT-101")).toMatchObject({ status: "open", pr_number: null })
+  })
+
+  it("does not ask GitHub when no ticket is in work (all done)", async () => {
+    const w = world()
+    await w.start()
+    for (const code of ["SLOT-101", "SLOT-102", "SLOT-103"]) w.ticketRuns.get(w.byCode(code).id)!.status = "done"
     expect(await reconcile(w.deps, "u1")).toEqual({ ran: false })
-    expect(w.gh.listOpenPulls).not.toHaveBeenCalled()
+    expect(w.gh.listRecentPulls).not.toHaveBeenCalled()
   })
 
   it("does nothing for a user without a run", async () => {
@@ -60,6 +69,58 @@ describe("reconcile: repairs lost events", () => {
     await ev(w, "pull_request", "closed", pullPayload(1, "slot-101-fix", HEAD, "Work", { merged: true }))
     expect(w.sprintRuns.get("sr1")!.current_day).toBe(2)
     expect(w.activity.filter((a) => a.kind === "merged")).toHaveLength(1)
+  })
+
+  it("an open ticket without a PR gets its open PR linked (no push event seen)", async () => {
+    const w = world()
+    await w.start()
+    w.pulls.set(3, pull(3, { headRef: "slot-101-fix" }))
+    await reconcile(w.deps, "u1")
+    expect(w.byCode("SLOT-101")).toMatchObject({ pr_number: 3, head_sha: HEAD, status: "in_progress" })
+    expect(w.activity.filter((a) => a.kind === "pr_opened")).toHaveLength(1)
+  })
+
+  it("a merged PR whose opened and closed events were lost is linked and closes the ticket like the webhook", async () => {
+    const w = await inProgress()
+    w.pulls.set(4, pull(4, { headRef: "slot-101-fix", state: "closed", merged: true, mergedAt: "2027-01-12T09:00:00Z" }))
+    await reconcile(w.deps, "u1")
+    expect(w.byCode("SLOT-101")).toMatchObject({ status: "done", pr_number: 4, merged_at: "2027-01-12T09:00:00Z" })
+    expect(w.byCode("SLOT-102").status).toBe("open")
+    expect(w.sprintRuns.get("sr1")!.current_day).toBe(2)
+    expect(w.activity.filter((a) => a.kind === "merged")).toHaveLength(1)
+    // a later webhook for the same merge changes nothing
+    await ev(w, "pull_request", "closed", pullPayload(4, "slot-101-fix", HEAD, "Work", { merged: true }))
+    expect(w.sprintRuns.get("sr1")!.current_day).toBe(2)
+    expect(w.activity.filter((a) => a.kind === "merged")).toHaveLength(1)
+  })
+
+  it("two merged PRs are closed oldest first, so the second ticket is unlocked in time", async () => {
+    const w = await inProgress()
+    w.pulls.set(5, pull(5, { headRef: "slot-102-free", state: "closed", merged: true, mergedAt: "2027-01-12T10:00:00Z" }))
+    w.pulls.set(4, pull(4, { headRef: "slot-101-fix", state: "closed", merged: true, mergedAt: "2027-01-12T09:00:00Z" }))
+    await reconcile(w.deps, "u1")
+    expect(w.byCode("SLOT-101").status).toBe("done")
+    expect(w.byCode("SLOT-102")).toMatchObject({ status: "done", pr_number: 5 })
+    expect(w.byCode("SLOT-103").status).toBe("open")
+  })
+
+  it("a PR closed without merge is not linked by the search", async () => {
+    const w = await inProgress()
+    w.pulls.set(4, pull(4, { headRef: "slot-101-fix", state: "closed", merged: false }))
+    await reconcile(w.deps, "u1")
+    expect(w.byCode("SLOT-101").pr_number).toBeNull()
+  })
+
+  it("a blocked run found by the reconcile is handled once: no attempt, no second feed line", async () => {
+    const w = await inProgress()
+    w.files.set(1, ["tests/a.test.ts"])
+    w.pulls.set(1, pull(1, { headRef: "slot-101-fix" }))
+    w.runs.set(HEAD, [{ id: 80, attempt: 1, headSha: HEAD, headBranch: "slot-101-fix", headRepoId: 900, conclusion: "failure", status: "completed", url: null, completedAt: "2027-01-11T15:00:00Z" }])
+    await reconcile(w.deps, "u1")
+    w.clock.now += 61_000
+    await reconcile(w.deps, "u1")
+    expect(w.byCode("SLOT-101")).toMatchObject({ attempts: 0, last_run_id: 80 })
+    expect(w.activity.filter((a) => a.kind === "tests_blocked")).toHaveLength(1)
   })
 
   it("a PR closed without merge is unlinked", async () => {

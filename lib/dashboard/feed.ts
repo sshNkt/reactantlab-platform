@@ -18,7 +18,7 @@ const num = (v: unknown): number | null => (typeof v === "number" && Number.isFi
 /** Same shape as the codes the ticket page accepts. */
 const TICKET_CODE = /^[A-Z]+-\d+$/
 const ticketHref = (code: string | null): string | null => (code && TICKET_CODE.test(code) ? `/app/ticket?ticket=${code}` : null)
-const safeUrl = (url: string | null): string | null => (url && /^https:\/\//.test(url) ? url : null)
+const safeUrl = (url: string | null): string | null => (url && url.startsWith("https://github.com/") ? url : null)
 
 /**
  * One feed line from a stored event (kind + params): text from `dashboardCopy.activity`, link to the ticket page

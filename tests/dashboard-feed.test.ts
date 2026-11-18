@@ -32,6 +32,10 @@ describe("feedEvent", () => {
     expect(feedEvent(row("sprint_started", { sprint: 1 }))?.href).toBe("/app/board")
     expect(feedEvent(row("sprint_done", { sprint: 1 }))?.href).toBe("/app/retro")
   })
+  it("follows only links into github.com", () => {
+    expect(feedEvent(row("joined", { repo: "o/r" }, { url: "https://evil.example/x" }))?.href).toBeNull()
+    expect(feedEvent(row("joined", { repo: "o/r" }, { url: "https://github.com.evil.example/x" }))?.href).toBeNull()
+  })
   it("ignores a non-https url and a malformed ticket code", () => {
     expect(feedEvent(row("joined", { repo: "o/r" }, { url: "javascript:alert(1)" }))?.href).toBeNull()
     expect(feedEvent(row("merged", { ticket: "../x" }))?.href).toBeNull()

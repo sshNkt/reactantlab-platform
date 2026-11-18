@@ -76,7 +76,15 @@ export type WebhookDeps = {
   store: () => EventStore
   /** Ticket loop (state of tickets, GitHub reads); without it only member / invite events are handled. */
   tickets?: () => TicketDeps
+  /**
+   * Runs a task after the response was sent (Next.js `after`). Used only for `workflow_run`, whose handling downloads and
+   * parses an artifact and can take longer than GitHub waits for an answer. Without it the event is handled before answering.
+   */
+  defer?: (task: () => Promise<void>) => void
 }
+
+/** Events answered at once and handled after the response (see `WebhookDeps.defer`). */
+export const DEFERRED_EVENTS: readonly string[] = ["workflow_run"]
 
 /**
  * Receiver: size cap while streaming -> signature over raw bytes -> atomic claim of the delivery id
@@ -128,18 +136,33 @@ export async function handleWebhook(request: Request, deps: WebhookDeps): Promis
       console.info(`[github-webhook] duplicate ignored event=${event} delivery=${deliveryId} state=${claim.status}`)
       return claim.status === "processed" ? json({ ok: true, duplicate: true }) : json({ ok: true, duplicate: true, in_progress: true })
     }
-    try {
-      await processEvent(store, deps.tickets?.() ?? null, event, action, payload)
-      if (!(await store.markProcessed(deliveryId, claim.token))) {
-        // The claim expired and another handler took the delivery over; the work is idempotent, so this is only a note.
-        console.info(`[github-webhook] claim taken over before processed mark event=${event} delivery=${deliveryId}`)
+    /** Handles the claimed delivery and marks it processed; on failure frees the claim (token) and rethrows. */
+    const processClaimed = async () => {
+      try {
+        await processEvent(store, deps.tickets?.() ?? null, event, action, payload)
+        if (!(await store.markProcessed(deliveryId, claim.token))) {
+          // The claim expired and another handler took the delivery over; the work is idempotent, so this is only a note.
+          console.info(`[github-webhook] claim taken over before processed mark event=${event} delivery=${deliveryId}`)
+        }
+      } catch (error) {
+        await store.releaseClaim(deliveryId, claim.token).catch(() => {
+          console.error(`[github-webhook] release failed event=${event} delivery=${deliveryId}`)
+        })
+        throw error
       }
-    } catch (error) {
-      await store.releaseClaim(deliveryId, claim.token).catch(() => {
-        console.error(`[github-webhook] release failed event=${event} delivery=${deliveryId}`)
-      })
-      throw error
     }
+    if (deps.defer && DEFERRED_EVENTS.includes(event)) {
+      // claim -> 200 -> handling in `after` -> markProcessed / releaseClaim with the token. An error is only logged (no payload):
+      // the claim is free again for GitHub's redelivery, and the reconcile of the screens is the safety net.
+      deps.defer(() =>
+        processClaimed().catch((error) => {
+          console.error(`[github-webhook] deferred failed event=${event} delivery=${deliveryId}`, error instanceof Error ? error.message.split("\n")[0] : "unknown")
+        }),
+      )
+      console.info(`[github-webhook] event=${event} action=${action ?? "-"} delivery=${deliveryId} deferred`)
+      return json({ ok: true, handled: true, deferred: true })
+    }
+    await processClaimed()
     const handled = (HANDLED_EVENTS as readonly string[]).includes(event)
     console.info(`[github-webhook] event=${event} action=${action ?? "-"} delivery=${deliveryId} handled=${handled}`)
     return json({ ok: true, handled })

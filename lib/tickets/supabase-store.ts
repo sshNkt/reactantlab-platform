@@ -148,7 +148,7 @@ export function createSupabaseTicketStore(db: Db = createAdminClient()): TicketS
           .from("ticket_runs")
           .update({
             tests_result: input.result,
-            attempts: (row.attempts as number) + 1,
+            attempts: (row.attempts as number) + (input.countAttempt === false ? 0 : 1),
             last_run_id: input.runId,
             last_run_attempt: input.attempt,
             status: input.nextStatus,

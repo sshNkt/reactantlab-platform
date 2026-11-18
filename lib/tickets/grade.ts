@@ -8,11 +8,13 @@ import { WORKING_STATUSES, type ActivityKind, type CriterionResult, type TestsRe
 
 export const GRADE_WORKFLOW_PATH = ".github/workflows/grade.yml"
 export const BLOCKED_PREFIXES = [".github/", "tests/"] as const
+/** Dependency files in the root: changing them can change what the tests run against (docs/contracts/grade-report.md). */
+export const BLOCKED_FILES = ["package.json", "package-lock.json"] as const
 
 /** A finished grade run, from the `workflow_run` event or from the list of workflow runs (reconcile). */
 export type GradeRun = { id: number; attempt: number; headSha: string; url: string | null; completedAt: string | null }
 
-const isBlockedPath = (p: string) => BLOCKED_PREFIXES.some((prefix) => p.startsWith(prefix))
+const isBlockedPath = (p: string) => BLOCKED_PREFIXES.some((prefix) => p.startsWith(prefix)) || (BLOCKED_FILES as readonly string[]).includes(p)
 
 function summarize(report: ParsedReport | null): { passed: number; total: number; criteria: CriterionResult[] } {
   const criteria = report?.criteria ?? []
@@ -55,6 +57,12 @@ function activityFor(result: TestsResult): { kind: ActivityKind; params: Record<
  * Counts one finished grade run for the ticket (docs/contracts/grade-report.md): stale commit, already counted run and
  * non-working tickets are ignored; PR files are checked first (a PR that changes .github/ or tests/ is not graded and
  * its artifact is not even downloaded); the artifact is validated; the status is derived by the platform.
+ * A blocked run is marked as handled (last_run_id/attempt) so the reconcile does not process it again, but it is not an
+ * attempt: `attempts` does not grow. The feed line "Tests not counted" is written once per run id + attempt.
+ *
+ * Known limitation: between `getPull` (the head check) and `listPullFilePaths` a new commit can be pushed, so the file list
+ * may belong to a newer head than the run. Accepted: the newer head gets its own `synchronize` event and its own run, and a
+ * result for a head that is no longer current is not shown (`ticket_runs.head_sha` differs). Documented in the contract.
  * GitHub errors (not 404/410) are thrown: the webhook releases the claim and GitHub can redeliver; reconcile logs them.
  */
 export async function processGradeRun(deps: TicketDeps, loop: Loop, initial: TicketRun, run: GradeRun): Promise<"counted" | "ignored"> {
@@ -94,7 +102,7 @@ export async function processGradeRun(deps: TicketDeps, loop: Loop, initial: Tic
     criteria: counts.criteria,
   }
   const nextStatus = result.status === "passed" && !result.block_reason ? "in_review" : "in_progress"
-  const outcome = await deps.store.applyTestRun(ticket.id, { headSha: run.headSha, runId: run.id, attempt: run.attempt, result, nextStatus })
+  const outcome = await deps.store.applyTestRun(ticket.id, { headSha: run.headSha, runId: run.id, attempt: run.attempt, result, nextStatus, countAttempt: !result.block_reason })
   if (outcome !== "applied") {
     console.info(`[tickets] grade run ${run.id}/${run.attempt} for ${ticket.code}: ${outcome}`)
     return "ignored"

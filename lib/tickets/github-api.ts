@@ -33,6 +33,7 @@ const toPull = (p: PullData): PullInfo => ({
 /**
  * Real implementation on the installation client. Documentation of every call:
  *  - list pull requests: https://docs.github.com/en/rest/pulls/pulls#list-pull-requests
+ *  - list pull requests with state=all (reconcile): same page, parameters state, sort, direction, per_page, page
  *  - get a pull request: https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request
  *  - list pull requests files: https://docs.github.com/en/rest/pulls/pulls#list-pull-requests-files
  *  - list workflow runs for a workflow: https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-workflow
@@ -41,6 +42,8 @@ const toPull = (p: PullData): PullInfo => ({
  */
 export function createGradeGithub(getGh: () => Promise<InstallationClient>, fetchImpl: typeof fetch = fetch): GradeGithub {
   return {
+    // TODO: only the first page (100 open PRs) is read. A repository with more open PRs is not expected in the beta;
+    // page through the list (or use the reconcile's listRecentPulls) before opening beyond it.
     async listOpenPulls(repo, limit) {
       const gh = await getGh()
       const { data } = await gh.request("GET /repos/{owner}/{repo}/pulls", {
@@ -54,6 +57,27 @@ export function createGradeGithub(getGh: () => Promise<InstallationClient>, fetc
         .filter((p) => p.head.repo?.id !== undefined && p.head.repo.id === p.base?.repo?.id)
         .map(toPull)
         .slice(0, Math.max(limit, 1))
+    },
+
+    async listRecentPulls(repo, maxPages) {
+      const gh = await getGh()
+      const out: PullInfo[] = []
+      for (let page = 1; page <= Math.max(maxPages, 1); page++) {
+        // state=all, sort=updated, direction=desc: https://docs.github.com/en/rest/pulls/pulls#list-pull-requests
+        const { data } = await gh.request("GET /repos/{owner}/{repo}/pulls", {
+          owner: repo.owner,
+          repo: repo.name,
+          state: "all",
+          sort: "updated",
+          direction: "desc",
+          per_page: 100,
+          page,
+        })
+        const list = data as unknown as PullData[]
+        out.push(...list.filter((p) => p.head.repo?.id !== undefined && p.head.repo.id === p.base?.repo?.id).map(toPull))
+        if (list.length < 100) break
+      }
+      return out
     },
 
     async getPull(repo, number) {

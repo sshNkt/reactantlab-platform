@@ -125,9 +125,40 @@ describe("grade run: blocking", () => {
     w.artifacts.set(8, reportZip(withRun(fixture("failed.json"), 8)))
     await run(w, 8)
     expect(result(w)).toMatchObject({ status: "error", error_kind: null, block_reason: "tests_or_ci_modified", passed: 0, total: 0, criteria: [] })
-    expect(w.byCode("SLOT-102")).toMatchObject({ status: "in_progress", attempts: 1 })
+    // Not an attempt, but the run is marked as handled.
+    expect(w.byCode("SLOT-102")).toMatchObject({ status: "in_progress", attempts: 0, last_run_id: 8, last_run_attempt: 1 })
     expect(w.activity.at(-1)?.kind).toBe("tests_blocked")
     expect(w.gh.downloadGradeArtifact).not.toHaveBeenCalled()
+  })
+
+  it.each(["package.json", "package-lock.json"])("a PR that changes %s in the root is not counted", async (path) => {
+    const w = await secondTicket({ files: { 5: ["src/a.ts", path] } })
+    await run(w, 8)
+    expect(result(w)).toMatchObject({ status: "error", block_reason: "tests_or_ci_modified" })
+    expect(w.byCode("SLOT-102").attempts).toBe(0)
+  })
+
+  it("a rename out of tests/ (previous path) blocks, a nested package.json does not", async () => {
+    const renamed = await secondTicket({ files: { 5: ["src/new.ts", "tests/old.ts"] } })
+    await run(renamed, 8)
+    expect(result(renamed).block_reason).toBe("tests_or_ci_modified")
+    const nested = await secondTicket({ files: { 5: ["docs/package.json"] } })
+    nested.artifacts.set(8, reportZip(withRun(fixture("failed.json"), 8)))
+    await run(nested, 8)
+    expect(result(nested).block_reason).toBeNull()
+  })
+
+  it("a blocked run is handled once: a repeat (webhook or reconcile) adds no attempt and no second feed line", async () => {
+    const w = await secondTicket({ files: { 5: ["tests/x.test.ts"] } })
+    await run(w, 8)
+    await run(w, 8)
+    await run(w, 8, { run_attempt: 1 })
+    expect(w.byCode("SLOT-102").attempts).toBe(0)
+    expect(w.activity.filter((a) => a.kind === "tests_blocked")).toHaveLength(1)
+    // the next attempt of the same run is a new event, and still not an attempt
+    await run(w, 8, { run_attempt: 2 })
+    expect(w.byCode("SLOT-102")).toMatchObject({ attempts: 0, last_run_attempt: 2 })
+    expect(w.activity.filter((a) => a.kind === "tests_blocked")).toHaveLength(2)
   })
 
   it("a green report does not pass a blocked PR", async () => {

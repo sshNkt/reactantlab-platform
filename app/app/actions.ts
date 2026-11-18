@@ -60,7 +60,7 @@ export async function resendInviteAction(): Promise<StartProjectState> {
 }
 
 /**
- * Step Read: the ticket page was opened. Called from a client effect (an RSC render must not write).
+ * Step Read: the ticket page was opened. Called from a client effect: it records a user event (reconcile and ensureTicketRuns do write while a screen renders, by agreement, but only to repair state).
  * Input is checked (ticket code shape); the user comes from the session; the write is a single conditional update.
  * No revalidation: the page already treats an open ticket as read, nothing on it changes.
  * https://nextjs.org/docs/app/getting-started/mutating-data#useeffect

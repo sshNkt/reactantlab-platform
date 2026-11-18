@@ -88,7 +88,7 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[] } = {})
       if (!t || t.head_sha !== input.headSha || !WORKING_STATUSES.includes(t.status)) return "stale"
       if (isRunCounted({ id: t.last_run_id, attempt: t.last_run_attempt }, { id: input.runId, attempt: input.attempt })) return "duplicate"
       t.tests_result = input.result
-      t.attempts += 1
+      if (input.countAttempt !== false) t.attempts += 1
       t.last_run_id = input.runId
       t.last_run_attempt = input.attempt
       t.status = input.nextStatus
@@ -149,6 +149,10 @@ export function fakeGradeGithub(opts: FakeGithubOptions = {}) {
     listOpenPulls: vi.fn(async (_repo, limit) => {
       if (fail.pulls) throw new Error("boom")
       return [...pulls.values()].filter((p) => p.state === "open").slice(0, limit)
+    }),
+    listRecentPulls: vi.fn(async () => {
+      if (fail.pulls) throw new Error("boom")
+      return [...pulls.values()].sort((a, b) => b.number - a.number)
     }),
     getPull: vi.fn(async (_repo, n) => {
       if (fail.pulls) throw Object.assign(new Error("HTTP 502"), { status: 502 })

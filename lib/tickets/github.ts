@@ -32,6 +32,11 @@ export type GradeRunInfo = {
 export type GradeGithub = {
   /** Open pull requests whose head is in the same repository (fork PRs are left out), at most `limit`. */
   listOpenPulls(repo: RepoRef, limit: number): Promise<PullInfo[]>
+  /**
+   * Pull requests of any state (open, closed, merged) whose head is in the same repository, newest update first,
+   * at most `maxPages` pages of 100. Used by the reconcile to find a PR whose events were lost.
+   */
+  listRecentPulls(repo: RepoRef, maxPages: number): Promise<PullInfo[]>
   getPull(repo: RepoRef, number: number): Promise<PullInfo | null>
   /** Paths of all changed files of a PR (for renames: both the new and the previous path). */
   listPullFilePaths(repo: RepoRef, number: number): Promise<{ paths: string[]; truncated: boolean }>

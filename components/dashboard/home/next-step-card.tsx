@@ -29,6 +29,8 @@ function view(step: NextStep, repoUrl: string | null): View {
       }
     case "resend-invite":
       return { lines: [appCopy.resendHint], action: <ResendInviteButton /> }
+    // TODO(texts pending approval): next-step lines for "tests running", "green tests, no review yet" and "tests error".
+    // Until then these states show "Continue SLOT-NNN." (see pickNextStep).
     case "open-ticket":
       return {
         lines: [nextStep.continueTicket(step.code)],

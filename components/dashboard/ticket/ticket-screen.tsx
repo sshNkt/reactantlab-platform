@@ -12,7 +12,6 @@ import { KaiChat } from "./kai-chat"
 import { MarkRead } from "./mark-read"
 import { PrBlock } from "./pr-block"
 import { ProgressSteps } from "./progress-steps"
-import { ReviewSection } from "./review-section"
 import { TicketHeader } from "./ticket-header"
 
 type Props = {
@@ -21,7 +20,7 @@ type Props = {
   opensAfter: string | null
   /** `owner/name` of the user's repository. */
   repo: string | null
-  /** Review of Ana, AI tip and chat with Kai stay test data until those features are real. */
+  /** AI tip and chat with Kai stay test data until those features are real. Ana's review is not shown until it is real (RL-06, RL-09). */
   stub: MockTicketDetail
 }
 
@@ -31,6 +30,7 @@ export function TicketScreen({ ticket, opensAfter, repo, stub }: Props) {
   const repoUrl = repoUrlFromName(repo)
   const report = currentReport(ticket)
   const steps = stepsOf(ticket, !locked)
+  // TODO(texts pending approval): hints of the Push, PR, Tests and Merge steps. No keys in lib/copy.ts yet; nothing is shown for them.
   const hint =
     currentStepKey(steps) === "branch"
       ? { text: dashboardCopy.ticket.branchHint, command: `git checkout -b ${ticket.branchName}` }
@@ -44,7 +44,7 @@ export function TicketScreen({ ticket, opensAfter, repo, stub }: Props) {
   const notice = noticeOf(report, ticket.code)
   const summary =
     report && !notice ? { passed: report.passed, total: report.total, completedAt: report.run.completed_at, attempt: ticket.attempts } : null
-  const logsHref = report?.run.url && /^https:\/\//.test(report.run.url) ? report.run.url : null
+  const logsHref = report?.run.url?.startsWith("https://github.com/") ? report.run.url : null
   const chat = <KaiChat chat={stub.chat} />
 
   return (
@@ -77,16 +77,21 @@ export function TicketScreen({ ticket, opensAfter, repo, stub }: Props) {
               tests={testsStateOf(ticket)}
               testsHard={isHardBlock(report)}
             />
-            <ReviewSection review={stub.review} earlier={stub.earlierReviews} />
+            {/* Review of Ana: no block at all until a real review exists (RL-06, RL-09). */}
           </>
         ) : null}
       </div>
-      <aside className="flex w-full flex-col gap-4 lg:sticky lg:top-20 lg:w-80 lg:shrink-0 lg:self-start">
-        <AiTip text={stub.aiTip} />
-        <Commands commands={commands} codespaceHref={repoUrl} />
-        <div className="hidden lg:block">{chat}</div>
-      </aside>
-      <AskKaiDialog>{chat}</AskKaiDialog>
+      {/* A locked ticket is read-only: no AI tip, commands or chat. */}
+      {locked ? null : (
+        <>
+          <aside className="flex w-full flex-col gap-4 lg:sticky lg:top-20 lg:w-80 lg:shrink-0 lg:self-start">
+            <AiTip text={stub.aiTip} />
+            <Commands commands={commands} codespaceHref={repoUrl} />
+            <div className="hidden lg:block">{chat}</div>
+          </aside>
+          <AskKaiDialog>{chat}</AskKaiDialog>
+        </>
+      )}
     </div>
   )
 }

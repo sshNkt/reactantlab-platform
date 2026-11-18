@@ -106,5 +106,7 @@ export type ApplyTestRunInput = {
   result: TestsResult
   /** Status the ticket gets (computed by the domain from the result). */
   nextStatus: "in_review" | "in_progress"
+  /** False for a blocked run (tests or CI changed): the run is marked as handled, but `attempts` does not grow. Default true. */
+  countAttempt?: boolean
 }
 export type ApplyTestRunOutcome = "applied" | "duplicate" | "stale"
