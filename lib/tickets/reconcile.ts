@@ -12,7 +12,7 @@ import { WORKING_STATUSES, type TicketRun } from "./types"
 export const RECONCILE_THROTTLE_SECONDS = 60
 /** Pages of 100 branches read when looking for the branch of a ticket. */
 const BRANCH_PAGES = 3
-/** Branches of one ticket compared with main, at most (names are free after `slot-NNN-`). */
+/** Branches of one ticket compared with main, at most (names are free after `<prefix>-NNN-`). */
 const BRANCHES_PER_TICKET = 5
 /** Same set of characters as a safe ref in a compare URL: others are skipped. */
 const SAFE_BRANCH = /^[A-Za-z0-9._-]+$/
@@ -122,7 +122,7 @@ async function reconcileLinkedPull(deps: TicketDeps, loop: Loop, ticket: TicketR
 async function reconcileGrade(deps: TicketDeps, loop: Loop, ticket: TicketRun): Promise<void> {
   if (!ticket.head_sha || ticket.pr_number === null) return
   const runs = await deps.gh.listGradeRuns(loop.repo, ticket.head_sha)
-  const latest = runs.find((r) => r.conclusion !== null && r.conclusion !== "cancelled" && (r.event ?? GRADED_EVENT) === GRADED_EVENT && r.headRepoId === loop.run.repo_id)
+  const latest = runs.find((r) => r.conclusion !== null && r.conclusion !== "cancelled" && r.event === GRADED_EVENT && r.headRepoId === loop.run.repo_id)
   if (!latest) return
   await processGradeRun(deps, loop, ticket, {
     id: latest.id,
@@ -135,7 +135,7 @@ async function reconcileGrade(deps: TicketDeps, loop: Loop, ticket: TicketRun): 
 
 /**
  * Steps Branch and Push for a ticket whose push event was lost, or whose branch was pushed before the ticket opened:
- * a branch `slot-NNN-…` of an open / in progress ticket with commits that are not in main marks Branch and Push, like the push
+ * a branch `<prefix>-NNN-…` of an open / in progress ticket with commits that are not in main marks Branch and Push, like the push
  * webhook (same writes and feed line, once). A branch without commits of its own (just created from main) marks nothing.
  * Only tickets that still miss Branch or Push are looked at, so a finished ticket costs no GitHub call.
  * Documentation: list branches https://docs.github.com/en/rest/branches/branches#list-branches,
@@ -148,7 +148,7 @@ async function reconcileBranches(deps: TicketDeps, loop: Loop): Promise<void> {
   if (tickets.length === 0) return
   const names = (await deps.gh.listBranchNames(loop.repo, BRANCH_PAGES)).filter((n) => SAFE_BRANCH.test(n))
   for (const ticket of tickets) {
-    const candidates = names.filter((n) => ticketCodeFromBranch(n) === ticket.code).slice(0, BRANCHES_PER_TICKET)
+    const candidates = names.filter((n) => ticketCodeFromBranch(n, loop.run.ticket_prefix) === ticket.code).slice(0, BRANCHES_PER_TICKET)
     for (const name of candidates) {
       if ((await deps.gh.aheadBy(loop.repo, DEFAULT_BRANCH, name)) > 0) {
         await recordBranchPush(deps, loop, ticket, name, true)
@@ -171,7 +171,7 @@ async function reconcileUnpassedMerges(deps: TicketDeps, loop: Loop): Promise<vo
     if (!ticket || !WORKING_STATUSES.includes(ticket.status)) continue
     await step(`late run ${ticket.code}`, async () => {
       const runs = await deps.gh.listGradeRuns(loop.repo, merged.head_sha)
-      const latest = runs.find((r) => r.conclusion !== null && r.conclusion !== "cancelled" && (r.event ?? GRADED_EVENT) === GRADED_EVENT && r.headRepoId === loop.run.repo_id && r.headSha === merged.head_sha)
+      const latest = runs.find((r) => r.conclusion !== null && r.conclusion !== "cancelled" && r.event === GRADED_EVENT && r.headRepoId === loop.run.repo_id && r.headSha === merged.head_sha)
       if (!latest) return
       await processMergedGradeRun(deps, loop, merged, { id: latest.id, attempt: latest.attempt, headSha: latest.headSha, url: latest.url, completedAt: latest.completedAt })
     })

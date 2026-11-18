@@ -13,6 +13,8 @@ export type SprintRunCtx = {
   /** Full name `owner/name`. */
   repo: string | null
   repo_id: number | null
+  /** `projects.ticket_prefix` of the sprint's project, e.g. SLOT. */
+  ticket_prefix: string
   current_day: number
   completed_at: string | null
 }

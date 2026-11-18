@@ -21,9 +21,10 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[] } = {})
   const reconciledAt = new Map<string, number>()
   const sprintTickets: Record<string, SprintTicket[]> = {
     s1: [101, 102, 103].map((n, i) => ({ id: `t${n}`, code: `SLOT-${n}`, position: i + 1 })),
+    s3: [12, 13].map((n, i) => ({ id: `a${n}`, code: `ACME-${n}`, position: i + 1 })),
     s2: [201, 202].map((n, i) => ({ id: `t${n}`, code: `SLOT-${n}`, position: i + 1 })),
   }
-  const defaults: SprintRunCtx = { id: "sr1", user_id: "u1", sprint_id: "s1", sprint_position: 1, repo: REPO, repo_id: REPO_ID, current_day: 1, completed_at: null }
+  const defaults: SprintRunCtx = { id: "sr1", user_id: "u1", sprint_id: "s1", sprint_position: 1, repo: REPO, repo_id: REPO_ID, ticket_prefix: "SLOT", current_day: 1, completed_at: null }
   for (const r of opts.runs ?? [{}]) sprintRuns.set((r.id ?? defaults.id), { ...defaults, ...r })
   let seq = 0
 
@@ -253,6 +254,6 @@ export function greenRun(w: { runs: Map<string, GradeRunInfo[]>; artifacts: Map<
   const base = fixture("passed.json")
   const criteria = (base.criteria as Record<string, unknown>[]).map((c) => ({ ...c, id: String(c.id).replace("SLOT-101", ticket), suite: c.suite === "SLOT-101" ? ticket : c.suite }))
   const report = { ...base, ticket, head_sha: sha, tested_sha: sha, suites: ["scaffold", ticket], criteria, run: { id: runId, attempt: 1 } }
-  w.runs.set(sha, [{ id: runId, attempt: 1, headSha: sha, headBranch: "x", headRepoId: REPO_ID, conclusion: "success", status: "completed", url: `https://github.com/${REPO}/actions/runs/${runId}`, completedAt: "2027-01-12T09:30:00Z" }])
+  w.runs.set(sha, [{ id: runId, attempt: 1, event: "pull_request", headSha: sha, headBranch: "x", headRepoId: REPO_ID, conclusion: "success", status: "completed", url: `https://github.com/${REPO}/actions/runs/${runId}`, completedAt: "2027-01-12T09:30:00Z" }])
   w.artifacts.set(runId, reportZip(report))
 }

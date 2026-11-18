@@ -38,7 +38,7 @@ async function judge(deps: TicketDeps, loop: Loop, ticket: TicketRun, run: Grade
     return { status: "error", error_kind: "no_report", block_reason: null, report: null }
   }
   // A report for another ticket (or none) does not grade this ticket, whatever it says (also its `error`):
-  // the branch was not named slot-NNN-….
+  // the branch was not named <prefix>-NNN-….
   if (report.ticket !== ticket.code) return { status: "error", error_kind: "no_tests", block_reason: null, report: null }
   const derived = deriveStatus(report)
   if (derived.status === "error") return { status: "error", error_kind: derived.kind, block_reason: null, report }

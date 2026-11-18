@@ -59,6 +59,9 @@ export function criteriaRows(criteria: ReadonlyArray<TicketCriterion>, report: T
 
 export type Notice = { text: string; hard: boolean }
 
+/** `SLOT-102` -> `SLOT` (the project's ticket prefix is part of the code). */
+export const ticketPrefix = (code: string): string => code.replace(/-.*$/, "")
+
 /** `SLOT-102` -> `102`. */
 export const ticketNumber = (code: string): string => code.replace(/^\D+-?/, "")
 
@@ -75,7 +78,7 @@ export function noticeOf(report: TestsResult | null, code: string): Notice | nul
     case "build_failed":
       return { text: notices.buildFailed, hard: false }
     case "no_tests":
-      return { text: notices.noTests(ticketNumber(code)), hard: false }
+      return { text: notices.noTests(ticketPrefix(code).toLowerCase(), ticketNumber(code)), hard: false }
     default:
       // no_report, server_failed, unknown_ticket, internal (and an error without a kind).
       return { text: notices.testsNotRun, hard: false }

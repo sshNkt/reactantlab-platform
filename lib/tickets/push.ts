@@ -3,7 +3,7 @@ import type { Loop } from "./loop"
 import type { TicketRun } from "./types"
 
 /**
- * Steps Branch and Push for a branch `slot-NNN-…` of an unlocked ticket: the same writes for the `push` webhook and for the
+ * Steps Branch and Push for a branch `<prefix>-NNN-…` of an unlocked ticket: the same writes for the `push` webhook and for the
  * reconcile that finds the branch at GitHub. Branch (branch_pushed_at) is set by the first push of any branch of the ticket; `branch` follows the last push with commits;
  * the feed line "You pushed <branch>" is written once per branch (dedupe `branch_pushed:<code>:<branch>`);
  * `hasCommits` sets Push to server time; open -> in_progress. Server time, not the commit timestamp: that one is set by the user's machine.

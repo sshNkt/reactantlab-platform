@@ -33,13 +33,13 @@ export async function handleTicketEvent(deps: TicketDeps, event: string, action:
 }
 
 /**
- * push: branch `slot-NNN-…` of an unlocked ticket. First time -> step Branch (branch, branch_pushed_at) and the feed line;
+ * push: branch `<prefix>-NNN-…` of an unlocked ticket. First time -> step Branch (branch, branch_pushed_at) and the feed line;
  * a push with commits -> step Push (latest time); open -> in_progress. Deleted branches, other branches, locked/done tickets: ignored.
  */
 async function handlePush(deps: TicketDeps, loop: Loop, payload: Obj): Promise<void> {
   const ref = str(payload.ref)
   if (!ref || payload.deleted === true) return
-  const ticket = byCode(loop, ticketCodeFromBranch(ref))
+  const ticket = byCode(loop, ticketCodeFromBranch(ref, loop.run.ticket_prefix))
   if (!ticket || !(ticket.status === "open" || ticket.status === "in_progress" || ticket.status === "in_review")) return
 
   await recordBranchPush(deps, loop, ticket, branchName(ref), Array.isArray(payload.commits) && payload.commits.length > 0)
@@ -110,7 +110,7 @@ async function handleWorkflowRun(deps: TicketDeps, loop: Loop, action: string | 
     return
   }
   const ticket =
-    loop.tickets.find((t) => t.pr_number !== null && prNumbers.includes(t.pr_number)) ?? byCode(loop, ticketCodeFromBranch(str(run.head_branch)))
+    loop.tickets.find((t) => t.pr_number !== null && prNumbers.includes(t.pr_number)) ?? byCode(loop, ticketCodeFromBranch(str(run.head_branch), loop.run.ticket_prefix))
   if (!ticket || !WORKING_STATUSES.includes(ticket.status)) {
     console.info(`[tickets] workflow_run ${id}: no working ticket for this run`)
     return

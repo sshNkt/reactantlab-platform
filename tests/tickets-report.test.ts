@@ -36,16 +36,30 @@ describe("readReportFromZip", () => {
 
 describe("ticket codes", () => {
   it("from a branch, any case, with or without refs/heads", () => {
-    expect(ticketCodeFromBranch("refs/heads/slot-102-free-slots")).toBe("SLOT-102")
-    expect(ticketCodeFromBranch("SLOT-103")).toBe("SLOT-103")
-    expect(ticketCodeFromBranch("slot-1020")).toBe("SLOT-1020")
-    expect(ticketCodeFromBranch("slotx-102")).toBeNull()
-    expect(ticketCodeFromBranch("feature/slot-102")).toBeNull()
-    expect(ticketCodeFromBranch(null)).toBeNull()
+    expect(ticketCodeFromBranch("refs/heads/slot-102-free-slots", "SLOT")).toBe("SLOT-102")
+    expect(ticketCodeFromBranch("SLOT-103", "SLOT")).toBe("SLOT-103")
+    expect(ticketCodeFromBranch("slot-1020", "SLOT")).toBe("SLOT-1020")
+    expect(ticketCodeFromBranch("slotx-102", "SLOT")).toBeNull()
+    expect(ticketCodeFromBranch("feature/slot-102", "SLOT")).toBeNull()
+    expect(ticketCodeFromBranch(null, "SLOT")).toBeNull()
   })
   it("from a title", () => {
-    expect(ticketCodeFromTitle("SLOT-102: free slots")).toBe("SLOT-102")
-    expect(ticketCodeFromTitle("fix slot-101 and SLOT-102")).toBe("SLOT-101")
-    expect(ticketCodeFromTitle("slot-1x")).toBeNull()
+    expect(ticketCodeFromTitle("SLOT-102: free slots", "SLOT")).toBe("SLOT-102")
+    expect(ticketCodeFromTitle("fix slot-101 and SLOT-102", "SLOT")).toBe("SLOT-101")
+    expect(ticketCodeFromTitle("slot-1x", "SLOT")).toBeNull()
+  })
+  it("another project prefix", () => {
+    expect(ticketCodeFromBranch("acme-12-login", "ACME")).toBe("ACME-12")
+    expect(ticketCodeFromBranch("refs/heads/Acme-12", "ACME")).toBe("ACME-12")
+    expect(ticketCodeFromTitle("ACME-12 Login", "ACME")).toBe("ACME-12")
+    expect(ticketCodeFromBranch("slot-12-x", "ACME")).toBeNull()
+    expect(ticketCodeFromTitle("SLOT-12 x", "ACME")).toBeNull()
+  })
+  it("an invalid prefix matches nothing and does not throw", () => {
+    for (const bad of ["", "a.", ".*", "(", "A", "slot", "SLOT-", "TOOLONGPREFIX1", null, undefined]) {
+      expect(ticketCodeFromBranch("slot-12-x", bad)).toBeNull()
+      expect(ticketCodeFromBranch("a-12", bad)).toBeNull()
+      expect(ticketCodeFromTitle("SLOT-12 x", bad)).toBeNull()
+    }
   })
 })

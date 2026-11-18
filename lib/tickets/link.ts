@@ -13,11 +13,11 @@ const isWorking = (t: TicketRun) => WORKING_STATUSES.includes(t.status)
 type Reason = "branch" | "title" | "only-open"
 type Match = { ticket: TicketRun; reason: Reason } | { ticket: null; reason: null }
 
-/** Branch `slot-NNN-…`, then `SLOT-NNN` in the title. A code that is not a ticket of this sprint does not match. */
+/** Branch `<prefix>-NNN-…`, then `<PREFIX>-NNN` in the title. A code that is not a ticket of this sprint does not match. */
 export function matchByName(loop: Loop, pr: PullRef): Match {
-  const byBranch = byCode(loop, ticketCodeFromBranch(pr.headRef))
+  const byBranch = byCode(loop, ticketCodeFromBranch(pr.headRef, loop.run.ticket_prefix))
   if (byBranch) return { ticket: byBranch, reason: "branch" }
-  const byTitle = byCode(loop, ticketCodeFromTitle(pr.title))
+  const byTitle = byCode(loop, ticketCodeFromTitle(pr.title, loop.run.ticket_prefix))
   if (byTitle) return { ticket: byTitle, reason: "title" }
   return { ticket: null, reason: null }
 }

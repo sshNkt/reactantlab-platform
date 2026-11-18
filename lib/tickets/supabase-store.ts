@@ -11,7 +11,8 @@ const MAX_ATTEMPT_RETRIES = 4
 
 type Db = ReturnType<typeof createAdminClient>
 
-const RUN_COLUMNS = "id, user_id, sprint_id, repo, repo_id, current_day, completed_at, sprints!inner(position)"
+const RUN_COLUMNS = "id, user_id, sprint_id, repo, repo_id, current_day, completed_at, sprints!inner(position, projects!inner(ticket_prefix))"
+type SprintJoin = { position: number; projects: { ticket_prefix: string } | { ticket_prefix: string }[] }
 type RunRow = {
   id: string
   user_id: string
@@ -20,7 +21,7 @@ type RunRow = {
   repo_id: number | string | null
   current_day: number
   completed_at: string | null
-  sprints: { position: number } | { position: number }[]
+  sprints: SprintJoin | SprintJoin[]
 }
 
 function toRun(row: RunRow): SprintRunCtx {
@@ -33,6 +34,7 @@ function toRun(row: RunRow): SprintRunCtx {
     repo: row.repo,
     // bigint comes back as a number from PostgREST (GitHub ids stay far below 2^53).
     repo_id: row.repo_id === null ? null : Number(row.repo_id),
+    ticket_prefix: (Array.isArray(sprint.projects) ? sprint.projects[0] : sprint.projects).ticket_prefix,
     current_day: row.current_day,
     completed_at: row.completed_at,
   }

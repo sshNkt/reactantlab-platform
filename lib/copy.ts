@@ -377,7 +377,7 @@ export const dashboardCopy = {
       testsNotRun: "Tests didn't run. Push again or view logs on GitHub.",
       testsOrCiChanged:
         "This PR changes tests or CI settings. Revert the changes in .github/ and tests/, then push again.",
-      noTests: (number: string) => `No tests ran for this ticket. Name your branch slot-${number}-… and push again.`,
+      noTests: (prefix: string, number: string) => `No tests ran for this ticket. Name your branch ${prefix}-${number}-… and push again.`,
     },
     viewLogs: "View logs on GitHub",
     pullRequest: "Pull request",

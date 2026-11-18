@@ -277,3 +277,26 @@ describe("two sprints in one repository", () => {
   })
 })
 
+
+describe("a project with another ticket prefix", () => {
+  const acme = () => world({ runs: [{ sprint_id: "s3", ticket_prefix: "ACME" }] })
+
+  it("push to acme-12-login records the branch of ACME-12; slot-12-x is ignored", async () => {
+    const w = acme()
+    await w.start()
+    await ev(w, "push", null, pushPayload("slot-12-x"))
+    expect(w.byCode("ACME-12").branch).toBeNull()
+    await ev(w, "push", null, pushPayload("acme-12-login"))
+    expect(w.byCode("ACME-12")).toMatchObject({ status: "in_progress", branch: "acme-12-login" })
+  })
+
+  it("a PR is linked by its branch and by its title", async () => {
+    const w = acme()
+    await w.start()
+    await ev(w, "pull_request", "opened", pullPayload(1, "acme-12-login", "sha-1"))
+    expect(w.byCode("ACME-12").pr_number).toBe(1)
+    await ev(w, "pull_request", "opened", pullPayload(2, "work", "sha-2", "ACME-13 Next"))
+    expect(w.byCode("ACME-13").pr_number).toBeNull() // locked until ACME-12 is done
+    expect(w.activity.some((a) => a.kind === "pr_not_linked" && a.params.ticket === "ACME-13")).toBe(true)
+  })
+})
