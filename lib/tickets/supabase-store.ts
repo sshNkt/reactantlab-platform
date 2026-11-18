@@ -144,7 +144,9 @@ export function createSupabaseTicketStore(db: Db = createAdminClient()): TicketS
         if (!row || row.head_sha !== input.headSha || !WORKING_STATUSES.includes(row.status as TicketStatus)) return "stale"
         const last = { id: row.last_run_id === null ? null : Number(row.last_run_id), attempt: row.last_run_attempt as number | null }
         if (isRunCounted(last, { id: input.runId, attempt: input.attempt })) return "duplicate"
-        const { data, error: updateError } = await db
+        // Compare-and-set on everything that was read: attempts, and the last counted run (a blocked run does not change
+        // attempts, so without the last_run_* check an older run could overwrite a newer last_run_id).
+        let update = db
           .from("ticket_runs")
           .update({
             tests_result: input.result,
@@ -157,7 +159,9 @@ export function createSupabaseTicketStore(db: Db = createAdminClient()): TicketS
           .eq("attempts", row.attempts)
           .eq("head_sha", input.headSha)
           .in("status", [...WORKING_STATUSES])
-          .select("id")
+        update = row.last_run_id === null ? update.is("last_run_id", null) : update.eq("last_run_id", row.last_run_id)
+        update = row.last_run_attempt === null ? update.is("last_run_attempt", null) : update.eq("last_run_attempt", row.last_run_attempt)
+        const { data, error: updateError } = await update.select("id")
         if (changed(data, updateError, "ticket_runs test run")) return "applied"
       }
       throw new Error("ticket_runs test run: too much contention")

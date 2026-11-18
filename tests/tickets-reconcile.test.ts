@@ -111,6 +111,17 @@ describe("reconcile: repairs lost events", () => {
     expect(w.byCode("SLOT-101").pr_number).toBeNull()
   })
 
+  it("an old merged PR that names a done ticket is not linked to the ticket in work", async () => {
+    const w = await inProgress()
+    w.ticketRuns.get(w.byCode("SLOT-101").id)!.status = "done"
+    w.ticketRuns.get(w.byCode("SLOT-102").id)!.status = "open"
+    w.pulls.set(9, pull(9, { headRef: "cleanup", title: "SLOT-101 follow-up", state: "closed", merged: true, mergedAt: "2027-01-10T09:00:00Z" }))
+    await reconcile(w.deps, "u1")
+    expect(w.byCode("SLOT-102")).toMatchObject({ status: "open", pr_number: null })
+    expect(w.byCode("SLOT-101").pr_number).toBeNull()
+    expect(w.activity.filter((x) => x.kind === "merged")).toHaveLength(0)
+  })
+
   it("a blocked run found by the reconcile is handled once: no attempt, no second feed line", async () => {
     const w = await inProgress()
     w.files.set(1, ["tests/a.test.ts"])

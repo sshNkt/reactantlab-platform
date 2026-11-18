@@ -1,5 +1,6 @@
 import type { MockTicketDetail } from "@/lib/mock"
 import { dashboardCopy } from "@/lib/copy"
+import { stepHint } from "@/lib/dashboard/step-hint"
 import { criteriaRows, noticeOf } from "@/lib/dashboard/criteria-view"
 import type { TicketItem } from "@/lib/dashboard/load-sprint"
 import { currentReport, currentStepKey, isHardBlock, stepsOf, testsStateOf, typeKeyOf, uiStatusOf } from "@/lib/dashboard/ticket-view"
@@ -30,11 +31,7 @@ export function TicketScreen({ ticket, opensAfter, repo, stub }: Props) {
   const repoUrl = repoUrlFromName(repo)
   const report = currentReport(ticket)
   const steps = stepsOf(ticket, !locked)
-  // TODO(texts pending approval): hints of the Push, PR, Tests and Merge steps. No keys in lib/copy.ts yet; nothing is shown for them.
-  const hint =
-    currentStepKey(steps) === "branch"
-      ? { text: dashboardCopy.ticket.branchHint, command: `git checkout -b ${ticket.branchName}` }
-      : undefined // Only the Branch step has a hint text so far (ТЗ).
+  const hint = stepHint(currentStepKey(steps), ticket.branchName)
 
   const commands = [
     ...(repoUrl ? [{ id: "clone", command: `git clone ${repoUrl}.git` }] : []),
@@ -76,6 +73,7 @@ export function TicketScreen({ ticket, opensAfter, repo, stub }: Props) {
               branch={ticket.branch ?? ticket.branchName}
               tests={testsStateOf(ticket)}
               testsHard={isHardBlock(report)}
+              merged={ticket.status === "done"}
             />
             {/* Review of Ana: no block at all until a real review exists (RL-06, RL-09). */}
           </>

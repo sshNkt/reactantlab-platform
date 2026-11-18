@@ -35,7 +35,7 @@ function Marker({ state, index }: { state: StepState; index: number }) {
   )
 }
 
-type Props = { steps: ReadonlyArray<Step>; hint?: { text: string; command: string } }
+type Props = { steps: ReadonlyArray<Step>; hint?: { text: string; command?: string } }
 
 /** Six steps ticked off by GitHub events; the current one is accent, a red Tests step is danger. */
 export function ProgressSteps({ steps, hint }: Props) {
@@ -65,7 +65,7 @@ export function ProgressSteps({ steps, hint }: Props) {
       {hint ? (
         <div className="flex flex-col gap-2">
           <p className="text-body-sm text-ink-muted">{hint.text}</p>
-          <CommandLine command={hint.command} />
+          {hint.command ? <CommandLine command={hint.command} /> : null}
         </div>
       ) : null}
     </section>

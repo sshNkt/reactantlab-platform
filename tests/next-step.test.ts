@@ -30,8 +30,17 @@ describe("pickNextStep", () => {
     expect(accepted(working())).toEqual({ key: "open-ticket", code: "SLOT-102" })
   })
 
-  it.each(["running", "error", "passed"] as const)("continues the ticket when the PR tests are %s (no text for these states)", (tests) => {
-    expect(accepted(working({ tests }))).toEqual({ key: "open-ticket", code: "SLOT-102" })
+  it("maps every state of a ticket with a PR", () => {
+    expect(accepted(working({ tests: "running" }))).toEqual({ key: "tests-running", code: "SLOT-102" })
+    expect(accepted(working({ tests: "passed", passed: 3, total: 3 }))).toEqual({ key: "tests-passed", code: "SLOT-102" })
+    expect(accepted(working({ tests: "passed", hasReview: true }))).toEqual({ key: "review-left", code: "SLOT-102" })
+    expect(accepted(working({ tests: "error" }))).toEqual({ key: "tests-error", code: "SLOT-102" })
+    expect(accepted(working({ tests: "error", blocked: true }))).toEqual({ key: "tests-blocked", code: "SLOT-102" })
+  })
+
+  it("a review does not change anything unless the tests are green", () => {
+    expect(accepted(working({ tests: "running", hasReview: true }))).toEqual({ key: "tests-running", code: "SLOT-102" })
+    expect(accepted(working({ tests: "failed", passed: 1, total: 3, hasReview: true })).key).toBe("see-results")
   })
 
   it("reports red tests as failed of total", () => {

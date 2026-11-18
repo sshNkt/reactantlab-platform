@@ -27,7 +27,15 @@ export default async function HomePage() {
       sprintPosition: view.run.sprint_position,
       sprintDone: view.run.completed_at !== null,
       ticket: current
-        ? { code: current.code, tests: testsStateOf(current), passed: report?.passed ?? 0, total: report?.total ?? 0 }
+        ? {
+            code: current.code,
+            tests: testsStateOf(current),
+            passed: report?.passed ?? 0,
+            total: report?.total ?? 0,
+            blocked: report?.block_reason != null,
+            // No review exists until RL-09; the condition becomes "a reviews row / review_result for the current head".
+            hasReview: false,
+          }
         : null,
     }
   }

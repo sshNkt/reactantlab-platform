@@ -12,6 +12,8 @@ type Props = { accessStatus: string; run: RunView | null; progress?: NextStepInp
 
 type View = { lines: ReadonlyArray<string>; action: React.ReactNode }
 
+const ticketLink = (code: string, label: string) => <LinkButton href={`/app/ticket?ticket=${code}`}>{label}</LinkButton>
+
 function view(step: NextStep, repoUrl: string | null): View {
   switch (step.key) {
     case "waiting":
@@ -29,8 +31,16 @@ function view(step: NextStep, repoUrl: string | null): View {
       }
     case "resend-invite":
       return { lines: [appCopy.resendHint], action: <ResendInviteButton /> }
-    // TODO(texts pending approval): next-step lines for "tests running", "green tests, no review yet" and "tests error".
-    // Until then these states show "Continue SLOT-NNN." (see pickNextStep).
+    case "tests-running":
+      return { lines: [nextStep.testsRunning(step.code)], action: ticketLink(step.code, nextStep.openTicket) }
+    case "tests-passed":
+      return { lines: [nextStep.testsPassed(step.code)], action: ticketLink(step.code, nextStep.openTicket) }
+    case "review-left":
+      return { lines: [nextStep.reviewLeft(step.code)], action: ticketLink(step.code, nextStep.openTicket) }
+    case "tests-error":
+      return { lines: [nextStep.testsDidntRun(step.code)], action: ticketLink(step.code, nextStep.seeResults) }
+    case "tests-blocked":
+      return { lines: [nextStep.testsBlocked], action: ticketLink(step.code, nextStep.seeResults) }
     case "open-ticket":
       return {
         lines: [nextStep.continueTicket(step.code)],

@@ -6,7 +6,16 @@ export type SprintProgress = {
   /** The run is completed (all tickets merged). */
   sprintDone: boolean
   /** Ticket being worked on: the first one that is not done. Null when there is none. */
-  ticket: { code: string; tests: TestsState | null; passed: number; total: number } | null
+  ticket: {
+    code: string
+    tests: TestsState | null
+    passed: number
+    total: number
+    /** The current report is a block (tests or CI changed). */
+    blocked?: boolean
+    /** Ana has left a review on this ticket. No review exists yet (RL-09): the screen passes false. */
+    hasReview?: boolean
+  } | null
 }
 
 export type NextStepInput = {
@@ -23,6 +32,11 @@ export type NextStep =
   | { key: "resend-invite" }
   | { key: "open-ticket"; code: string }
   | { key: "see-results"; code: string; failed: number; total: number }
+  | { key: "tests-running"; code: string }
+  | { key: "tests-passed"; code: string }
+  | { key: "review-left"; code: string }
+  | { key: "tests-error"; code: string }
+  | { key: "tests-blocked"; code: string }
   | { key: "retro"; sprint: number }
   | { key: "done" }
   /** Accepted invite but no ticket data (should not happen once ticket runs exist): the card shows only its title. */
@@ -34,8 +48,10 @@ export const LAST_SPRINT_POSITION = 2
 /**
  * The single "next step" of Home (ТЗ дашборд, states 1-10).
  *   5 (standup unread): not shown, the standup is a stub.   8 (approved, not merged): does not occur, there is no approve yet.
- *   6: ticket without PR, or any state with a PR except red tests (running, green and waiting, error) -> Continue / Open ticket.
- *   7: current report failed -> "Tests failed: N of M" / See results (N = failed criteria, M = criteria that ran).
+ *   6: ticket without PR -> Continue / Open ticket.
+ *   7: with a PR: running -> "Tests are running"; green -> "passed the tests" (or "Ana left a review" when there is one);
+ *      error -> "Tests didn't run" / See results; block -> its own text / See results;
+ *      failed -> "Tests failed: N of M" / See results (N = failed criteria, M = criteria that ran).
  *   9: sprint done -> Open retro; 10: the last sprint done -> View your work.
  */
 export function pickNextStep({ accessStatus, inviteStatus, progress }: NextStepInput): NextStep {
@@ -51,5 +67,14 @@ export function pickNextStep({ accessStatus, inviteStatus, progress }: NextStepI
   if (ticket.tests === "failed") {
     return { key: "see-results", code: ticket.code, failed: Math.max(ticket.total - ticket.passed, 0), total: ticket.total }
   }
-  return { key: "open-ticket", code: ticket.code }
+  switch (ticket.tests) {
+    case "running":
+      return { key: "tests-running", code: ticket.code }
+    case "passed":
+      return { key: ticket.hasReview ? "review-left" : "tests-passed", code: ticket.code }
+    case "error":
+      return { key: ticket.blocked ? "tests-blocked" : "tests-error", code: ticket.code }
+    default:
+      return { key: "open-ticket", code: ticket.code }
+  }
 }
