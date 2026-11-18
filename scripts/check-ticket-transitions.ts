@@ -40,14 +40,14 @@ async function scenario(statuses: string[], extra: Row[] = []) {
   const userId = created.data.user.id;
   createdUsers.push(userId);
   must(
-    await db.from("users").insert({ id: userId, github_id: Math.floor(Math.random() * 1e12) + 1e12, github_login: `rl-check-${userId.slice(0, 8)}` }),
+    await db.from("users").insert({ id: userId, github_id: Math.floor(Math.random() * 1e12) + 1e12, github_login: `rl-check-${userId.slice(0, 8)}` }).select("id").single(),
     "users insert",
   );
   const run = must(await db.from("sprint_runs").insert({ user_id: userId, sprint_id: SPRINT_ID }).select("id").single(), "sprint_runs insert");
   const rows = must(
     await db
       .from("ticket_runs")
-      .insert(TICKETS.map((ticket_id, i) => ({ user_id: userId, sprint_run_id: run.id, ticket_id, status: statuses[i], ...(extra[i] ?? {}) })))
+      .insert(TICKETS.map((ticket_id, i) => ({ user_id: userId, sprint_run_id: run.id, ticket_id, status: statuses[i], ...(extra[i] ?? {}) })), { defaultToNull: false })
       .select("id, ticket_id"),
     "ticket_runs insert",
   );
