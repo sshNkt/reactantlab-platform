@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync, readdirSync } from "node:fs"
+import { join } from "node:path"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
@@ -33,9 +34,11 @@ describe("empty states of the live walkthrough", () => {
   it("standup: plain header without a run", () => {
     expect(html(createElement(StandupScreen, { position: null, today: null, earlier: [] }))).not.toContain("Day")
   })
-  it("retro: message while the sprint is open, title only when finished", () => {
+  it("retro: message while the sprint is open, completion note when finished", () => {
     expect(html(createElement(RetroScreen, { finished: false }))).toContain("Retro opens when every ticket in the sprint is merged.")
-    expect(html(createElement(RetroScreen, { finished: true }))).not.toContain("Retro opens")
+    const done = html(createElement(RetroScreen, { finished: true }))
+    expect(done).toContain("Sprint complete. Your retro will appear here soon.")
+    expect(done).not.toContain("Retro opens")
   })
   it("team: empty memory, no explainer, no Ask Kai", () => {
     const out = html(createElement(TeamScreen, { notes: [] }))
@@ -66,9 +69,14 @@ describe("ticket right column", () => {
 })
 
 describe("no mock data", () => {
-  it("the live pages do not import lib/mock", () => {
-    for (const f of ["standup", "team", "retro", "ticket"]) {
-      expect(readFileSync(`app/app/${f}/page.tsx`, "utf8")).not.toContain("lib/mock")
+  const walk = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+      e.isDirectory() ? walk(join(dir, e.name)) : /\.(ts|tsx)$/.test(e.name) ? [join(dir, e.name)] : [],
+    )
+  it("lib/mock is gone and nothing imports it", () => {
+    expect(existsSync("lib/mock")).toBe(false)
+    for (const f of ["app", "components", "lib"].flatMap(walk)) {
+      expect(readFileSync(f, "utf8"), f).not.toMatch(/lib\/mock|\.\/mock["'/]/)
     }
   })
 })

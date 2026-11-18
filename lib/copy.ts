@@ -427,6 +427,7 @@ export const dashboardCopy = {
   retro: {
     sprint: "Sprint",
     notFinished: "Retro opens when every ticket in the sprint is merged.",
+    sprintComplete: "Sprint complete. Your retro will appear here soon.",
     shipped: "shipped",
     merged: "merged",
     tries: (count: number) => (count === 1 ? "1 try" : `${count} tries`),

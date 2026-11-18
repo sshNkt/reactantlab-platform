@@ -43,7 +43,7 @@ export function TicketScreen({ ticket, opensAfter, repo, ticketPrefix }: Props) 
   const logsHref = report?.run.url?.startsWith("https://github.com/") ? report.run.url : null
 
   return (
-    <div className="flex flex-col gap-8 pb-16 lg:flex-row lg:pb-0">
+    <div className="flex flex-col gap-8 lg:flex-row">
       {!locked && ticket.read_at === null ? <MarkRead code={ticket.code} /> : null}
       <div className="flex min-w-0 max-w-ticket flex-1 flex-col gap-6">
         <TicketHeader ticket={{ code: ticket.code, title: ticket.title, type: typeKeyOf(ticket.type), status: uiStatusOf(ticket.status) }} />

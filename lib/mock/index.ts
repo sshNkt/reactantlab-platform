@@ -1,6 +1,0 @@
-export * from "./types"
-export { MOCK_NOW } from "./project"
-export { mockTicketDetail } from "./ticket"
-export { mockStandup, mockEarlierStandups } from "./standup"
-export { mockNotes } from "./team"
-export { mockRetro } from "./retro"
