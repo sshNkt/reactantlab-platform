@@ -168,16 +168,26 @@ describe("a passing run that arrives after the merge", () => {
     expect(w.byCode("SLOT-101").status).toBe("in_progress")
   })
 
-  it("a late run that is not counted gives the ticket its newer PR back", async () => {
+  it("a late pass after a new PR was linked does not close the ticket: the merged PR is history", async () => {
     const w = await mergedUnpassed()
     await ev(w, "pull_request", "opened", pullPayload(2, "slot-101-services-page-2", "newsha"))
-    // the merged-PR record is cleared by the new PR; restore it to model a late run for the older merged head
-    const t = w.ticketRuns.get(w.byCode("SLOT-101").id)!
-    t.merged_head_sha = HEAD
-    t.merged_pr_number = 1
-    vi.spyOn(w.store, "applyTestRun").mockResolvedValueOnce("stale")
     await reconcile(w.deps, "u1")
-    expect(w.byCode("SLOT-101")).toMatchObject({ pr_number: 2, head_sha: "newsha", status: "in_progress", merged_head_sha: HEAD })
+    await ev(w, "workflow_run", "completed", workflowPayload(70, { conclusion: "success", head_sha: HEAD, pull_requests: [{ number: 1 }] }))
+    expect(w.byCode("SLOT-101")).toMatchObject({ status: "in_progress", pr_number: 2, head_sha: "newsha", merged_head_sha: null })
+    expect(w.byCode("SLOT-102").status).toBe("locked")
+    expect(w.activity.filter((x) => x.kind === "merged")).toHaveLength(0)
+  })
+
+  it("a stale record (the ticket run no longer remembers this merge) is ignored by processMergedGradeRun", async () => {
+    const w = await mergedUnpassed()
+    const merges = await w.store.listUnpassedMerges("sr1")
+    const t = w.ticketRuns.get(w.byCode("SLOT-101").id)!
+    t.merged_head_sha = null
+    t.merged_pr_number = null
+    const { processMergedGradeRun } = await import("@/lib/tickets/grade")
+    const loop = { run: w.sprintRuns.get("sr1")!, repo: { owner: "org", name: "slotly-octo" }, repoUrl: "", tickets: [] }
+    expect(await processMergedGradeRun(w.deps, loop, merges[0], { id: 70, attempt: 1, headSha: HEAD, url: null, completedAt: null })).toBe("ignored")
+    expect(w.byCode("SLOT-101").status).toBe("in_progress")
   })
 
   it("the reconcile does not link and unlink the remembered merged PR again on every cycle", async () => {

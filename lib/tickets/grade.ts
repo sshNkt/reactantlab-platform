@@ -140,6 +140,8 @@ export async function processMergedGradeRun(deps: TicketDeps, loop: Loop, merged
   if (run.headSha !== merged.head_sha) return "ignored"
   const ticket = (await store.listTicketRuns(loop.run.id)).find((t) => t.id === merged.ticket_run_id)
   if (!ticket || !WORKING_STATUSES.includes(ticket.status)) return "ignored"
+  // A new PR made the merged one history (the record is cleared): a late pass no longer closes the ticket.
+  if (ticket.merged_head_sha !== merged.head_sha || ticket.merged_pr_number !== merged.pr) return "ignored"
   if (isRunCounted({ id: ticket.last_run_id, attempt: ticket.last_run_attempt }, run)) return "ignored"
 
   const pr = await deps.gh.getPull(loop.repo, merged.pr)
