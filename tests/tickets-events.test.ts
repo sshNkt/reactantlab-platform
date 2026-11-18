@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest"
-import { handleTicketEvent } from "@/lib/tickets/handle-event"
-import { openPull, pullPayload, pushPayload, world, passReport } from "./stubs/ticket-world"
+import { evMirrored as ev, openPull, pullPayload, pushPayload, world, passReport } from "./stubs/ticket-world"
 
 type World = ReturnType<typeof world>
-const ev = (w: World, event: string, action: string | null, payload: Record<string, unknown>) => handleTicketEvent(w.deps, event, action, payload)
 const kinds = (w: World) => w.activity.map((a) => a.kind)
 
 /** Opens and merges a PR for the ticket through the event handlers (the first unlocked ticket by position). */

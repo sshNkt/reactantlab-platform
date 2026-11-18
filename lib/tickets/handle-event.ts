@@ -3,9 +3,8 @@ import { GRADED_EVENT } from "./github"
 import type { TicketDeps } from "./deps"
 import { recordBranchPush } from "./push"
 import { GRADE_WORKFLOW_PATH, processGradeRun, processMergedGradeRun } from "./grade"
-import { isOwnPull, linkPullRequest, unlinkAndRebind, type PullRef } from "./link"
 import { byCode, loadLoop, type Loop } from "./loop"
-import { handleMergedPull } from "./merge"
+import { applyPullState } from "./sync-pull"
 import { int, obj, str, type Obj } from "./payload"
 import { WORKING_STATUSES } from "./types"
 
@@ -45,42 +44,25 @@ async function handlePush(deps: TicketDeps, loop: Loop, payload: Obj): Promise<v
   await recordBranchPush(deps, loop, ticket, branchName(ref), Array.isArray(payload.commits) && payload.commits.length > 0)
 }
 
-function toPullRef(pr: Obj): PullRef | null {
-  const head = obj(pr.head)
-  const number = int(pr.number)
-  const headSha = str(head.sha)
-  const baseRef = str(obj(pr.base).ref)
-  if (number === null || !headSha || !baseRef) return null
-  return { number, title: typeof pr.title === "string" ? pr.title : "", headRef: str(head.ref) ?? "", headSha, baseRef, headRepoId: int(obj(head.repo).id) }
-}
+/** pull_request actions that can change what we know about a PR; others (labeled, assigned, review requests, ready_for_review, ...) carry no state we use. */
+const PR_SIGNALS = ["opened", "reopened", "synchronize", "edited", "closed"]
 
+/**
+ * The webhook is only a signal: from the payload only the PR number is taken; the state (open / merged, head, base, head repository)
+ * is read from GitHub (get a pull request) and the decision is made on it (applyPullState). A failed read is thrown: the claim is
+ * released, GitHub redelivers, the reconcile also heals; nothing is written from the payload.
+ */
 async function handlePullRequestEvent(deps: TicketDeps, loop: Loop, action: string | null, pr: Obj): Promise<void> {
-  const ref = toPullRef(pr)
-  if (!ref) return
-  if (action === "opened" || action === "reopened" || action === "synchronize") {
-    await linkPullRequest(deps, loop, ref, action !== "synchronize")
+  if (!action || !PR_SIGNALS.includes(action)) return
+  const number = int(pr.number)
+  if (number === null) return
+  const fresh = await deps.gh.getPull(loop.repo, number)
+  if (!fresh) {
+    console.info(`[tickets] pr #${number} ${action}: not found at GitHub, ignored`)
     return
   }
-  if (action !== "closed") return
-
-  if (!isOwnPull(loop, ref)) {
-    console.info(`[tickets] pr #${ref.number} closed: head is not in this repository, ignored`)
-    return
-  }
-  // Only the PR that is linked to a ticket can close it (a merged PR that was never linked waits for the reconcile of open PRs).
-  const ticket = loop.tickets.find((t) => t.pr_number === ref.number)
-  if (!ticket) {
-    console.info(`[tickets] pr #${ref.number} closed: not linked to a ticket`)
-    return
-  }
-  if (pr.merged === true) {
-    const stamp = str(pr.merged_at)
-    const mergedAt = stamp && Number.isFinite(Date.parse(stamp)) ? new Date(stamp).toISOString() : null
-    await handleMergedPull(deps, loop, ticket, { number: ref.number, headSha: ref.headSha, mergedAt })
-    return
-  }
-  // Closed without merge: the ticket goes back to work; another open PR of the ticket, if any, is linked. No feed text for this event.
-  if (await unlinkAndRebind(deps, loop, ticket, ref.number)) console.info(`[tickets] pr #${ref.number} closed without merge: ${ticket.code} back in progress`)
+  // Tickets are re-read by the store inside the RPCs; `loop` is only used to find the ticket of this PR.
+  await applyPullState(deps, loop, fresh, action === "opened" || action === "reopened")
 }
 
 async function handleWorkflowRun(deps: TicketDeps, loop: Loop, action: string | null, run: Obj): Promise<void> {
@@ -124,7 +106,6 @@ async function handleWorkflowRun(deps: TicketDeps, loop: Loop, action: string | 
     completedAt: str(run.updated_at),
   })
 }
-
 
 /** `member` added (the invite was accepted): "You joined <repo>" once per user and repository. */
 export async function recordJoined(deps: Pick<TicketDeps, "store">, run: { id: string; user_id: string }, repoFullName: string): Promise<void> {

@@ -1,13 +1,11 @@
 import { describe, expect, it, vi } from "vitest"
 import { feedEvent } from "@/lib/dashboard/feed"
 import { stepsOf, testsStateOf } from "@/lib/dashboard/ticket-view"
-import { handleTicketEvent } from "@/lib/tickets/handle-event"
 import { reconcile } from "@/lib/tickets/reconcile"
 import type { TestsResult } from "@/lib/tickets/types"
-import { HEAD, greenRun, openPull, passReport, pullPayload, pushPayload, workflowPayload, world } from "./stubs/ticket-world"
+import { evMirrored as ev, HEAD, greenRun, openPull, passReport, pullPayload, pushPayload, workflowPayload, world } from "./stubs/ticket-world"
 
 type World = ReturnType<typeof world>
-const ev = (w: World, event: string, action: string | null, payload: Record<string, unknown>) => handleTicketEvent(w.deps, event, action, payload)
 const mergedPayload = (n: number, branch: string, sha: string) => pullPayload(n, branch, sha, "Work", { merged: true, merged_at: "2027-01-12T10:00:00Z" })
 
 /** SLOT-101 in progress with PR #1 at HEAD. */
@@ -359,6 +357,7 @@ describe("second live run fixes", () => {
     expect(w.byCode("SLOT-101").pr_branch).toBe("slot-101-services-page")
     await ev(w, "pull_request", "opened", pullPayload(2, "slot-101-services-page-2", "s2"))
     expect(w.byCode("SLOT-101").pr_branch).toBe("slot-101-services-page-2")
+    w.pulls.set(1, openPull(1, { headRef: "slot-101-services-page", state: "closed" })) // #1 is closed at GitHub: nothing to rebind to
     await ev(w, "pull_request", "closed", pullPayload(2, "slot-101-services-page-2", "s2"))
     expect(w.byCode("SLOT-101")).toMatchObject({ pr_number: null, pr_branch: null })
     await ev(w, "pull_request", "opened", pullPayload(3, "slot-101-services-page-3", "s3"))

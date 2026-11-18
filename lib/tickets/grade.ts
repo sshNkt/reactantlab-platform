@@ -1,4 +1,5 @@
 import { deriveStatus } from "@/lib/grading/derive-status"
+import { DEFAULT_BRANCH } from "./github"
 import { isoNow, type TicketDeps } from "./deps"
 import { isRunCounted } from "./counted"
 import { isOwnPull } from "./link"
@@ -91,8 +92,9 @@ export async function processGradeRun(deps: TicketDeps, loop: Loop, initial: Tic
   // GitHub is the source of truth for the head: the run counts only if it ran on the commit the open PR has now.
   // The files below are read at the current head, so a run of an older commit could hide a changed workflow.
   const pr = await deps.gh.getPull(loop.repo, prNumber)
-  if (!pr || pr.state !== "open" || !isOwnPull(loop, pr) || pr.headSha !== run.headSha) {
-    console.info(`[tickets] stale grade run ${run.id} for ${ticket.code}: not the current head of an open PR`)
+  // The run must be for a PR into main (a PR into another branch is never graded) from this repository.
+  if (!pr || pr.state !== "open" || !isOwnPull(loop, pr) || pr.baseRef !== DEFAULT_BRANCH || pr.headSha !== run.headSha) {
+    console.info(`[tickets] stale grade run ${run.id} for ${ticket.code}: not the current head of an open PR into ${DEFAULT_BRANCH}`)
     return "ignored"
   }
   if (ticket.head_sha !== run.headSha) {
@@ -146,8 +148,8 @@ export async function processMergedGradeRun(deps: TicketDeps, loop: Loop, merged
   if (isRunCounted({ id: ticket.last_run_id, attempt: ticket.last_run_attempt }, run)) return "ignored"
 
   const pr = await deps.gh.getPull(loop.repo, merged.pr)
-  if (!pr || !pr.merged || !isOwnPull(loop, pr) || pr.headSha !== run.headSha) {
-    console.info(`[tickets] late grade run ${run.id} for ${ticket.code}: PR #${merged.pr} is not the merged PR of this head`)
+  if (!pr || !pr.merged || pr.state !== "closed" || !isOwnPull(loop, pr) || pr.baseRef !== DEFAULT_BRANCH || pr.headSha !== run.headSha) {
+    console.info(`[tickets] late grade run ${run.id} for ${ticket.code}: PR #${merged.pr} is not the merged PR of this head into ${DEFAULT_BRANCH}`)
     return "ignored"
   }
   const files = await deps.gh.listPullFilePaths(loop.repo, merged.pr)

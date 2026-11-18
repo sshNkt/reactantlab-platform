@@ -1,10 +1,8 @@
 import { strToU8, zipSync } from "fflate"
 import { describe, expect, it, vi } from "vitest"
-import { handleTicketEvent } from "@/lib/tickets/handle-event"
-import { HEAD, fixture, openPull, pullPayload, reportFor, reportZip, withRun, workflowPayload, world } from "./stubs/ticket-world"
+import { evMirrored as ev, HEAD, fixture, openPull, pullPayload, reportFor, reportZip, withRun, workflowPayload, world } from "./stubs/ticket-world"
 
 type World = ReturnType<typeof world>
-const ev = (w: World, event: string, action: string | null, payload: Record<string, unknown>) => handleTicketEvent(w.deps, event, action, payload)
 
 /** SLOT-101 is done, SLOT-102 is open with PR #5 at HEAD (the usual state before a grade run). */
 async function secondTicket(opts: Parameters<typeof world>[0] = {}) {
@@ -110,12 +108,12 @@ describe("grade run: no report", () => {
     expect(result(w).error_kind).toBe("no_report")
   })
 
-  it("long texts are cut to 200 characters", async () => {
+  it("a text above 200 characters makes the report invalid: no_report, not cut", async () => {
     const w = await secondTicket()
     const criteria = (fixture("failed.json").criteria as Record<string, unknown>[]).map((c) => (c.status === "failed" ? { ...c, got: "g".repeat(500) } : c))
     w.artifacts.set(7, reportZip(withRun(reportFor("failed.json", { criteria }), 7)))
     await run(w, 7)
-    expect(result(w).criteria.find((c) => c.status === "failed")?.got).toHaveLength(200)
+    expect(result(w)).toMatchObject({ status: "error", error_kind: "no_report", criteria: [] })
   })
 })
 

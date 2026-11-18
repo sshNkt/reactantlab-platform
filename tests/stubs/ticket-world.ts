@@ -5,6 +5,7 @@ import { vi } from "vitest"
 import { isRunCounted } from "@/lib/tickets/counted"
 import type { TicketDeps } from "@/lib/tickets/deps"
 import type { GradeGithub, GradeRunInfo, PullInfo } from "@/lib/tickets/github"
+import { handleTicketEvent } from "@/lib/tickets/handle-event"
 import { ensureTicketRuns } from "@/lib/tickets/start"
 import type { TicketStore } from "@/lib/tickets/store"
 import { WORKING_STATUSES, type LinkPrInput, type LinkPrOutcome, type NewActivity, type SprintRunCtx, type SprintTicket, type TicketRun } from "@/lib/tickets/types"
@@ -261,7 +262,7 @@ export function world(opts: { runs?: Partial<SprintRunCtx>[]; files?: Record<num
 }
 
 export const openPull = (number: number, over: Partial<PullInfo> = {}): PullInfo => ({
-  number, state: "open", merged: false, mergedAt: null, title: "Work", headRef: "slot-101-fix", headSha: HEAD, baseRef: "main", headRepoId: REPO_ID, ...over,
+  number, state: "open", merged: false, mergedAt: null, title: "Work", headRef: "slot-101-fix", headSha: HEAD, baseRef: "main", headRepoId: REPO_ID, baseRepoId: REPO_ID, ...over,
 })
 /** The report of the fixture, as written by the run (id, attempt). */
 export const withRun = (report: Record<string, unknown>, id: number, attempt = 1) => ({ ...report, run: { id, attempt } })
@@ -303,4 +304,44 @@ export function greenRun(w: { runs: Map<string, GradeRunInfo[]>; artifacts: Map<
   const report = { ...base, ticket, head_sha: sha, tested_sha: sha, suites: ["scaffold", ticket], criteria, run: { id: runId, attempt: 1 } }
   w.runs.set(sha, [{ id: runId, attempt: 1, event: "pull_request", headSha: sha, headBranch: "x", headRepoId: REPO_ID, conclusion: "success", status: "completed", url: `https://github.com/${REPO}/actions/runs/${runId}`, completedAt: "2027-01-12T09:30:00Z" }])
   w.artifacts.set(runId, reportZip(report))
+}
+
+const mirrored = new WeakSet<PullInfo>()
+type Obj = Record<string, unknown>
+const asObj = (v: unknown): Obj => (typeof v === "object" && v !== null ? (v as Obj) : {})
+
+/** Delivers an event as is: GitHub (`w.pulls`) answers only with what the test put there; a PR that is not there is a 404. */
+export const ev = (w: { deps: TicketDeps }, event: string, action: string | null, payload: Record<string, unknown>) => handleTicketEvent(w.deps, event, action, payload)
+
+/**
+ * For tests written before the loop read the PR from GitHub: delivers an event after the stub GitHub took over the state the payload
+ * describes (an in-order delivery). The loop reads the PR from GitHub (the webhook is only a signal), so for a pull_request
+ * the stub GitHub first takes over the state the payload describes (an in-order delivery: what the event says is what GitHub has).
+ * A PR that the test put into `w.pulls` itself is left alone: such a test drives the "current" GitHub state explicitly.
+ */
+export async function evMirrored(w: { deps: TicketDeps; pulls: Map<number, PullInfo> }, event: string, action: string | null, payload: Record<string, unknown>) {
+  const pr = asObj(payload.pull_request)
+  const number = pr.number
+  if (event === "pull_request" && typeof number === "number") {
+    const existing = w.pulls.get(number)
+    if (!existing || mirrored.has(existing)) {
+      const head = asObj(pr.head)
+      const merged = pr.merged === true
+      const info: PullInfo = {
+        number,
+        state: action === "closed" ? "closed" : "open",
+        merged,
+        mergedAt: typeof pr.merged_at === "string" ? pr.merged_at : null,
+        title: typeof pr.title === "string" ? pr.title : "",
+        headRef: String(head.ref ?? ""),
+        headSha: String(head.sha ?? ""),
+        baseRef: String(asObj(pr.base).ref ?? ""),
+        headRepoId: typeof asObj(head.repo).id === "number" ? (asObj(head.repo).id as number) : null,
+        baseRepoId: typeof asObj(asObj(pr.base).repo).id === "number" ? (asObj(asObj(pr.base).repo).id as number) : REPO_ID,
+      }
+      mirrored.add(info)
+      w.pulls.set(number, info)
+    }
+  }
+  return ev(w, event, action, payload)
 }

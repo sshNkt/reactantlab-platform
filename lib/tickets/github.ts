@@ -12,6 +12,8 @@ export type PullInfo = {
   baseRef: string
   /** Id of the repository the head branch lives in; null if it was deleted. Differs from the base repository for fork PRs. */
   headRepoId: number | null
+  /** Id of the base repository (`base.repo.id`); null if GitHub did not return it (then the PR is not treated as own). With `headRepoId` it tells a fork PR from an own one. */
+  baseRepoId: number | null
 }
 
 export type GradeRunInfo = {

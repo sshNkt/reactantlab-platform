@@ -2,7 +2,7 @@ import { createHmac } from "node:crypto"
 import { describe, expect, it, vi } from "vitest"
 import { handleWebhook, type EventStore } from "@/lib/github/events"
 import { claimRows } from "./stubs/claim-rows"
-import { REPO, REPO_ID, passReport, pullPayload, world } from "./stubs/ticket-world"
+import { REPO, REPO_ID, openPull, passReport, pullPayload, world } from "./stubs/ticket-world"
 
 const SECRET = "test-secret"
 function post(event: string, id: string, payload: unknown) {
@@ -37,8 +37,10 @@ describe("webhook and the ticket loop", () => {
   it("two simultaneous deliveries of pull_request closed (merged) move the day once", async () => {
     const { w, deps } = setup()
     await w.start()
+    w.pulls.set(1, openPull(1, { headRef: "slot-101-work", headSha: "s1" }))
     await handleWebhook(post("pull_request", "d0", { ...pullPayload(1, "slot-101-work", "s1"), action: "opened" }), deps)
     passReport(w, "SLOT-101", "s1")
+    w.pulls.set(1, openPull(1, { headRef: "slot-101-work", headSha: "s1", state: "closed", merged: true, mergedAt: "2027-01-12T10:00:00Z" }))
     const [a, b] = await Promise.all([
       handleWebhook(post("pull_request", "d1", merged), deps),
       handleWebhook(post("pull_request", "d1", merged), deps),
@@ -53,8 +55,10 @@ describe("webhook and the ticket loop", () => {
   it("a redelivery with another delivery id (manual redeliver) is also harmless", async () => {
     const { w, deps } = setup()
     await w.start()
+    w.pulls.set(1, openPull(1, { headRef: "slot-101-work", headSha: "s1" }))
     await handleWebhook(post("pull_request", "d1", { ...pullPayload(1, "slot-101-work", "s1"), action: "opened" }), deps)
     passReport(w, "SLOT-101", "s1")
+    w.pulls.set(1, openPull(1, { headRef: "slot-101-work", headSha: "s1", state: "closed", merged: true, mergedAt: "2027-01-12T10:00:00Z" }))
     await handleWebhook(post("pull_request", "d2", merged), deps)
     await handleWebhook(post("pull_request", "d3", merged), deps)
     expect(w.sprintRuns.get("sr1")!.current_day).toBe(2)
@@ -100,4 +104,3 @@ describe("webhook and the ticket loop", () => {
     expect(await res.json()).toEqual({ ok: true, handled: true })
   })
 })
-

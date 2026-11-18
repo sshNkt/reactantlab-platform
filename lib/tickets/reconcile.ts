@@ -101,7 +101,7 @@ async function reconcilePulls(deps: TicketDeps, loop: Loop): Promise<void> {
       if (fresh.tickets.some((t) => t.pr_number === pr.number)) continue
       const linked = await linkPullRequest(deps, fresh, pr, true)
       if (!linked) continue
-      if (pr.merged) await handleMergedPull(deps, fresh, linked, { number: pr.number, headSha: pr.headSha, mergedAt: pr.mergedAt })
+      if (pr.merged) await handleMergedPull(deps, fresh, linked, { number: pr.number, headSha: pr.headSha, mergedAt: pr.mergedAt, baseRef: pr.baseRef })
       else await reconcileGrade(deps, loop, linked)
     }
   })
@@ -119,8 +119,13 @@ async function reconcileLinkedPull(deps: TicketDeps, loop: Loop, ticket: TicketR
     console.info(`[tickets] reconcile: PR #${prNumber} of ${ticket.code} has its head outside this repository`)
     return
   }
+  // Linked PR whose base is not main (the base was changed after linking, the event was lost): it does not count any more.
+  if (pr.baseRef !== DEFAULT_BRANCH) {
+    await unlinkAndRebind(deps, loop, ticket, prNumber)
+    return
+  }
   if (pr.merged) {
-    await handleMergedPull(deps, loop, ticket, { number: pr.number, headSha: pr.headSha, mergedAt: pr.mergedAt })
+    await handleMergedPull(deps, loop, ticket, { number: pr.number, headSha: pr.headSha, mergedAt: pr.mergedAt, baseRef: pr.baseRef })
     return
   }
   if (pr.state === "closed") {

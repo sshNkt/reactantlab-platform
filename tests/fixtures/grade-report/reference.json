@@ -1,0 +1,775 @@
+{
+  "schema": "reactantlab.grade-report/1",
+  "ticket": "SLOT-203",
+  "head_sha": "b7050ccf0296ec1f9c47fe2a5c5f57bd3dc3fdea",
+  "tested_sha": "b7050ccf0296ec1f9c47fe2a5c5f57bd3dc3fdea",
+  "run": {
+    "id": 44156966800,
+    "attempt": 1
+  },
+  "suites": [
+    "scaffold",
+    "SLOT-101",
+    "SLOT-102",
+    "SLOT-103",
+    "SLOT-201",
+    "SLOT-202",
+    "SLOT-203"
+  ],
+  "status": "passed",
+  "error": null,
+  "started_at": "2026-11-17T22:15:47.768Z",
+  "duration_ms": 13696,
+  "criteria": [
+    {
+      "id": "scaffold/API/AC1",
+      "suite": "scaffold",
+      "kind": "api",
+      "title": "health check responds",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 30
+    },
+    {
+      "id": "scaffold/API/AC2",
+      "suite": "scaffold",
+      "kind": "api",
+      "title": "GET /api/services returns the seeded catalog in the documented shape",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 2
+    },
+    {
+      "id": "scaffold/API/AC3",
+      "suite": "scaffold",
+      "kind": "api",
+      "title": "unknown API routes return a JSON 404 error",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 2
+    },
+    {
+      "id": "scaffold/API/AC4",
+      "suite": "scaffold",
+      "kind": "api",
+      "title": "auth library is mounted under /api/auth",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 2
+    },
+    {
+      "id": "SLOT-101/API/AC1",
+      "suite": "SLOT-101",
+      "kind": "api",
+      "title": "AC1: GET /api/services returns only active services",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 33
+    },
+    {
+      "id": "SLOT-101/API/AC2",
+      "suite": "SLOT-101",
+      "kind": "api",
+      "title": "AC2: services are sorted by name A→Z",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 8
+    },
+    {
+      "id": "SLOT-101/API/AC3",
+      "suite": "SLOT-101",
+      "kind": "api",
+      "title": "AC3: each service has duration and price in cents",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 2
+    },
+    {
+      "id": "SLOT-102/API/AC1",
+      "suite": "SLOT-102",
+      "kind": "api",
+      "title": "AC1: lists specialists who offer the service, sorted by name",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 32
+    },
+    {
+      "id": "SLOT-102/API/AC2",
+      "suite": "SLOT-102",
+      "kind": "api",
+      "title": "AC2: unknown or archived service → 404 not_found",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 3
+    },
+    {
+      "id": "SLOT-102/API/AC3",
+      "suite": "SLOT-102",
+      "kind": "api",
+      "title": "AC3: malformed service id → 400 validation_error",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 1
+    },
+    {
+      "id": "SLOT-102/API/AC4",
+      "suite": "SLOT-102",
+      "kind": "api",
+      "title": "AC4: returns the date and slots with start and end in UTC ISO format",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 1
+    },
+    {
+      "id": "SLOT-102/API/AC5",
+      "suite": "SLOT-102",
+      "kind": "api",
+      "title": "AC5: 30-minute steps within working hours; the whole service fits before closing",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 2
+    },
+    {
+      "id": "SLOT-102/API/AC6",
+      "suite": "SLOT-102",
+      "kind": "api",
+      "title": "AC6: times overlapping active bookings are excluded; cancelled bookings do not block",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 1
+    },
+    {
+      "id": "SLOT-102/API/AC7",
+      "suite": "SLOT-102",
+      "kind": "api",
+      "title": "AC7: past times are excluded (today only after now, past dates empty)",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 3
+    },
+    {
+      "id": "SLOT-102/API/AC8",
+      "suite": "SLOT-102",
+      "kind": "api",
+      "title": "AC8: a day without working hours has no slots",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 1
+    },
+    {
+      "id": "SLOT-102/API/AC9",
+      "suite": "SLOT-102",
+      "kind": "api",
+      "title": "AC9: missing or malformed parameters → 400 validation_error",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 3
+    },
+    {
+      "id": "SLOT-102/API/AC10",
+      "suite": "SLOT-102",
+      "kind": "api",
+      "title": "AC10: unknown/archived service, unknown specialist, or service not offered → 404 not_found",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 3
+    },
+    {
+      "id": "SLOT-103/API/AC1",
+      "suite": "SLOT-103",
+      "kind": "api",
+      "title": "AC1: books a free slot → 201 with the booking",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 33
+    },
+    {
+      "id": "SLOT-103/API/AC2",
+      "suite": "SLOT-103",
+      "kind": "api",
+      "title": "AC2: a booked time disappears from availability",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 6
+    },
+    {
+      "id": "SLOT-103/API/AC3",
+      "suite": "SLOT-103",
+      "kind": "api",
+      "title": "AC3: the same slot cannot be booked twice → 409 slot_taken",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 3
+    },
+    {
+      "id": "SLOT-103/API/AC4",
+      "suite": "SLOT-103",
+      "kind": "api",
+      "title": "AC4: an overlapping booking with a different start → 409 slot_taken",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 3
+    },
+    {
+      "id": "SLOT-103/API/AC5",
+      "suite": "SLOT-103",
+      "kind": "api",
+      "title": "AC5: simultaneous requests for one slot → exactly one 201, the rest 409",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 8
+    },
+    {
+      "id": "SLOT-103/API/AC6",
+      "suite": "SLOT-103",
+      "kind": "api",
+      "title": "AC6: a time that is not an offered slot → 400 validation_error",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 5
+    },
+    {
+      "id": "SLOT-103/API/AC7",
+      "suite": "SLOT-103",
+      "kind": "api",
+      "title": "AC7: specialist who does not offer the service → 400 validation_error",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 1
+    },
+    {
+      "id": "SLOT-103/API/AC8",
+      "suite": "SLOT-103",
+      "kind": "api",
+      "title": "AC8: invalid client details → 400 validation_error",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 4
+    },
+    {
+      "id": "SLOT-103/API/AC9",
+      "suite": "SLOT-103",
+      "kind": "api",
+      "title": "AC9: unknown or archived service, unknown specialist → 404 not_found",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 3
+    },
+    {
+      "id": "SLOT-201/API/AC1",
+      "suite": "SLOT-201",
+      "kind": "api",
+      "title": "AC1: sign up with email and password starts a session",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 85
+    },
+    {
+      "id": "SLOT-201/API/AC2",
+      "suite": "SLOT-201",
+      "kind": "api",
+      "title": "AC2: password shorter than 8 characters is rejected",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 3
+    },
+    {
+      "id": "SLOT-201/API/AC3",
+      "suite": "SLOT-201",
+      "kind": "api",
+      "title": "AC3: sign in with the right password works, the wrong one does not",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 163
+    },
+    {
+      "id": "SLOT-201/API/AC4",
+      "suite": "SLOT-201",
+      "kind": "api",
+      "title": "AC4: GET /api/me/bookings without a session → 401 unauthorized",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 1
+    },
+    {
+      "id": "SLOT-201/API/AC5",
+      "suite": "SLOT-201",
+      "kind": "api",
+      "title": "AC5: a new account has no bookings",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 53
+    },
+    {
+      "id": "SLOT-201/API/AC6",
+      "suite": "SLOT-201",
+      "kind": "api",
+      "title": "AC6: bookings made while signed in are listed, earliest first",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 58
+    },
+    {
+      "id": "SLOT-201/API/AC7",
+      "suite": "SLOT-201",
+      "kind": "api",
+      "title": "AC7: only the client's own bookings are listed — not other accounts', not signed-out ones with the same email",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 107
+    },
+    {
+      "id": "SLOT-201/API/AC8",
+      "suite": "SLOT-201",
+      "kind": "api",
+      "title": "AC8: signing out ends the session",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 55
+    },
+    {
+      "id": "SLOT-202/API/AC1",
+      "suite": "SLOT-202",
+      "kind": "api",
+      "title": "AC1: the owner cancels a booking → 200, status cancelled",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 87
+    },
+    {
+      "id": "SLOT-202/API/AC2",
+      "suite": "SLOT-202",
+      "kind": "api",
+      "title": "AC2: Cancelling persists the status and frees the time",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 65
+    },
+    {
+      "id": "SLOT-202/API/AC3",
+      "suite": "SLOT-202",
+      "kind": "api",
+      "title": "AC3: the same time can be cancelled and rebooked repeatedly",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 63
+    },
+    {
+      "id": "SLOT-202/API/AC4",
+      "suite": "SLOT-202",
+      "kind": "api",
+      "title": "AC4: cancelling twice returns 200 and keeps the booking cancelled",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 56
+    },
+    {
+      "id": "SLOT-202/API/AC5",
+      "suite": "SLOT-202",
+      "kind": "api",
+      "title": "AC5: without a session → 401 unauthorized",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 55
+    },
+    {
+      "id": "SLOT-202/API/AC6",
+      "suite": "SLOT-202",
+      "kind": "api",
+      "title": "AC6: someone else's or an unknown booking → 404 not_found, and nothing changes",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 109
+    },
+    {
+      "id": "SLOT-203/API/AC1",
+      "suite": "SLOT-203",
+      "kind": "api",
+      "title": "AC1: moves the booking to a free time; the old time is freed, the new one taken",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 147
+    },
+    {
+      "id": "SLOT-203/API/AC2",
+      "suite": "SLOT-203",
+      "kind": "api",
+      "title": "AC2: the booking's own current time does not block the move",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 58
+    },
+    {
+      "id": "SLOT-203/API/AC3",
+      "suite": "SLOT-203",
+      "kind": "api",
+      "title": "AC3: a time taken by another active booking → 409 slot_taken",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 59
+    },
+    {
+      "id": "SLOT-203/API/AC4",
+      "suite": "SLOT-203",
+      "kind": "api",
+      "title": "AC4: a time that is not an offered slot → 400 validation_error",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 61
+    },
+    {
+      "id": "SLOT-203/API/AC5",
+      "suite": "SLOT-203",
+      "kind": "api",
+      "title": "AC5: less than 2 hours before the visit → 422 too_late (checked before the new time)",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 57
+    },
+    {
+      "id": "SLOT-203/API/AC6",
+      "suite": "SLOT-203",
+      "kind": "api",
+      "title": "AC6: exactly 2 hours before the visit is still allowed",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 59
+    },
+    {
+      "id": "SLOT-203/API/AC7",
+      "suite": "SLOT-203",
+      "kind": "api",
+      "title": "AC7: a cancelled booking cannot be rescheduled → 400 validation_error",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 60
+    },
+    {
+      "id": "SLOT-203/API/AC8",
+      "suite": "SLOT-203",
+      "kind": "api",
+      "title": "AC8: without a session → 401; someone else's or unknown booking → 404",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 112
+    },
+    {
+      "id": "scaffold/UI/AC1",
+      "suite": "scaffold",
+      "kind": "ui",
+      "title": "home redirects to the services catalog",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 188
+    },
+    {
+      "id": "scaffold/UI/AC2",
+      "suite": "scaffold",
+      "kind": "ui",
+      "title": "each service shows a Book link",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 87
+    },
+    {
+      "id": "SLOT-101/UI/AC1",
+      "suite": "SLOT-101",
+      "kind": "ui",
+      "title": "AC1: archived services are not shown",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 87
+    },
+    {
+      "id": "SLOT-101/UI/AC2",
+      "suite": "SLOT-101",
+      "kind": "ui",
+      "title": "AC2: services are sorted by name",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 100
+    },
+    {
+      "id": "SLOT-101/UI/AC3",
+      "suite": "SLOT-101",
+      "kind": "ui",
+      "title": "AC3: each service shows duration, price and a Book link",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 89
+    },
+    {
+      "id": "SLOT-102/UI/AC1",
+      "suite": "SLOT-102",
+      "kind": "ui",
+      "title": "AC1: the booking page shows the service and its specialists",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 95
+    },
+    {
+      "id": "SLOT-102/UI/AC2",
+      "suite": "SLOT-102",
+      "kind": "ui",
+      "title": "AC2: picking a specialist and a date shows the free times",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 166
+    },
+    {
+      "id": "SLOT-102/UI/AC3",
+      "suite": "SLOT-102",
+      "kind": "ui",
+      "title": "AC3: a day without free times says so",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 181
+    },
+    {
+      "id": "SLOT-102/UI/AC4",
+      "suite": "SLOT-102",
+      "kind": "ui",
+      "title": "AC4: a slot can be selected; changing the date clears the selection",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 251
+    },
+    {
+      "id": "SLOT-102/UI/AC5",
+      "suite": "SLOT-102",
+      "kind": "ui",
+      "title": "AC5: unknown or archived service → 404 page",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 113
+    },
+    {
+      "id": "SLOT-103/UI/AC1",
+      "suite": "SLOT-103",
+      "kind": "ui",
+      "title": "AC1: Confirm is disabled until a time is selected",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 87
+    },
+    {
+      "id": "SLOT-103/UI/AC2",
+      "suite": "SLOT-103",
+      "kind": "ui",
+      "title": "AC2: booking a time leads to the confirmation page",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 307
+    },
+    {
+      "id": "SLOT-103/UI/AC3",
+      "suite": "SLOT-103",
+      "kind": "ui",
+      "title": "AC3: a time taken meanwhile shows a message and disappears from the list",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 323
+    },
+    {
+      "id": "SLOT-103/UI/AC4",
+      "suite": "SLOT-103",
+      "kind": "ui",
+      "title": "AC4: an invalid email does not create a booking",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 279
+    },
+    {
+      "id": "SLOT-201/UI/AC1",
+      "suite": "SLOT-201",
+      "kind": "ui",
+      "title": "AC1: My bookings redirects to sign in when signed out",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 90
+    },
+    {
+      "id": "SLOT-201/UI/AC2",
+      "suite": "SLOT-201",
+      "kind": "ui",
+      "title": "AC2: creating an account signs in and opens My bookings",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 226
+    },
+    {
+      "id": "SLOT-201/UI/AC3",
+      "suite": "SLOT-201",
+      "kind": "ui",
+      "title": "AC3: a short password shows a field error",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 145
+    },
+    {
+      "id": "SLOT-201/UI/AC4",
+      "suite": "SLOT-201",
+      "kind": "ui",
+      "title": "AC4: an email that is already registered shows a message",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 260
+    },
+    {
+      "id": "SLOT-201/UI/AC5",
+      "suite": "SLOT-201",
+      "kind": "ui",
+      "title": "AC5: wrong credentials show a message; right ones sign in",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 423
+    },
+    {
+      "id": "SLOT-201/UI/AC6",
+      "suite": "SLOT-201",
+      "kind": "ui",
+      "title": "AC6: My bookings lists the client's bookings, earliest first",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 150
+    },
+    {
+      "id": "SLOT-201/UI/AC7",
+      "suite": "SLOT-201",
+      "kind": "ui",
+      "title": "AC7: the booking form is prefilled for a signed-in client",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 144
+    },
+    {
+      "id": "SLOT-201/UI/AC8",
+      "suite": "SLOT-201",
+      "kind": "ui",
+      "title": "AC8: Sign out returns to Services and shows Sign in",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 213
+    },
+    {
+      "id": "SLOT-202/UI/AC1",
+      "suite": "SLOT-202",
+      "kind": "ui",
+      "title": "AC1: Cancel booking marks it cancelled on the booking page and removes the action",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 254
+    },
+    {
+      "id": "SLOT-202/UI/AC2",
+      "suite": "SLOT-202",
+      "kind": "ui",
+      "title": "AC2: after cancelling, the time is offered again on the booking page",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 297
+    },
+    {
+      "id": "SLOT-202/UI/AC3",
+      "suite": "SLOT-202",
+      "kind": "ui",
+      "title": "AC3: Cancel is reachable from My bookings",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 253
+    },
+    {
+      "id": "SLOT-203/UI/AC1",
+      "suite": "SLOT-203",
+      "kind": "ui",
+      "title": "AC1: a client moves a booking to another free time",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 354
+    },
+    {
+      "id": "SLOT-203/UI/AC2",
+      "suite": "SLOT-203",
+      "kind": "ui",
+      "title": "AC2: Reschedule is hidden less than 2 hours before the visit",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 139
+    }
+  ]
+}

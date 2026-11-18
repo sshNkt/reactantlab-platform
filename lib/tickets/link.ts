@@ -4,10 +4,11 @@ import { byCode, prUrl, type Loop } from "./loop"
 import { ticketCodeFromBranch, ticketCodeFromTitle } from "./branch"
 import { WORKING_STATUSES, type TicketRun } from "./types"
 
-export type PullRef = { number: number; title: string; headRef: string; headSha: string; baseRef: string; headRepoId: number | null }
+export type PullRef = { number: number; title: string; headRef: string; headSha: string; baseRef: string; headRepoId: number | null; baseRepoId: number | null }
 
 /** Only PRs whose head branch is in the user's own repository count; PRs from forks of the public repository never do. */
-export const isOwnPull = (loop: Loop, pr: { headRepoId: number | null }) => pr.headRepoId !== null && pr.headRepoId === loop.run.repo_id
+export const isOwnPull = (loop: Loop, pr: { headRepoId: number | null; baseRepoId: number | null }) =>
+  pr.headRepoId !== null && pr.headRepoId === loop.run.repo_id && pr.baseRepoId === pr.headRepoId
 
 const isWorking = (t: TicketRun) => WORKING_STATUSES.includes(t.status)
 

@@ -1,12 +1,9 @@
 import { describe, expect, it, vi } from "vitest"
-import { handleTicketEvent } from "@/lib/tickets/handle-event"
 import { RECONCILE_THROTTLE_SECONDS, reconcile } from "@/lib/tickets/reconcile"
-import { HEAD, REPO, fixture, greenRun, openPull, passReport, pullPayload, pushPayload, reportZip, withRun, world } from "./stubs/ticket-world"
+import { evMirrored as ev, HEAD, REPO, fixture, greenRun, openPull, passReport, pullPayload, pushPayload, reportZip, withRun, world } from "./stubs/ticket-world"
 import type { PullInfo } from "@/lib/tickets/github"
 
-type World = ReturnType<typeof world>
 const pull = (n: number, over: Partial<PullInfo> = {}): PullInfo => openPull(n, over)
-const ev = (w: World, event: string, action: string | null, payload: Record<string, unknown>) => handleTicketEvent(w.deps, event, action, payload)
 
 /** SLOT-101 in progress after a push (no PR yet). */
 async function inProgress() {

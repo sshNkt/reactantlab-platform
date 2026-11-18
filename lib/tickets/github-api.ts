@@ -29,6 +29,7 @@ const toPull = (p: PullData): PullInfo => ({
   headSha: p.head.sha,
   baseRef: p.base.ref,
   headRepoId: p.head.repo?.id ?? null,
+  baseRepoId: p.base.repo?.id ?? null,
 })
 
 /**
@@ -38,6 +39,7 @@ const toPull = (p: PullData): PullInfo => ({
  *  - list branches: https://docs.github.com/en/rest/branches/branches#list-branches
  *  - compare two commits: https://docs.github.com/en/rest/commits/commits#compare-two-commits
  *  - get a pull request: https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request
+ *    (response fields used: number, state, merged, merged_at, title, head.ref, head.sha, head.repo.id, base.ref, base.repo.id)
  *  - list pull requests files: https://docs.github.com/en/rest/pulls/pulls#list-pull-requests-files
  *  - list workflow runs for a workflow: https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-workflow
  *  - list workflow run artifacts: https://docs.github.com/en/rest/actions/artifacts#list-workflow-run-artifacts

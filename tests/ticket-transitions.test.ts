@@ -1,12 +1,10 @@
 import { describe, expect, it, vi } from "vitest"
-import { handleTicketEvent } from "@/lib/tickets/handle-event"
 import { processGradeRun, processMergedGradeRun } from "@/lib/tickets/grade"
 import { reconcile } from "@/lib/tickets/reconcile"
 import type { TestsResult } from "@/lib/tickets/types"
-import { HEAD, greenRun, openPull, passReport, pullPayload, world } from "./stubs/ticket-world"
+import { evMirrored as ev, HEAD, greenRun, openPull, passReport, pullPayload, world } from "./stubs/ticket-world"
 
 type World = ReturnType<typeof world>
-const ev = (w: World, event: string, action: string | null, payload: Record<string, unknown>) => handleTicketEvent(w.deps, event, action, payload)
 const mergedPayload = (n: number, branch: string, sha: string) => pullPayload(n, branch, sha, "Work", { merged: true, merged_at: "2027-01-12T10:00:00Z" })
 const merged = (w: World, kind: "merged" | "sprint_done" | "merged_unpassed") => w.activity.filter((a) => a.kind === kind)
 const loopOf = (w: World) => ({ run: w.sprintRuns.get("sr1")!, repo: { owner: "org", name: "slotly-octo" }, repoUrl: "https://github.com/org/slotly-octo", tickets: [] })

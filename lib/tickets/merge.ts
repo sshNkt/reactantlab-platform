@@ -1,8 +1,9 @@
+import { DEFAULT_BRANCH } from "./github"
 import { isoNow, type TicketDeps } from "./deps"
 import type { Loop } from "./loop"
 import type { TicketRun } from "./types"
 
-export type MergedPull = { number: number; headSha: string; mergedAt: string | null }
+export type MergedPull = { number: number; headSha: string; mergedAt: string | null; /** `base.ref` of the PR as GitHub has it now: only a merge into `main` counts. */ baseRef: string }
 
 /**
  * A PR of the ticket was merged: one call to the database (`ticket_merge`, one transaction).
@@ -12,9 +13,14 @@ export type MergedPull = { number: number; headSha: string; mergedAt: string | n
  *  - Otherwise the ticket stays in progress, the PR is unlinked (a new PR can be linked) and the merge is remembered in the ticket run
  *    (merged_pr_number, merged_head_sha) so that a later passing run of that head can close it (processMergedGradeRun); a
  *    `merged_unpassed` feed row (once per PR) is the history line. The day does not grow and the next ticket stays locked.
+ * A merge into another branch than main never closes a ticket (checked here, from the state read from GitHub).
  * The conditions are checked in the database at the moment of the write, not from the copy of the ticket read here.
  */
 export async function handleMergedPull(deps: TicketDeps, loop: Loop, ticket: TicketRun, pr: MergedPull): Promise<"done" | "unpassed" | "ignored"> {
+  if (pr.baseRef !== DEFAULT_BRANCH) {
+    console.info(`[tickets] pr #${pr.number} merged into ${pr.baseRef}, not ${DEFAULT_BRANCH}: ${ticket.code} is not closed`)
+    return "ignored"
+  }
   const outcome = await deps.store.mergeTicket(ticket.id, { pr: pr.number, headSha: pr.headSha, mergedAt: pr.mergedAt ?? isoNow(deps), repoUrl: loop.repoUrl })
   if (outcome === "ignored") console.info(`[tickets] pr #${pr.number} merged: ${ticket.code} is not in work`)
   return outcome === "already_done" ? "done" : outcome
