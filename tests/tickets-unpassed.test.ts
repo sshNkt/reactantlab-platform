@@ -85,11 +85,15 @@ describe("merged without a passing report", () => {
     expect(steps()[4]).not.toBe("done")
   })
 
-  it("a merge without any report for its head leaves the Tests step unmarked", async () => {
+  it("a merge without any report for its head still makes the Tests step red, until a new PR is linked", async () => {
     const w = await withPr()
     await mergePr(w)
-    const states = stepsOf({ ...w.byCode("SLOT-101"), read_at: "x", branch_pushed_at: "x", pushed_at: "x" }).map((s) => s.state)
-    expect(states[4]).not.toBe("done")
+    const steps = () => stepsOf({ ...w.byCode("SLOT-101"), read_at: "x", branch_pushed_at: "x", pushed_at: "x" }).map((s) => s.state)
+    expect(w.byCode("SLOT-101").tests_result).toBeNull()
+    expect(steps()[4]).toBe("failed")
+    expect(steps()[5]).toBe("todo")
+    await ev(w, "pull_request", "opened", pullPayload(2, "slot-101-services-page-2", "newsha"))
+    expect(steps()[4]).not.toBe("failed")
   })
 
   it("an old PR that was replaced by a newer one and is merged afterwards is ignored; the ticket stays in work", async () => {
@@ -162,6 +166,18 @@ describe("a passing run that arrives after the merge", () => {
     w.pulls.set(1, openPull(1, { state: "closed", merged: false }))
     await ev(w, "workflow_run", "completed", workflowPayload(70, { head_sha: HEAD }))
     expect(w.byCode("SLOT-101").status).toBe("in_progress")
+  })
+
+  it("a late run that is not counted gives the ticket its newer PR back", async () => {
+    const w = await mergedUnpassed()
+    await ev(w, "pull_request", "opened", pullPayload(2, "slot-101-services-page-2", "newsha"))
+    // the merged-PR record is cleared by the new PR; restore it to model a late run for the older merged head
+    const t = w.ticketRuns.get(w.byCode("SLOT-101").id)!
+    t.merged_head_sha = HEAD
+    t.merged_pr_number = 1
+    vi.spyOn(w.store, "applyTestRun").mockResolvedValueOnce("stale")
+    await reconcile(w.deps, "u1")
+    expect(w.byCode("SLOT-101")).toMatchObject({ pr_number: 2, head_sha: "newsha", status: "in_progress", merged_head_sha: HEAD })
   })
 
   it("the reconcile does not link and unlink the remembered merged PR again on every cycle", async () => {

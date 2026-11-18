@@ -69,7 +69,9 @@ export function stepsOf(run: StepRun, viewing = false): Array<{ key: StepKey; st
   if (run.status === "done") return STEP_KEYS.map((key) => ({ key, state: "done" as const }))
   if (run.status === "locked") return STEP_KEYS.map((key) => ({ key, state: "todo" as const }))
   const report = currentReport(run)
-  const tests: StepState | null = report ? (report.status === "passed" && !report.block_reason ? "done" : "failed") : null
+  // Merged without passing tests and no new PR yet: Tests is red even when there is no report for that head.
+  const mergedUnpassed = run.merged_head_sha != null && run.pr_number === null
+  const tests: StepState | null = report ? (report.status === "passed" && !report.block_reason ? "done" : "failed") : mergedUnpassed ? "failed" : null
   const signals: Record<StepKey, StepState | null> = {
     read: run.read_at !== null || viewing ? "done" : null,
     branch: run.branch_pushed_at !== null ? "done" : null,

@@ -152,12 +152,15 @@ export async function processMergedGradeRun(deps: TicketDeps, loop: Loop, merged
   const verdict = await judge(deps, loop, ticket, run, blocked)
   if (verdict.status !== "passed" || verdict.block_reason) return "ignored"
 
+  const previous = { pr: ticket.pr_number, head: ticket.head_sha }
   if (!(await store.linkPr(ticket.id, merged.pr, run.headSha, "force"))) return "ignored"
   const result = toResult(deps, ticket, run, verdict, summarize(verdict.report))
   const outcome = await store.applyTestRun(ticket.id, { headSha: run.headSha, runId: run.id, attempt: run.attempt, result, nextStatus: "in_review" })
   if (outcome !== "applied") {
-    // Not counted (an equal or newer run was counted meanwhile): the ticket does not keep the merged PR.
-    await store.unlinkPr(ticket.id, merged.pr)
+    // Not counted (an equal or newer run was counted meanwhile): the ticket does not keep the merged PR. A PR it had before
+    // (a newer one, linked after the merge) is restored; otherwise the ticket is unlinked again.
+    if (previous.pr !== null && previous.head !== null) await store.linkPr(ticket.id, previous.pr, previous.head, "force")
+    else await store.unlinkPr(ticket.id, merged.pr)
     return "ignored"
   }
   await store.addActivity({
