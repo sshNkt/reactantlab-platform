@@ -25,6 +25,11 @@ export type TicketStore = {
   /** Active (not completed) run on this GitHub repository; with two sprints in one repo, the lower sprint position. */
   findActiveSprintRun(repoId: number): Promise<SprintRunCtx | null>
   findActiveSprintRunForUser(userId: string): Promise<SprintRunCtx | null>
+  /**
+   * Active runs (completed_at is null, repository set) for the periodic sweep, at most `limit`: runs never reconciled first
+   * (reconciled_at null), then the least recently reconciled.
+   */
+  listActiveSprintRuns(limit: number): Promise<SprintRunCtx[]>
   getSprintRun(id: string): Promise<SprintRunCtx | null>
   listSprintTickets(sprintId: string): Promise<SprintTicket[]>
   /** Ordered by ticket position. */

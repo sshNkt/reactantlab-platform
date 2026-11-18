@@ -47,6 +47,10 @@ export type GradeGithub = {
   listBranchNames(repo: RepoRef, maxPages: number): Promise<string[]>
   /** Number of commits of `head` that are not in `base` (compare `base...head`); 0 if the branch does not exist. */
   aheadBy(repo: RepoRef, base: string, head: string): Promise<number>
+  /** Date of the last commit of a branch (`commit.committer.date`, ISO); null if the branch or the date is missing. */
+  lastCommitAt(repo: RepoRef, ref: string): Promise<string | null>
+  /** REST core rate limit of the token (`resources.core`); null if it could not be read. Does not count against the limit. */
+  rateLimit(): Promise<{ remaining: number; limit: number } | null>
   getPull(repo: RepoRef, number: number): Promise<PullInfo | null>
   /** Paths of all changed files of a PR (for renames: both the new and the previous path). */
   listPullFilePaths(repo: RepoRef, number: number): Promise<{ paths: string[]; truncated: boolean }>

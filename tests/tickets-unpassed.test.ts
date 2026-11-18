@@ -287,13 +287,14 @@ describe("the reconcile finds the branch of a ticket", () => {
     expect(w.activity.filter((a) => a.kind === "branch_pushed")).toHaveLength(0)
   })
 
-  it("asks GitHub for the branches only when a ticket still misses Branch or Push", async () => {
+  it("a ticket with Branch and Push filled is still checked for a newer push, but no branch is compared when none has the ticket code", async () => {
     const w = world()
     await w.start()
     w.ticketRuns.get(w.byCode("SLOT-101").id)!.branch_pushed_at = "2027-01-11T14:01:00Z"
     w.ticketRuns.get(w.byCode("SLOT-101").id)!.pushed_at = "2027-01-11T14:02:00Z"
     await reconcile(w.deps, "u1")
-    expect(w.gh.listBranchNames).not.toHaveBeenCalled()
+    expect(w.gh.listBranchNames).toHaveBeenCalled()
+    expect(w.gh.aheadBy).not.toHaveBeenCalled()
   })
 })
 

@@ -98,6 +98,11 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[]; now?: 
   const store: TicketStore = {
     findActiveSprintRun: async (repoId) => active([...sprintRuns.values()].filter((r) => r.repo_id === repoId)),
     findActiveSprintRunForUser: async (userId) => active([...sprintRuns.values()].filter((r) => r.user_id === userId && r.repo_id !== null)),
+    listActiveSprintRuns: async (limit) =>
+      [...sprintRuns.values()]
+        .filter((r) => r.completed_at === null && r.repo_id !== null)
+        .sort((a, b) => (reconciledAt.get(a.id) ?? -1) - (reconciledAt.get(b.id) ?? -1) || a.id.localeCompare(b.id))
+        .slice(0, limit),
     getSprintRun: async (id) => sprintRuns.get(id) ?? null,
     listSprintTickets: async (sprintId) => sprintTickets[sprintId] ?? [],
     listTicketRuns: async (runId) => sorted(runId).map((t) => ({ ...t })),
@@ -223,6 +228,8 @@ export function fakeGradeGithub(opts: FakeGithubOptions = {}) {
   const runs = new Map<string, GradeRunInfo[]>() // by head sha
   const artifacts = new Map<number, Uint8Array | null | Error>() // by run id
   const branches = new Map<string, number>() // branch name -> commits ahead of main
+  const branchDates = new Map<string, string>() // branch name -> last commit date
+  const rate: { value: { remaining: number; limit: number } | null | Error } = { value: { remaining: 5000, limit: 5000 } }
   const fail = { pulls: false }
   const gh: GradeGithub = {
     listOpenPulls: vi.fn(async (_repo, limit) => {
@@ -238,6 +245,11 @@ export function fakeGradeGithub(opts: FakeGithubOptions = {}) {
       return [...branches.keys()]
     }),
     aheadBy: vi.fn(async (_repo, _base, head) => branches.get(head) ?? 0),
+    lastCommitAt: vi.fn(async (_repo, ref) => branchDates.get(ref) ?? null),
+    rateLimit: vi.fn(async () => {
+      if (rate.value instanceof Error) throw rate.value
+      return rate.value
+    }),
     getPull: vi.fn(async (_repo, n) => {
       if (fail.pulls) throw Object.assign(new Error("HTTP 502"), { status: 502 })
       return pulls.get(n) ?? null
@@ -250,7 +262,7 @@ export function fakeGradeGithub(opts: FakeGithubOptions = {}) {
       return a ?? null
     }),
   }
-  return { gh, pulls, files, runs, artifacts, fail, branches }
+  return { gh, pulls, files, runs, artifacts, fail, branches, branchDates, rate }
 }
 
 export function world(opts: { runs?: Partial<SprintRunCtx>[]; files?: Record<number, string[]>; clock?: { now: number } } = {}) {

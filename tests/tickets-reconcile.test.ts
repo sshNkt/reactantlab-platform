@@ -245,7 +245,7 @@ describe("reconcile: GitHub errors", () => {
     const w = await inProgress()
     vi.spyOn(w.store, "findActiveSprintRunForUser").mockRejectedValueOnce(new Error("db down"))
     const spy = vi.spyOn(console, "error").mockImplementation(() => undefined)
-    await expect(reconcile(w.deps, "u1")).resolves.toEqual({ ran: false })
+    await expect(reconcile(w.deps, "u1")).resolves.toMatchObject({ ran: false })
     spy.mockRestore()
   })
 })

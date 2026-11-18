@@ -38,6 +38,7 @@ const toPull = (p: PullData): PullInfo => ({
  *  - list pull requests with state=all (reconcile): same page, parameters state, sort, direction, per_page, page
  *  - list branches: https://docs.github.com/en/rest/branches/branches#list-branches
  *  - compare two commits: https://docs.github.com/en/rest/commits/commits#compare-two-commits
+ *  - get a commit: https://docs.github.com/en/rest/commits/commits#get-a-commit (response field used: commit.committer.date)
  *  - get a pull request: https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request
  *    (response fields used: number, state, merged, merged_at, title, head.ref, head.sha, head.repo.id, base.ref, base.repo.id)
  *  - list pull requests files: https://docs.github.com/en/rest/pulls/pulls#list-pull-requests-files
@@ -113,6 +114,29 @@ export function createGradeGithub(getGh: () => Promise<InstallationClient>, fetc
         if (statusOf(e) === 404) return 0
         throw e
       }
+    },
+
+    async lastCommitAt(repo, ref) {
+      const gh = await getGh()
+      try {
+        // https://docs.github.com/en/rest/commits/commits#get-a-commit (permission: Contents, read); `ref` may be a branch name.
+        // Field used: commit.committer.date.
+        const { data } = await gh.request("GET /repos/{owner}/{repo}/commits/{ref}", { owner: repo.owner, repo: repo.name, ref })
+        const date = (data as unknown as { commit?: { committer?: { date?: string | null } | null } }).commit?.committer?.date
+        return typeof date === "string" ? date : null
+      } catch (e) {
+        if (statusOf(e) === 404 || statusOf(e) === 422) return null
+        throw e
+      }
+    },
+
+    async rateLimit() {
+      const gh = await getGh()
+      // https://docs.github.com/en/rest/rate-limit/rate-limit#get-rate-limit-status-for-the-authenticated-user
+      // (the page says this endpoint does not count against the REST rate limit); fields used: resources.core.remaining / limit
+      const { data } = await gh.request("GET /rate_limit")
+      const core = (data as unknown as { resources?: { core?: { remaining?: number; limit?: number } } }).resources?.core
+      return typeof core?.remaining === "number" && typeof core.limit === "number" && core.limit > 0 ? { remaining: core.remaining, limit: core.limit } : null
     },
 
     async getPull(repo, number) {

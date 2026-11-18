@@ -2,7 +2,7 @@ import { errorText, nowOf, type TicketDeps } from "./deps"
 import { processGradeRun, processMergedGradeRun } from "./grade"
 import { ticketCodeFromBranch } from "./branch"
 import { DEFAULT_BRANCH, GRADED_EVENT } from "./github"
-import { isOwnPull, linkPullRequest, unlinkAndRebind } from "./link"
+import { isOwnPull, linkPullRequest, matchByName, unlinkAndRebind } from "./link"
 import { recordBranchPush } from "./push"
 import { loadLoop, type Loop } from "./loop"
 import { handleMergedPull } from "./merge"
@@ -20,7 +20,16 @@ const SAFE_BRANCH = /^[A-Za-z0-9._-]+$/
 /** Pages of 100 pull requests read when looking for a PR whose events were lost (newest update first). */
 const RECENT_PULLS_PAGES = 3
 
-export type ReconcileResult = { ran: boolean }
+export type ReconcileResult = { ran: boolean; /** Only set when something threw (store error): lets the sweep count it. */ failed?: true }
+export type ReconcileOptions = {
+  /**
+   * The periodic sweep: a run with nothing to check is still marked as looked at (reconciled_at), so that it goes to the end of the
+   * queue and does not keep the front place over runs that have work.
+   */
+  sweep?: boolean
+  /** Reconcile exactly this sprint run (the sweep), not the lowest active one of the user. */
+  runId?: string
+}
 
 /** Tickets that make GitHub state worth re-reading: every ticket in work (open, in progress, in review); done and locked ones are not. */
 const needsCheck = (t: TicketRun) => WORKING_STATUSES.includes(t.status)
@@ -40,12 +49,16 @@ const needsSettle = (tickets: TicketRun[]) =>
  *   - the last finished grade run of the head commit that is not counted yet -> same handling as workflow_run.
  * GitHub errors are logged per step and never thrown: the page shows the stored state.
  */
-export async function reconcile(deps: TicketDeps, userId: string): Promise<ReconcileResult> {
+export async function reconcile(deps: TicketDeps, userId: string, options: ReconcileOptions = {}): Promise<ReconcileResult> {
   try {
-    const run = await deps.store.findActiveSprintRunForUser(userId)
-    if (!run) return { ran: false }
+    const run = options.runId ? await deps.store.getSprintRun(options.runId) : await deps.store.findActiveSprintRunForUser(userId)
+    if (!run || run.completed_at !== null || run.repo_id === null || run.user_id !== userId) return { ran: false }
     const first = await loadLoop(deps, run)
-    if (!first || !(first.tickets.some(needsCheck) || needsSettle(first.tickets))) return { ran: false }
+    if (!first) return { ran: false }
+    if (!(first.tickets.some(needsCheck) || needsSettle(first.tickets))) {
+      if (options.sweep) await deps.store.claimReconcile(run.id, RECONCILE_THROTTLE_SECONDS, nowOf(deps))
+      return { ran: false }
+    }
     if (!(await deps.store.claimReconcile(run.id, RECONCILE_THROTTLE_SECONDS, nowOf(deps)))) return { ran: false }
 
     // A ticket that is done while the next one is still locked (a state left by older code, or a lost call) is settled first
@@ -63,7 +76,7 @@ export async function reconcile(deps: TicketDeps, userId: string): Promise<Recon
     return { ran: true }
   } catch (error) {
     console.error(`[tickets] reconcile failed: ${errorText(error)}`)
-    return { ran: false }
+    return { ran: false, failed: true }
   }
 }
 
@@ -80,6 +93,8 @@ async function reconcilePulls(deps: TicketDeps, loop: Loop): Promise<void> {
   for (const ticket of loop.tickets.filter((t) => needsCheck(t) && t.pr_number !== null)) {
     await step(`pr ${ticket.code}`, () => reconcileLinkedPull(deps, loop, ticket))
   }
+  // Tickets in work that have a PR: a newer open PR of the same ticket (its `opened` was lost) takes over.
+  await step("newer pulls", () => reconcileNewerPulls(deps, loop))
   // Tickets in work without a PR: look for one among the recent PRs of any state.
   const loose = (await deps.store.listTicketRuns(loop.run.id)).filter((t) => WORKING_STATUSES.includes(t.status) && t.pr_number === null)
   if (loose.length === 0) return
@@ -105,6 +120,32 @@ async function reconcilePulls(deps: TicketDeps, loop: Loop): Promise<void> {
       else await reconcileGrade(deps, loop, linked)
     }
   })
+}
+
+/**
+ * A ticket with a linked PR whose newer open PR (branch `<prefix>-NNN-…`, then the title) was never seen: the newest such PR is read
+ * again by number (fresh state) and linked in mode "newer" (database function: base = main, ticket in work, only a higher number replaces).
+ * One list of open PRs for all tickets.
+ */
+async function reconcileNewerPulls(deps: TicketDeps, loop: Loop): Promise<void> {
+  const linked = (await deps.store.listTicketRuns(loop.run.id)).filter((t) => WORKING_STATUSES.includes(t.status) && t.pr_number !== null)
+  if (linked.length === 0) return
+  // https://docs.github.com/en/rest/pulls/pulls#list-pull-requests (state=open)
+  const open = (await deps.gh.listOpenPulls(loop.repo, 100)).filter((p) => isOwnPull(loop, p))
+  for (const ticket of linked) {
+    const current = ticket.pr_number as number
+    const candidate = open
+      .filter((p) => p.number > current && p.baseRef === DEFAULT_BRANCH && matchByName(loop, p).ticket?.id === ticket.id)
+      .sort((a, b) => b.number - a.number)[0]
+    if (!candidate) continue
+    await step(`newer pr ${ticket.code}`, async () => {
+      const pr = await deps.gh.getPull(loop.repo, candidate.number)
+      if (!pr || pr.state !== "open" || pr.merged || pr.baseRef !== DEFAULT_BRANCH) return
+      const fresh = { ...loop, tickets: await deps.store.listTicketRuns(loop.run.id) }
+      const relinked = await linkPullRequest(deps, fresh, pr, true)
+      if (relinked) await reconcileGrade(deps, loop, relinked)
+    })
+  }
 }
 
 async function reconcileLinkedPull(deps: TicketDeps, loop: Loop, ticket: TicketRun): Promise<void> {
@@ -155,24 +196,42 @@ async function reconcileGrade(deps: TicketDeps, loop: Loop, ticket: TicketRun): 
  * Steps Branch and Push for a ticket whose push event was lost, or whose branch was pushed before the ticket opened:
  * a branch `<prefix>-NNN-…` of an open / in progress ticket with commits that are not in main marks Branch and Push, like the push
  * webhook (same writes and feed line, once). A branch without commits of its own (just created from main) marks nothing.
- * Only tickets that still miss Branch or Push are looked at, so a finished ticket costs no GitHub call.
+ * A ticket that has both steps already is checked too: the ticket branch is the last branch with a push, so a branch with commits
+ * whose last commit is newer than the recorded push (pushed_at, else branch_pushed_at) is recorded as a new push (setBranch + recordPush).
  * Documentation: list branches https://docs.github.com/en/rest/branches/branches#list-branches,
- * compare two commits https://docs.github.com/en/rest/commits/commits#compare-two-commits (ahead_by); Contents: read is enough.
+ * compare two commits https://docs.github.com/en/rest/commits/commits#compare-two-commits (ahead_by),
+ * get a commit https://docs.github.com/en/rest/commits/commits#get-a-commit (commit.committer.date); Contents: read is enough.
  */
 async function reconcileBranches(deps: TicketDeps, loop: Loop): Promise<void> {
-  const tickets = (await deps.store.listTicketRuns(loop.run.id)).filter(
-    (t) => (t.status === "open" || t.status === "in_progress") && (t.branch_pushed_at === null || t.pushed_at === null),
-  )
+  const tickets = (await deps.store.listTicketRuns(loop.run.id)).filter((t) => t.status === "open" || t.status === "in_progress")
   if (tickets.length === 0) return
   const names = (await deps.gh.listBranchNames(loop.repo, BRANCH_PAGES)).filter((n) => SAFE_BRANCH.test(n))
   for (const ticket of tickets) {
     const candidates = names.filter((n) => ticketCodeFromBranch(n, loop.run.ticket_prefix) === ticket.code).slice(0, BRANCHES_PER_TICKET)
-    for (const name of candidates) {
-      if ((await deps.gh.aheadBy(loop.repo, DEFAULT_BRANCH, name)) > 0) {
-        await recordBranchPush(deps, loop, ticket, name, true)
-        break
+    const missingStep = ticket.branch_pushed_at === null || ticket.pushed_at === null
+    if (missingStep) {
+      for (const name of candidates) {
+        if ((await deps.gh.aheadBy(loop.repo, DEFAULT_BRANCH, name)) > 0) {
+          await recordBranchPush(deps, loop, ticket, name, true)
+          break
+        }
       }
+      continue
     }
+    // Both steps are filled: only a push that is newer than the recorded one counts. The last commit date is the user's machine
+    // time, so it is only compared with the recorded server time; a branch without a readable date is skipped, and so is a date in
+    // the future (wrong clock, GIT_COMMITTER_DATE): it would look "newer" on every sweep. Limit: the push webhook is the main source,
+    // this only catches a lost one, and a commit dated before the recorded push is not noticed.
+    const now = nowOf(deps).getTime()
+    const recorded = Date.parse(ticket.pushed_at ?? ticket.branch_pushed_at ?? "")
+    let newest: { name: string; at: number } | null = null
+    for (const name of candidates) {
+      if ((await deps.gh.aheadBy(loop.repo, DEFAULT_BRANCH, name)) <= 0) continue
+      const at = Date.parse((await deps.gh.lastCommitAt(loop.repo, name)) ?? "")
+      if (Number.isNaN(at) || at > now || !(at > recorded)) continue
+      if (!newest || at > newest.at) newest = { name, at }
+    }
+    if (newest) await recordBranchPush(deps, loop, ticket, newest.name, true)
   }
 }
 

@@ -96,6 +96,18 @@ export function createSupabaseTicketStore(db: Db = createAdminClient()): TicketS
       if (error) fail("sprint_runs select", error)
       return pickActive((data ?? []) as unknown as RunRow[])
     },
+    async listActiveSprintRuns(limit) {
+      const { data, error } = await db
+        .from("sprint_runs")
+        .select(RUN_COLUMNS)
+        .not("repo_id", "is", null)
+        .is("completed_at", null)
+        .order("reconciled_at", { ascending: true, nullsFirst: true })
+        .order("id", { ascending: true })
+        .limit(Math.max(1, Math.floor(limit)))
+      if (error) fail("sprint_runs select", error)
+      return ((data ?? []) as unknown as RunRow[]).map(toRun)
+    },
     async getSprintRun(id) {
       const { data, error } = await db.from("sprint_runs").select(RUN_COLUMNS).eq("id", id).maybeSingle()
       if (error) fail("sprint_runs select", error)
