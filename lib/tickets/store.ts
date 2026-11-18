@@ -27,12 +27,14 @@ export type TicketStore = {
 
   /** Sets branch + branch_pushed_at only if no branch was recorded yet. True = first time. */
   recordBranch(ticketRunId: string, branch: string, at: string): Promise<boolean>
+  /** The branch of the ticket becomes `branch` (the last branch a push with commits came to). */
+  setBranch(ticketRunId: string, branch: string): Promise<void>
   /** Last push with commits wins (older timestamps do not overwrite newer ones). */
   recordPush(ticketRunId: string, at: string): Promise<void>
   /** open -> in_progress. */
   markInProgress(ticketRunId: string): Promise<void>
   /** Binds the PR and its head. Only while the ticket is working and has no other PR, unless `mode` allows replacing: "newer" = only an older PR (lower number) is replaced, checked in the same statement; "force" = any PR (late close by a merged PR). False = not linked. */
-  linkPr(ticketRunId: string, pr: number, headSha: string, mode?: LinkMode): Promise<boolean>
+  linkPr(ticketRunId: string, pr: number, headSha: string, mode?: LinkMode, prBranch?: string | null): Promise<boolean>
   /** in_review -> in_progress (a new commit made the last report outdated). */
   demoteFromReview(ticketRunId: string): Promise<void>
   /** PR closed without merge: pr_number and head_sha cleared, status in_progress. Only if the ticket still has this PR and is not done. */
@@ -55,9 +57,11 @@ export type TicketStore = {
   claimReconcile(sprintRunId: string, seconds: number, now: Date): Promise<boolean>
   /**
    * The PR was merged without a passing report: pr_number and head_sha cleared, status in_progress, and the merged PR
-   * (number and head) remembered in merged_pr_number / merged_head_sha. Only if the ticket still has this PR and is not done.
+   * (number and head) remembered in merged_pr_number / merged_head_sha, never replacing a newer merged PR (higher number). Only if the ticket still has this PR and is not done.
    */
   markMergedUnpassed(ticketRunId: string, pr: number, headSha: string): Promise<boolean>
+  /** Numbers of all PRs of a sprint run that were merged without passing tests (history: feed rows `merged_unpassed`). */
+  listUnpassedPrNumbers(sprintRunId: string): Promise<number[]>
   /** Merged PRs that did not pass the tests (`merged_head_sha` set, ticket in work) of a sprint run. */
   listUnpassedMerges(sprintRunId: string): Promise<UnpassedMerge[]>
   /** Insert ignoring a repeated dedupe_key. True = a row was added. */

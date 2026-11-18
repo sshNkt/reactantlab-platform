@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import { feedEvent } from "@/lib/dashboard/feed"
-import { stepsOf } from "@/lib/dashboard/ticket-view"
+import { stepsOf, testsStateOf } from "@/lib/dashboard/ticket-view"
 import { handleTicketEvent } from "@/lib/tickets/handle-event"
 import { reconcile } from "@/lib/tickets/reconcile"
 import type { TestsResult } from "@/lib/tickets/types"
@@ -299,3 +299,99 @@ describe("the reconcile finds the branch of a ticket", () => {
   })
 })
 
+
+describe("second live run fixes", () => {
+  it("PR #1 merged without passing, then PR #2 merged without passing: the reconcile keeps the record of #2", async () => {
+    const w = await withPr()
+    await mergePr(w)
+    await ev(w, "pull_request", "opened", pullPayload(2, "slot-101-services-page-2", "s2"))
+    await ev(w, "pull_request", "closed", mergedPayload(2, "slot-101-services-page-2", "s2"))
+    expect(w.byCode("SLOT-101")).toMatchObject({ merged_pr_number: 2, merged_head_sha: "s2", pr_number: null })
+    w.pulls.set(1, openPull(1, { headRef: "slot-101-services-page", state: "closed", merged: true, mergedAt: "2027-01-12T10:00:00Z" }))
+    w.pulls.set(2, openPull(2, { headRef: "slot-101-services-page-2", headSha: "s2", state: "closed", merged: true, mergedAt: "2027-01-12T11:00:00Z" }))
+    const link = vi.spyOn(w.store, "linkPr")
+    await reconcile(w.deps, "u1")
+    w.clock.now += 61_000
+    await reconcile(w.deps, "u1")
+    expect(link).not.toHaveBeenCalled()
+    expect(w.byCode("SLOT-101")).toMatchObject({ merged_pr_number: 2, merged_head_sha: "s2", pr_number: null, status: "in_progress" })
+  })
+
+  it("an older merged PR never replaces the record of a newer one, even if it is linked at that moment", async () => {
+    const w = await withPr()
+    const t = w.ticketRuns.get(w.byCode("SLOT-101").id)!
+    t.merged_pr_number = 2
+    t.merged_head_sha = "s2"
+    await mergePr(w)
+    expect(w.byCode("SLOT-101")).toMatchObject({ merged_pr_number: 2, merged_head_sha: "s2", pr_number: null })
+  })
+
+  it("a run started by push on the PR head is ignored: no report, the ticket shows Running", async () => {
+    const w = await withPr()
+    w.pulls.set(1, openPull(1, { headRef: "slot-101-services-page" }))
+    await ev(w, "workflow_run", "completed", workflowPayload(60, { event: "push", head_sha: HEAD, head_branch: "slot-101-services-page", pull_requests: [{ number: 1 }] }))
+    expect(w.byCode("SLOT-101")).toMatchObject({ attempts: 0, tests_result: null, last_run_id: null })
+    expect(testsStateOf(w.byCode("SLOT-101"))).toBe("running")
+    expect(w.gh.downloadGradeArtifact).not.toHaveBeenCalled()
+    // the pull_request run is the one that counts
+    greenRun(w, "SLOT-101", HEAD, 61)
+    await ev(w, "workflow_run", "completed", workflowPayload(61, { head_sha: HEAD, pull_requests: [{ number: 1 }] }))
+    expect(w.byCode("SLOT-101").attempts).toBe(1)
+  })
+
+  it("the reconcile asks only for pull_request runs and drops a push run that slips through", async () => {
+    const w = await withPr()
+    w.pulls.set(1, openPull(1, { headRef: "slot-101-services-page" }))
+    greenRun(w, "SLOT-101", HEAD, 62)
+    w.runs.set(HEAD, [{ ...w.runs.get(HEAD)![0], event: "push" }])
+    await reconcile(w.deps, "u1")
+    expect(w.byCode("SLOT-101").attempts).toBe(0)
+    expect(testsStateOf(w.byCode("SLOT-101"))).toBe("running")
+  })
+
+  it("a stale report of an older head never shows as the result of the current head (Running)", () => {
+    const stale = { head_sha: "h-old", tests_result: { status: "error", error_kind: "no_report", head_sha: "h-new-not", block_reason: null } as unknown as TestsResult, pr_number: 4, status: "in_progress" as const }
+    expect(testsStateOf(stale)).toBe("running")
+  })
+
+  it("the PR block branch is the head branch of the PR: written on link, rebind and force, cleared on unlink and merge without pass", async () => {
+    const w = await withPr()
+    expect(w.byCode("SLOT-101").pr_branch).toBe("slot-101-services-page")
+    await ev(w, "pull_request", "opened", pullPayload(2, "slot-101-services-page-2", "s2"))
+    expect(w.byCode("SLOT-101").pr_branch).toBe("slot-101-services-page-2")
+    await ev(w, "pull_request", "closed", pullPayload(2, "slot-101-services-page-2", "s2"))
+    expect(w.byCode("SLOT-101")).toMatchObject({ pr_number: null, pr_branch: null })
+    await ev(w, "pull_request", "opened", pullPayload(3, "slot-101-services-page-3", "s3"))
+    expect(w.byCode("SLOT-101").pr_branch).toBe("slot-101-services-page-3")
+    await ev(w, "pull_request", "closed", mergedPayload(3, "slot-101-services-page-3", "s3"))
+    expect(w.byCode("SLOT-101")).toMatchObject({ pr_number: null, pr_branch: null })
+  })
+
+  it("the rebind after a close writes the branch of the remaining PR", async () => {
+    const w = await withPr()
+    w.pulls.set(1, openPull(1, { headRef: "slot-101-services-page" }))
+    await ev(w, "pull_request", "opened", pullPayload(2, "slot-101-services-page-2", "s2"))
+    w.pulls.set(2, openPull(2, { headRef: "slot-101-services-page-2", headSha: "s2", state: "closed" }))
+    await ev(w, "pull_request", "closed", pullPayload(2, "slot-101-services-page-2", "s2"))
+    expect(w.byCode("SLOT-101")).toMatchObject({ pr_number: 1, pr_branch: "slot-101-services-page" })
+  })
+
+  it("logs why a PR was linked: branch, title, only-open (no payload)", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    const byBranch = await withPr()
+    expect(info.mock.calls.flat().join("\n")).toContain("linked PR #1 to SLOT-101 by branch")
+    info.mockClear()
+    const w = world()
+    await w.start()
+    await ev(w, "pull_request", "opened", pullPayload(7, "nktdev22-patch-1", "t1", "SLOT-101 fix"))
+    expect(info.mock.calls.flat().join("\n")).toContain("linked PR #7 to SLOT-101 by title")
+    info.mockClear()
+    const o = world()
+    await o.start()
+    o.pulls.set(9, openPull(9, { headRef: "patch-2", title: "fix" }))
+    await ev(o, "pull_request", "opened", pullPayload(9, "patch-2", "t2", "fix"))
+    expect(info.mock.calls.flat().join("\n")).toContain("linked PR #9 to SLOT-101 by only-open")
+    void byBranch
+    info.mockRestore()
+  })
+})

@@ -56,6 +56,7 @@ Workflow `grade` (`.github/workflows/grade.yml`) кладёт артефакт �
   - https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps
 - Отчёт засчитывается, только если:
   - `workflow_run.path` = `.github/workflows/grade.yml`;
+  - `workflow_run.event` = `pull_request` (прогоны по `push` не засчитываются: шаблон восстанавливает тесты из base только на `pull_request`; сверка запрашивает список прогонов с параметром `event=pull_request`: https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-workflow);
   - `head_sha` отчёта = `workflow_run.head_sha` = текущая голова привязанного PR;
   - `ticket` = тикет, к которому привязан PR;
   - схема валидна;

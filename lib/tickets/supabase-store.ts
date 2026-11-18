@@ -39,7 +39,7 @@ function toRun(row: RunRow): SprintRunCtx {
 }
 
 const TICKET_RUN_COLUMNS =
-  "id, user_id, sprint_run_id, ticket_id, status, pr_number, head_sha, merged_head_sha, merged_pr_number, branch, read_at, branch_pushed_at, pushed_at, attempts, last_run_id, last_run_attempt, started_at, merged_at, tests_result, tickets!inner(code, position)"
+  "id, user_id, sprint_run_id, ticket_id, status, pr_number, head_sha, pr_branch, merged_head_sha, merged_pr_number, branch, read_at, branch_pushed_at, pushed_at, attempts, last_run_id, last_run_attempt, started_at, merged_at, tests_result, tickets!inner(code, position)"
 type TicketRunRow = Omit<TicketRun, "code" | "position" | "last_run_id"> & {
   last_run_id: number | string | null
   tickets: { code: string; position: number } | { code: string; position: number }[]
@@ -104,6 +104,10 @@ export function createSupabaseTicketStore(db: Db = createAdminClient()): TicketS
       const { data, error } = await db.from("ticket_runs").update({ branch, branch_pushed_at: at }).eq("id", id).is("branch_pushed_at", null).select("id")
       return changed(data, error, "ticket_runs branch")
     },
+    async setBranch(id, branch) {
+      const { error } = await db.from("ticket_runs").update({ branch }).eq("id", id)
+      if (error) fail("ticket_runs branch", error)
+    },
     async recordPush(id, at) {
       const { error } = await db.from("ticket_runs").update({ pushed_at: at }).eq("id", id).or(`pushed_at.is.null,pushed_at.lt."${at}"`)
       if (error) fail("ticket_runs push", error)
@@ -112,12 +116,16 @@ export function createSupabaseTicketStore(db: Db = createAdminClient()): TicketS
       const { error } = await db.from("ticket_runs").update({ status: "in_progress" }).eq("id", id).eq("status", "open")
       if (error) fail("ticket_runs status", error)
     },
-    async linkPr(id, pr, headSha, mode = "keep") {
+    async linkPr(id, pr, headSha, mode = "keep", prBranch = null) {
       // A new PR (keep / newer) makes the remembered merged one history: its report is no longer the one shown.
       // force (late close by the merged PR itself) leaves it; markDone clears it.
       let update = db
         .from("ticket_runs")
-        .update(mode === "force" ? { pr_number: pr, head_sha: headSha } : { pr_number: pr, head_sha: headSha, merged_head_sha: null, merged_pr_number: null })
+        .update(
+          mode === "force"
+            ? { pr_number: pr, head_sha: headSha, pr_branch: prBranch }
+            : { pr_number: pr, head_sha: headSha, pr_branch: prBranch, merged_head_sha: null, merged_pr_number: null },
+        )
         .eq("id", id)
         .in("status", [...WORKING_STATUSES])
       // keep: no other PR. newer: no PR, or an older one (lower number) - the condition is part of the statement, so two
@@ -134,7 +142,7 @@ export function createSupabaseTicketStore(db: Db = createAdminClient()): TicketS
     async unlinkPr(id, pr) {
       const { data, error } = await db
         .from("ticket_runs")
-        .update({ pr_number: null, head_sha: null, status: "in_progress" })
+        .update({ pr_number: null, head_sha: null, pr_branch: null, status: "in_progress" })
         .eq("id", id)
         .eq("pr_number", pr)
         .neq("status", "done")
@@ -144,10 +152,12 @@ export function createSupabaseTicketStore(db: Db = createAdminClient()): TicketS
     async markMergedUnpassed(id, pr, headSha) {
       const { data, error } = await db
         .from("ticket_runs")
-        .update({ pr_number: null, head_sha: null, status: "in_progress", merged_head_sha: headSha, merged_pr_number: pr })
+        .update({ pr_number: null, head_sha: null, pr_branch: null, status: "in_progress", merged_head_sha: headSha, merged_pr_number: pr })
         .eq("id", id)
         .eq("pr_number", pr)
         .neq("status", "done")
+        // never replace the record of a newer merged PR with an older one
+        .or(`merged_pr_number.is.null,merged_pr_number.lte."${pr}"`)
         .select("id")
       return changed(data, error, "ticket_runs merged unpassed")
     },
@@ -220,6 +230,14 @@ export function createSupabaseTicketStore(db: Db = createAdminClient()): TicketS
           ? [{ ticket_run_id: row.id as string, pr: row.merged_pr_number, head_sha: row.merged_head_sha }]
           : [],
       )
+    },
+    async listUnpassedPrNumbers(sprintRunId) {
+      const { data, error } = await db.from("activity").select("params").eq("sprint_run_id", sprintRunId).eq("kind", "merged_unpassed")
+      if (error) fail("activity select", error)
+      return (data ?? []).flatMap((row) => {
+        const pr = (row.params as Record<string, unknown> | null)?.pr
+        return typeof pr === "number" ? [pr] : []
+      })
     },
     async addActivity(a) {
       const { error } = await db.from("activity").insert(a)

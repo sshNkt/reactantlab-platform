@@ -72,7 +72,7 @@ export function TicketScreen({ ticket, opensAfter, repo, stub }: Props) {
             <PrBlock
               number={ticket.pr_number}
               href={repoUrl ? `${repoUrl}/pull/${ticket.pr_number}` : null}
-              branch={ticket.branch ?? ticket.branchName}
+              branch={ticket.pr_branch ?? ticket.branch ?? ticket.branchName}
               tests={testsStateOf(ticket)}
               testsHard={isHardBlock(report)}
               merged={ticket.status === "done"}

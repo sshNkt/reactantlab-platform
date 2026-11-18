@@ -44,7 +44,7 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[] } = {})
         const id = `tr${++seq}`
         ticketRuns.set(id, {
           id, user_id: r.user_id, sprint_run_id: r.sprint_run_id, ticket_id: r.ticket_id, code: t.code, position: t.position,
-          status: r.status, pr_number: null, head_sha: null, merged_head_sha: null, merged_pr_number: null, branch: null, read_at: null, branch_pushed_at: null, pushed_at: null, attempts: 0,
+          status: r.status, pr_number: null, head_sha: null, pr_branch: null, merged_head_sha: null, merged_pr_number: null, branch: null, read_at: null, branch_pushed_at: null, pushed_at: null, attempts: 0,
           last_run_id: null, last_run_attempt: null, started_at: r.started_at, merged_at: null, tests_result: null,
         })
       }
@@ -64,11 +64,16 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[] } = {})
       const t = ticketRuns.get(id)
       if (t?.status === "open") t.status = "in_progress"
     },
-    linkPr: async (id, pr, headSha, mode = "keep") => {
+    setBranch: async (id, branch) => {
+      const t = ticketRuns.get(id)
+      if (t) t.branch = branch
+    },
+    linkPr: async (id, pr, headSha, mode = "keep", prBranch = null) => {
       const t = ticketRuns.get(id)
       if (!t || !WORKING_STATUSES.includes(t.status) || (t.pr_number !== null && t.pr_number !== pr && (mode === "keep" || (mode === "newer" && t.pr_number > pr)))) return false
       t.pr_number = pr
       t.head_sha = headSha
+      t.pr_branch = prBranch
       if (mode !== "force") {
         t.merged_head_sha = null
         t.merged_pr_number = null
@@ -84,14 +89,17 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[] } = {})
       if (!t || t.pr_number !== pr || t.status === "done") return false
       t.pr_number = null
       t.head_sha = null
+      t.pr_branch = null
       t.status = "in_progress"
       return true
     },
     markMergedUnpassed: async (id, pr, headSha) => {
       const t = ticketRuns.get(id)
       if (!t || t.pr_number !== pr || t.status === "done") return false
+      if (t.merged_pr_number !== null && t.merged_pr_number > pr) return false
       t.pr_number = null
       t.head_sha = null
+      t.pr_branch = null
       t.status = "in_progress"
       t.merged_head_sha = headSha
       t.merged_pr_number = pr
@@ -140,6 +148,7 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[] } = {})
       reconciledAt.set(id, now.getTime())
       return true
     },
+    listUnpassedPrNumbers: async (runId) => activity.filter((a) => a.sprint_run_id === runId && a.kind === "merged_unpassed").map((a) => a.params.pr as number),
     listUnpassedMerges: async (runId) =>
       sorted(runId)
         .filter((t) => t.merged_head_sha !== null && t.merged_pr_number !== null)
@@ -223,7 +232,7 @@ export const pullPayload = (number: number, headRef: string, sha = HEAD, title =
 export const workflowPayload = (id: number, over: Record<string, unknown> = {}) => ({
   repository,
   workflow_run: {
-    id, run_attempt: 1, head_repository: { id: REPO_ID }, path: ".github/workflows/grade.yml", conclusion: "failure", head_sha: HEAD, head_branch: "slot-102-free-slots",
+    id, run_attempt: 1, event: "pull_request", head_repository: { id: REPO_ID }, path: ".github/workflows/grade.yml", conclusion: "failure", head_sha: HEAD, head_branch: "slot-102-free-slots",
     pull_requests: [{ number: 5 }], html_url: `https://github.com/${REPO}/actions/runs/${id}`, updated_at: "2027-01-11T14:33:00Z", ...over,
   },
 })

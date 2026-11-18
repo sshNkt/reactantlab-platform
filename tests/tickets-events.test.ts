@@ -45,11 +45,27 @@ describe("push", () => {
     expect(t.pushed_at).toBeNull()
 
     w.clock.now += 60_000
-    await ev(w, "push", null, pushPayload("SLOT-101-Services", { head_commit: { timestamp: "2000-01-01T00:00:00Z" } }))
-    // the time is the server's, not the commit's
+    await ev(w, "push", null, pushPayload("slot-101-services", { head_commit: { timestamp: "2000-01-01T00:00:00Z" } }))
+    // the time is the server's, not the commit's; a repeated push to the same branch adds no line
     expect(w.byCode("SLOT-101")).toMatchObject({ branch: "slot-101-services", pushed_at: new Date(w.clock.now).toISOString() })
     expect(w.activity.filter((a) => a.kind === "branch_pushed")).toHaveLength(1)
     expect(w.activity.find((a) => a.kind === "branch_pushed")?.params).toEqual({ ticket: "SLOT-101", branch: "slot-101-services" })
+  })
+
+  it("branch follows the last branch pushed with commits; each branch gets its feed line once; Branch time stays the first", async () => {
+    const w = world()
+    await w.start()
+    await ev(w, "push", null, pushPayload("slot-101-services-page-2", { commits: [] }))
+    const first = w.byCode("SLOT-101").branch_pushed_at
+    // a created branch without commits does not replace the branch of the ticket
+    await ev(w, "push", null, pushPayload("slot-101-services-page-3", { commits: [] }))
+    expect(w.byCode("SLOT-101").branch).toBe("slot-101-services-page-2")
+    w.clock.now += 60_000
+    await ev(w, "push", null, pushPayload("slot-101-services-page-3"))
+    await ev(w, "push", null, pushPayload("slot-101-services-page-3"))
+    expect(w.byCode("SLOT-101")).toMatchObject({ branch: "slot-101-services-page-3", branch_pushed_at: first })
+    const lines = w.activity.filter((a) => a.kind === "branch_pushed").map((a) => a.params.branch)
+    expect(lines).toEqual(["slot-101-services-page-2", "slot-101-services-page-3"])
   })
 
   it("ignores deleted branches, other branches and locked tickets", async () => {

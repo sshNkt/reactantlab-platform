@@ -18,6 +18,8 @@ export type GradeRunInfo = {
   headSha: string
   headBranch: string | null
   headRepoId: number | null
+  /** Event that started the run (`pull_request`, `push`, ...). Only `pull_request` runs are graded. */
+  event?: string
   /** completed + conclusion; null while the run is not finished. */
   conclusion: string | null
   status: string
@@ -57,3 +59,9 @@ export function splitRepoName(full: string | null | undefined): RepoRef | null {
 
 /** The branch the template repository is created with and student work is compared against (protected, see tests/protect-main). */
 export const DEFAULT_BRANCH = "main"
+
+/**
+ * Only runs started by a pull request are graded: on `push` the template does not restore the tests from the base branch,
+ * so a push run could grade tests the student changed.
+ */
+export const GRADED_EVENT = "pull_request"

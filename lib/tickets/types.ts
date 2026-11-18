@@ -30,6 +30,8 @@ export type TicketRun = {
   status: TicketStatus
   pr_number: number | null
   head_sha: string | null
+  /** Head branch of the linked PR (`head.ref`); null without a PR (and for rows linked before this column existed). */
+  pr_branch: string | null
   /** Head and number of a PR merged without passing tests, while the ticket is still in work (cleared on done and on a new PR). */
   merged_head_sha: string | null
   merged_pr_number: number | null

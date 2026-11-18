@@ -10,30 +10,35 @@ export const isOwnPull = (loop: Loop, pr: { headRepoId: number | null }) => pr.h
 
 const isWorking = (t: TicketRun) => WORKING_STATUSES.includes(t.status)
 
-type Match = { ticket: TicketRun } | { ticket: null }
+type Reason = "branch" | "title" | "only-open"
+type Match = { ticket: TicketRun; reason: Reason } | { ticket: null; reason: null }
 
 /** Branch `slot-NNN-…`, then `SLOT-NNN` in the title. A code that is not a ticket of this sprint does not match. */
-function matchByName(loop: Loop, pr: PullRef): Match {
-  for (const code of [ticketCodeFromBranch(pr.headRef), ticketCodeFromTitle(pr.title)]) {
-    const ticket = byCode(loop, code)
-    if (ticket) return { ticket }
-  }
-  return { ticket: null }
+export function matchByName(loop: Loop, pr: PullRef): Match {
+  const byBranch = byCode(loop, ticketCodeFromBranch(pr.headRef))
+  if (byBranch) return { ticket: byBranch, reason: "branch" }
+  const byTitle = byCode(loop, ticketCodeFromTitle(pr.title))
+  if (byTitle) return { ticket: byTitle, reason: "title" }
+  return { ticket: null, reason: null }
 }
 
 /**
- * Which ticket a PR belongs to: the ticket that already has this PR; (1) branch; (2) title; (3) the only ticket in
- * work without a PR, if this is also the only open PR of the repository (asked from GitHub).
+ * Which ticket a PR belongs to, and why: the ticket that already has this PR (reason null); (1) branch; (2) title;
+ * (3) the only ticket in work without a PR, if this is also the only open PR of the repository (asked from GitHub).
  */
-export async function findTicketForPull(deps: TicketDeps, loop: Loop, pr: PullRef): Promise<TicketRun | null> {
+async function findTicket(deps: TicketDeps, loop: Loop, pr: PullRef): Promise<{ ticket: TicketRun; reason: Reason | null } | null> {
   const linked = loop.tickets.find((t) => t.pr_number === pr.number)
-  if (linked) return linked
-  const named = matchByName(loop, pr).ticket
-  if (named) return named
+  if (linked) return { ticket: linked, reason: null }
+  const named = matchByName(loop, pr)
+  if (named.ticket) return { ticket: named.ticket, reason: named.reason }
   const candidates = loop.tickets.filter((t) => isWorking(t) && t.pr_number === null)
   if (candidates.length !== 1) return null
   const open = (await deps.gh.listOpenPulls(loop.repo, 100)).filter((p) => isOwnPull(loop, p))
-  return open.length === 1 && open[0].number === pr.number ? candidates[0] : null
+  return open.length === 1 && open[0].number === pr.number ? { ticket: candidates[0], reason: "only-open" } : null
+}
+
+export async function findTicketForPull(deps: TicketDeps, loop: Loop, pr: PullRef): Promise<TicketRun | null> {
+  return (await findTicket(deps, loop, pr))?.ticket ?? null
 }
 
 /**
@@ -46,11 +51,12 @@ export async function linkPullRequest(deps: TicketDeps, loop: Loop, pr: PullRef,
     console.info(`[tickets] pr #${pr.number}: head is not in this repository, ignored`)
     return null
   }
-  const ticket = await findTicketForPull(deps, loop, pr)
-  if (!ticket) {
+  const found = await findTicket(deps, loop, pr)
+  if (!found) {
     console.info(`[tickets] pr #${pr.number}: no ticket matches`)
     return null
   }
+  const { ticket, reason } = found
 
   if (ticket.status === "locked") {
     const before = loop.tickets.filter((t) => t.position < ticket.position).at(-1)
@@ -72,10 +78,12 @@ export async function linkPullRequest(deps: TicketDeps, loop: Loop, pr: PullRef,
 
   const headChanged = ticket.head_sha !== null && ticket.head_sha !== pr.headSha
   // opened / reopened (announce): the newest open PR of the ticket takes over from an older one; a synchronize of the old PR, or a reopened older one, does not.
-  if (!(await store.linkPr(ticket.id, pr.number, pr.headSha, announce ? "newer" : "keep"))) {
+  if (!(await store.linkPr(ticket.id, pr.number, pr.headSha, announce ? "newer" : "keep", pr.headRef))) {
     console.info(`[tickets] pr #${pr.number}: ${ticket.code} has another PR`)
     return null
   }
+  // Why this ticket (branch, title, only-open): no payload, only the PR number, the ticket code and the rule.
+  if (reason) console.info(`[tickets] linked PR #${pr.number} to ${ticket.code} by ${reason}`)
   await store.markInProgress(ticket.id)
   if (headChanged && ticket.status === "in_review") await store.demoteFromReview(ticket.id)
 

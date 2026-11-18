@@ -1,5 +1,5 @@
 import type { InstallationClient } from "@/lib/github/server"
-import type { GradeGithub, GradeRunInfo, PullInfo } from "./github"
+import { GRADED_EVENT, type GradeGithub, type GradeRunInfo, type PullInfo } from "./github"
 
 const GRADE_WORKFLOW_FILE = "grade.yml"
 const ARTIFACT_NAME = "grade-report"
@@ -152,6 +152,8 @@ export function createGradeGithub(getGh: () => Promise<InstallationClient>, fetc
         repo: repo.name,
         workflow_id: GRADE_WORKFLOW_FILE,
         head_sha: headSha,
+        // event filter: https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-workflow ("event": returns runs triggered by this event)
+        event: GRADED_EVENT,
         status: "completed",
         per_page: 10,
       })
@@ -161,6 +163,7 @@ export function createGradeGithub(getGh: () => Promise<InstallationClient>, fetc
         head_sha: string
         head_branch: string | null
         head_repository?: { id: number } | null
+        event?: string
         status: string | null
         conclusion: string | null
         html_url: string
@@ -172,6 +175,7 @@ export function createGradeGithub(getGh: () => Promise<InstallationClient>, fetc
         headSha: r.head_sha,
         headBranch: r.head_branch,
         headRepoId: r.head_repository?.id ?? null,
+        event: r.event,
         conclusion: r.conclusion,
         status: r.status ?? "",
         url: r.html_url,

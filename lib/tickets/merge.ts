@@ -30,7 +30,8 @@ export async function handleMergedPull(deps: TicketDeps, loop: Loop, linked: Tic
     url: prUrl(loop, pr.number),
     dedupe_key: `merged_unpassed:${pr.number}`,
   })
-  await store.markMergedUnpassed(ticket.id, pr.number, pr.headSha)
+  // False when a newer merged PR is remembered already: this older one is only unlinked.
+  if (!(await store.markMergedUnpassed(ticket.id, pr.number, pr.headSha))) await store.unlinkPr(ticket.id, pr.number)
   return "unpassed"
 }
 

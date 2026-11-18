@@ -1,4 +1,5 @@
 import { branchName, ticketCodeFromBranch } from "./branch"
+import { GRADED_EVENT } from "./github"
 import type { TicketDeps } from "./deps"
 import { recordBranchPush } from "./push"
 import { GRADE_WORKFLOW_PATH, processGradeRun, processMergedGradeRun } from "./grade"
@@ -87,6 +88,11 @@ async function handleWorkflowRun(deps: TicketDeps, loop: Loop, action: string | 
   const path = str(run.path)?.split("@")[0]
   if (path !== GRADE_WORKFLOW_PATH) return
   if (run.conclusion === "cancelled") return
+  // Push runs are not graded (the template restores tests from the base only on pull_request).
+  if (str(run.event) !== GRADED_EVENT) {
+    console.info(`[tickets] workflow_run ${int(run.id) ?? "?"}: event is not ${GRADED_EVENT}, ignored`)
+    return
+  }
   const id = int(run.id)
   const headSha = str(run.head_sha)
   if (id === null || !headSha) return

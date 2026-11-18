@@ -16,6 +16,7 @@ function fakeDb(row: Row) {
     const b = {
       update: (p: Row) => ((patch = p), b),
       eq: (k: string, v: unknown) => (filters.push((r) => r[k] === v), b),
+      neq: (k: string, v: unknown) => (filters.push((r) => r[k] !== v), b),
       in: (k: string, vs: unknown[]) => (filters.push((r) => vs.includes(r[k])), b),
       or: (text: string) => {
         const parts = text.split(",").map(clause)
@@ -65,5 +66,16 @@ describe("linkPr modes (one statement, so parallel opened events cannot reorder 
   it("does not touch a ticket that is not in work", async () => {
     const row = { ...base(null), status: "done" }
     expect(await createSupabaseTicketStore(fakeDb(row)).linkPr("r1", 3, "h", "force")).toBe(false)
+  })
+
+  it("markMergedUnpassed never replaces the record of a newer merged PR, in the statement itself", async () => {
+    const older = { ...base(1), merged_pr_number: 2, merged_head_sha: "s2" }
+    expect(await createSupabaseTicketStore(fakeDb(older)).markMergedUnpassed("r1", 1, "s1")).toBe(false)
+    expect(older).toMatchObject({ pr_number: 1, merged_pr_number: 2, merged_head_sha: "s2" })
+    const newer = { ...base(3), merged_pr_number: 2, merged_head_sha: "s2", pr_branch: "b" }
+    expect(await createSupabaseTicketStore(fakeDb(newer)).markMergedUnpassed("r1", 3, "s3")).toBe(true)
+    expect(newer).toMatchObject({ pr_number: null, pr_branch: null, merged_pr_number: 3, merged_head_sha: "s3" })
+    const first = { ...base(1), merged_pr_number: null }
+    expect(await createSupabaseTicketStore(fakeDb(first)).markMergedUnpassed("r1", 1, "s1")).toBe(true)
   })
 })
