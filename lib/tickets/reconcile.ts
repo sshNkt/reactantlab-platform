@@ -1,12 +1,22 @@
 import { errorText, nowOf, type TicketDeps } from "./deps"
-import { processGradeRun } from "./grade"
-import { isOwnPull, linkPullRequest } from "./link"
+import { processGradeRun, processMergedGradeRun } from "./grade"
+import { ticketCodeFromBranch } from "./branch"
+import { DEFAULT_BRANCH } from "./github"
+import { isOwnPull, linkPullRequest, unlinkAndRebind } from "./link"
+import { recordBranchPush } from "./push"
 import { loadLoop, type Loop } from "./loop"
-import { completeMerge } from "./merge"
+import { handleMergedPull } from "./merge"
 import { WORKING_STATUSES, type TicketRun } from "./types"
 
 /** Not more often than once per this many seconds per sprint run (a user has one active run, so: per user). */
 export const RECONCILE_THROTTLE_SECONDS = 60
+/** Pages of 100 branches read when looking for the branch of a ticket. */
+const BRANCH_PAGES = 3
+/** Branches of one ticket compared with main, at most (names are free after `slot-NNN-`). */
+const BRANCHES_PER_TICKET = 5
+/** Same set of characters as a safe ref in a compare URL: others are skipped. */
+const SAFE_BRANCH = /^[A-Za-z0-9._-]+$/
+
 /** Pages of 100 pull requests read when looking for a PR whose events were lost (newest update first). */
 const RECENT_PULLS_PAGES = 3
 
@@ -34,7 +44,9 @@ export async function reconcile(deps: TicketDeps, userId: string): Promise<Recon
     if (!loop || !loop.tickets.some(needsCheck)) return { ran: false }
     if (!(await deps.store.claimReconcile(run.id, RECONCILE_THROTTLE_SECONDS, nowOf(deps)))) return { ran: false }
 
+    await step("branches", () => reconcileBranches(deps, loop))
     await reconcilePulls(deps, loop)
+    await step("merged without passing", () => reconcileUnpassedMerges(deps, loop))
     return { ran: true }
   } catch (error) {
     console.error(`[tickets] reconcile failed: ${errorText(error)}`)
@@ -60,15 +72,19 @@ async function reconcilePulls(deps: TicketDeps, loop: Loop): Promise<void> {
   if (loose.length === 0) return
   await step("recent pulls", async () => {
     // https://docs.github.com/en/rest/pulls/pulls#list-pull-requests (state=all, sort=updated, direction=desc)
+    // Merged without passing tests: remembered already, and a late pass is handled by reconcileUnpassedMerges. Linking them
+    // again here would bind and unbind the old PR on every reconcile (and break a synchronize of the new PR meanwhile).
+    const remembered = new Set((await deps.store.listUnpassedMerges(loop.run.id)).map((m) => m.pr))
     const recent = (await deps.gh.listRecentPulls(loop.repo, RECENT_PULLS_PAGES)).sort((a, b) => a.number - b.number)
     for (const pr of recent) {
       // Closed without merge: nothing to link. Others are read against the stored state of this moment (a merge above may unlock a ticket).
       if (pr.state === "closed" && !pr.merged) continue
+      if (remembered.has(pr.number)) continue
       const fresh = { ...loop, tickets: await deps.store.listTicketRuns(loop.run.id) }
       if (fresh.tickets.some((t) => t.pr_number === pr.number)) continue
       const linked = await linkPullRequest(deps, fresh, pr, true)
       if (!linked) continue
-      if (pr.merged) await completeMerge(deps, fresh, linked, pr.mergedAt)
+      if (pr.merged) await handleMergedPull(deps, fresh, linked, { number: pr.number, headSha: pr.headSha, mergedAt: pr.mergedAt })
       else await reconcileGrade(deps, loop, linked)
     }
   })
@@ -87,11 +103,11 @@ async function reconcileLinkedPull(deps: TicketDeps, loop: Loop, ticket: TicketR
     return
   }
   if (pr.merged) {
-    await completeMerge(deps, loop, ticket, pr.mergedAt)
+    await handleMergedPull(deps, loop, ticket, { number: pr.number, headSha: pr.headSha, mergedAt: pr.mergedAt })
     return
   }
   if (pr.state === "closed") {
-    await deps.store.unlinkPr(ticket.id, prNumber)
+    await unlinkAndRebind(deps, loop, ticket, prNumber)
     return
   }
   const linked = await linkPullRequest(deps, loop, pr, true)
@@ -111,4 +127,49 @@ async function reconcileGrade(deps: TicketDeps, loop: Loop, ticket: TicketRun): 
     url: latest.url,
     completedAt: latest.completedAt,
   })
+}
+
+/**
+ * Steps Branch and Push for a ticket whose push event was lost, or whose branch was pushed before the ticket opened:
+ * a branch `slot-NNN-…` of an open / in progress ticket with commits that are not in main marks Branch and Push, like the push
+ * webhook (same writes and feed line, once). A branch without commits of its own (just created from main) marks nothing.
+ * Only tickets that still miss Branch or Push are looked at, so a finished ticket costs no GitHub call.
+ * Documentation: list branches https://docs.github.com/en/rest/branches/branches#list-branches,
+ * compare two commits https://docs.github.com/en/rest/commits/commits#compare-two-commits (ahead_by); Contents: read is enough.
+ */
+async function reconcileBranches(deps: TicketDeps, loop: Loop): Promise<void> {
+  const tickets = (await deps.store.listTicketRuns(loop.run.id)).filter(
+    (t) => (t.status === "open" || t.status === "in_progress") && (t.branch_pushed_at === null || t.pushed_at === null),
+  )
+  if (tickets.length === 0) return
+  const names = (await deps.gh.listBranchNames(loop.repo, BRANCH_PAGES)).filter((n) => SAFE_BRANCH.test(n))
+  for (const ticket of tickets) {
+    const candidates = names.filter((n) => ticketCodeFromBranch(n) === ticket.code).slice(0, BRANCHES_PER_TICKET)
+    for (const name of candidates) {
+      if ((await deps.gh.aheadBy(loop.repo, DEFAULT_BRANCH, name)) > 0) {
+        await recordBranchPush(deps, loop, ticket, name, true)
+        break
+      }
+    }
+  }
+}
+
+/**
+ * A PR merged without passing tests is waiting for a pass of its head: the newest finished run of exactly that head, from this
+ * repository, goes through the same checks as the workflow_run event (processMergedGradeRun).
+ */
+async function reconcileUnpassedMerges(deps: TicketDeps, loop: Loop): Promise<void> {
+  const merges = await deps.store.listUnpassedMerges(loop.run.id)
+  if (merges.length === 0) return
+  const tickets = await deps.store.listTicketRuns(loop.run.id)
+  for (const merged of merges) {
+    const ticket = tickets.find((t) => t.id === merged.ticket_run_id)
+    if (!ticket || !WORKING_STATUSES.includes(ticket.status)) continue
+    await step(`late run ${ticket.code}`, async () => {
+      const runs = await deps.gh.listGradeRuns(loop.repo, merged.head_sha)
+      const latest = runs.find((r) => r.conclusion !== null && r.conclusion !== "cancelled" && r.headRepoId === loop.run.repo_id && r.headSha === merged.head_sha)
+      if (!latest) return
+      await processMergedGradeRun(deps, loop, merged, { id: latest.id, attempt: latest.attempt, headSha: latest.headSha, url: latest.url, completedAt: latest.completedAt })
+    })
+  }
 }

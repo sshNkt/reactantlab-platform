@@ -39,7 +39,7 @@ function toRun(row: RunRow): SprintRunCtx {
 }
 
 const TICKET_RUN_COLUMNS =
-  "id, user_id, sprint_run_id, ticket_id, status, pr_number, head_sha, branch, read_at, branch_pushed_at, pushed_at, attempts, last_run_id, last_run_attempt, started_at, merged_at, tests_result, tickets!inner(code, position)"
+  "id, user_id, sprint_run_id, ticket_id, status, pr_number, head_sha, merged_head_sha, merged_pr_number, branch, read_at, branch_pushed_at, pushed_at, attempts, last_run_id, last_run_attempt, started_at, merged_at, tests_result, tickets!inner(code, position)"
 type TicketRunRow = Omit<TicketRun, "code" | "position" | "last_run_id"> & {
   last_run_id: number | string | null
   tickets: { code: string; position: number } | { code: string; position: number }[]
@@ -112,14 +112,19 @@ export function createSupabaseTicketStore(db: Db = createAdminClient()): TicketS
       const { error } = await db.from("ticket_runs").update({ status: "in_progress" }).eq("id", id).eq("status", "open")
       if (error) fail("ticket_runs status", error)
     },
-    async linkPr(id, pr, headSha) {
-      const { data, error } = await db
+    async linkPr(id, pr, headSha, mode = "keep") {
+      // A new PR (keep / newer) makes the remembered merged one history: its report is no longer the one shown.
+      // force (late close by the merged PR itself) leaves it; markDone clears it.
+      let update = db
         .from("ticket_runs")
-        .update({ pr_number: pr, head_sha: headSha })
+        .update(mode === "force" ? { pr_number: pr, head_sha: headSha } : { pr_number: pr, head_sha: headSha, merged_head_sha: null, merged_pr_number: null })
         .eq("id", id)
         .in("status", [...WORKING_STATUSES])
-        .or(`pr_number.is.null,pr_number.eq."${pr}"`)
-        .select("id")
+      // keep: no other PR. newer: no PR, or an older one (lower number) - the condition is part of the statement, so two
+      // parallel `opened` events cannot let the older PR overwrite the newer one. force: any.
+      if (mode === "keep") update = update.or(`pr_number.is.null,pr_number.eq."${pr}"`)
+      else if (mode === "newer") update = update.or(`pr_number.is.null,pr_number.lte."${pr}"`)
+      const { data, error } = await update.select("id")
       return changed(data, error, "ticket_runs link")
     },
     async demoteFromReview(id) {
@@ -135,6 +140,16 @@ export function createSupabaseTicketStore(db: Db = createAdminClient()): TicketS
         .neq("status", "done")
         .select("id")
       return changed(data, error, "ticket_runs unlink")
+    },
+    async markMergedUnpassed(id, pr, headSha) {
+      const { data, error } = await db
+        .from("ticket_runs")
+        .update({ pr_number: null, head_sha: null, status: "in_progress", merged_head_sha: headSha, merged_pr_number: pr })
+        .eq("id", id)
+        .eq("pr_number", pr)
+        .neq("status", "done")
+        .select("id")
+      return changed(data, error, "ticket_runs merged unpassed")
     },
     async applyTestRun(id, input) {
       // attempts + 1 cannot be written as an increment through PostgREST: compare-and-set on the value that was read.
@@ -168,7 +183,7 @@ export function createSupabaseTicketStore(db: Db = createAdminClient()): TicketS
     },
 
     async markDone(id, mergedAt) {
-      const { data, error } = await db.from("ticket_runs").update({ status: "done", merged_at: mergedAt }).eq("id", id).neq("status", "done").select("id")
+      const { data, error } = await db.from("ticket_runs").update({ status: "done", merged_at: mergedAt, merged_head_sha: null, merged_pr_number: null }).eq("id", id).neq("status", "done").select("id")
       return changed(data, error, "ticket_runs done")
     },
     async openTicket(id, at) {
@@ -192,6 +207,19 @@ export function createSupabaseTicketStore(db: Db = createAdminClient()): TicketS
         .or(`reconciled_at.is.null,reconciled_at.lt."${before}"`)
         .select("id")
       return changed(data, error, "sprint_runs reconcile")
+    },
+    async listUnpassedMerges(sprintRunId) {
+      const { data, error } = await db
+        .from("ticket_runs")
+        .select("id, merged_head_sha, merged_pr_number")
+        .eq("sprint_run_id", sprintRunId)
+        .not("merged_head_sha", "is", null)
+      if (error) fail("ticket_runs select", error)
+      return (data ?? []).flatMap((row) =>
+        typeof row.merged_head_sha === "string" && typeof row.merged_pr_number === "number"
+          ? [{ ticket_run_id: row.id as string, pr: row.merged_pr_number, head_sha: row.merged_head_sha }]
+          : [],
+      )
     },
     async addActivity(a) {
       const { error } = await db.from("activity").insert(a)

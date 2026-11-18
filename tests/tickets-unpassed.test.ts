@@ -1,0 +1,275 @@
+import { describe, expect, it, vi } from "vitest"
+import { feedEvent } from "@/lib/dashboard/feed"
+import { stepsOf } from "@/lib/dashboard/ticket-view"
+import { handleTicketEvent } from "@/lib/tickets/handle-event"
+import { reconcile } from "@/lib/tickets/reconcile"
+import type { TestsResult } from "@/lib/tickets/types"
+import { HEAD, greenRun, openPull, passReport, pullPayload, pushPayload, workflowPayload, world } from "./stubs/ticket-world"
+
+type World = ReturnType<typeof world>
+const ev = (w: World, event: string, action: string | null, payload: Record<string, unknown>) => handleTicketEvent(w.deps, event, action, payload)
+const mergedPayload = (n: number, branch: string, sha: string) => pullPayload(n, branch, sha, "Work", { merged: true, merged_at: "2027-01-12T10:00:00Z" })
+
+/** SLOT-101 in progress with PR #1 at HEAD. */
+async function withPr() {
+  const w = world()
+  await w.start()
+  await ev(w, "pull_request", "opened", pullPayload(1, "slot-101-services-page", HEAD))
+  return w
+}
+const setReport = (w: World, over: Partial<TestsResult>) => {
+  passReport(w, "SLOT-101", HEAD)
+  const t = w.ticketRuns.get(w.byCode("SLOT-101").id)!
+  t.tests_result = { ...t.tests_result!, ...over }
+}
+const mergePr = (w: World, sha = HEAD) => ev(w, "pull_request", "closed", mergedPayload(1, "slot-101-services-page", sha))
+
+describe("merged without a passing report", () => {
+  const cases: Array<[string, (w: World) => void]> = [
+    ["no report at all", () => undefined],
+    ["failed", (w) => setReport(w, { status: "failed", passed: 1, total: 3 })],
+    ["error no_report", (w) => setReport(w, { status: "error", error_kind: "no_report", passed: 0, total: 0 })],
+    ["error build_failed", (w) => setReport(w, { status: "error", error_kind: "build_failed", passed: 0, total: 0 })],
+    ["blocked", (w) => setReport(w, { status: "error", block_reason: "tests_or_ci_modified", passed: 0, total: 0 })],
+    ["passed, but for another head", (w) => setReport(w, { head_sha: "older" })],
+  ]
+  it.each(cases)("%s: the ticket stays in progress, the next one stays locked, the day does not grow", async (_name, arrange) => {
+    const w = await withPr()
+    arrange(w)
+    await mergePr(w)
+    expect(w.byCode("SLOT-101")).toMatchObject({ status: "in_progress", pr_number: null, head_sha: null, merged_at: null })
+    expect(w.byCode("SLOT-102").status).toBe("locked")
+    expect(w.sprintRuns.get("sr1")!.current_day).toBe(1)
+    expect(w.activity.filter((a) => a.kind === "merged")).toHaveLength(0)
+    const row = w.activity.find((a) => a.kind === "merged_unpassed")!
+    expect(row.params).toEqual({ pr: 1, ticket: "SLOT-101", head_sha: HEAD })
+    expect(feedEvent({ id: "x", kind: row.kind, params: row.params, url: row.url, created_at: "2027-01-12T10:00:00Z" })).toMatchObject({
+      text: "PR #1 merged without passing tests",
+      href: "/app/ticket?ticket=SLOT-101",
+    })
+  })
+
+  it("a repeated merge event adds no second feed line", async () => {
+    const w = await withPr()
+    await mergePr(w)
+    await mergePr(w)
+    expect(w.activity.filter((a) => a.kind === "merged_unpassed")).toHaveLength(1)
+  })
+
+  it("a passing report for the merged head closes the ticket as before", async () => {
+    const w = await withPr()
+    passReport(w, "SLOT-101", HEAD)
+    await mergePr(w)
+    expect(w.byCode("SLOT-101").status).toBe("done")
+    expect(w.byCode("SLOT-102").status).toBe("open")
+    expect(w.sprintRuns.get("sr1")!.current_day).toBe(2)
+    expect(w.activity.filter((a) => a.kind === "merged_unpassed")).toHaveLength(0)
+  })
+
+  it.each([
+    ["error no_report", { status: "error", error_kind: "no_report", passed: 0, total: 0 }],
+    ["failed", { status: "failed", passed: 1, total: 3 }],
+    ["blocked", { status: "error", block_reason: "tests_or_ci_modified", passed: 0, total: 0 }],
+  ] as Array<[string, Partial<TestsResult>]>)("after the merge the Tests step stays red for a %s report, Merge is not ticked, until a new PR is linked", async (_n, over) => {
+    const w = await withPr()
+    setReport(w, over)
+    await mergePr(w)
+    const steps = () => stepsOf({ ...w.byCode("SLOT-101"), read_at: "x", branch_pushed_at: "x", pushed_at: "x" }).map((s) => s.state)
+    expect(w.byCode("SLOT-101")).toMatchObject({ merged_head_sha: HEAD, merged_pr_number: 1, pr_number: null })
+    expect(steps()[4]).toBe("failed")
+    expect(steps()[5]).toBe("todo")
+    // a new PR makes the merged one history: its report is no longer shown, Tests is not ticked
+    await ev(w, "pull_request", "opened", pullPayload(2, "slot-101-services-page-2", "newsha"))
+    expect(w.byCode("SLOT-101")).toMatchObject({ merged_head_sha: null, merged_pr_number: null, pr_number: 2 })
+    expect(steps()[4]).not.toBe("failed")
+    expect(steps()[4]).not.toBe("done")
+  })
+
+  it("a merge without any report for its head leaves the Tests step unmarked", async () => {
+    const w = await withPr()
+    await mergePr(w)
+    const states = stepsOf({ ...w.byCode("SLOT-101"), read_at: "x", branch_pushed_at: "x", pushed_at: "x" }).map((s) => s.state)
+    expect(states[4]).not.toBe("done")
+  })
+
+  it("an old PR that was replaced by a newer one and is merged afterwards is ignored; the ticket stays in work", async () => {
+    const w = await withPr()
+    await ev(w, "pull_request", "opened", pullPayload(2, "slot-101-services-page-2", "newsha"))
+    passReport(w, "SLOT-101", HEAD)
+    await mergePr(w)
+    expect(w.byCode("SLOT-101")).toMatchObject({ status: "in_progress", pr_number: 2, head_sha: "newsha" })
+    expect(w.activity.filter((a) => a.kind === "merged" || a.kind === "merged_unpassed")).toHaveLength(0)
+    expect(w.sprintRuns.get("sr1")!.current_day).toBe(1)
+  })
+
+  it("a new PR on another branch of the same ticket is linked afterwards", async () => {
+    const w = await withPr()
+    await mergePr(w)
+    await ev(w, "pull_request", "opened", pullPayload(2, "slot-101-services-page-2", "newsha"))
+    expect(w.byCode("SLOT-101")).toMatchObject({ pr_number: 2, head_sha: "newsha", status: "in_progress" })
+  })
+})
+
+describe("a passing run that arrives after the merge", () => {
+  async function mergedUnpassed() {
+    const w = await withPr()
+    await mergePr(w)
+    w.pulls.set(1, openPull(1, { headRef: "slot-101-services-page", state: "closed", merged: true, mergedAt: "2027-01-12T10:00:00Z" }))
+    greenRun(w, "SLOT-101", HEAD, 70)
+    return w
+  }
+
+  it("the reconcile closes the ticket: done, next open, day, feed", async () => {
+    const w = await mergedUnpassed()
+    await reconcile(w.deps, "u1")
+    expect(w.byCode("SLOT-101")).toMatchObject({ status: "done", pr_number: 1, attempts: 1 })
+    expect(w.byCode("SLOT-102").status).toBe("open")
+    expect(w.sprintRuns.get("sr1")!.current_day).toBe(2)
+    expect(w.activity.filter((a) => a.kind === "merged")).toHaveLength(1)
+    // a second reconcile changes nothing
+    w.clock.now += 61_000
+    await reconcile(w.deps, "u1")
+    expect(w.activity.filter((a) => a.kind === "merged")).toHaveLength(1)
+  })
+
+  it("the late pass is found by the ticket run (merged_head_sha), not by the feed; done clears it", async () => {
+    const w = await mergedUnpassed()
+    w.activity.length = 0
+    await reconcile(w.deps, "u1")
+    expect(w.byCode("SLOT-101")).toMatchObject({ status: "done", merged_head_sha: null, merged_pr_number: null })
+  })
+
+  it("the workflow_run event closes the ticket (the PR is already closed: merged + same head is the rule)", async () => {
+    const w = await mergedUnpassed()
+    await ev(w, "workflow_run", "completed", workflowPayload(70, { conclusion: "success", head_sha: HEAD, pull_requests: [{ number: 1 }] }))
+    expect(w.byCode("SLOT-101").status).toBe("done")
+    expect(w.byCode("SLOT-102").status).toBe("open")
+    expect(w.sprintRuns.get("sr1")!.current_day).toBe(2)
+  })
+
+  it("a run of another head, a fork run, and a PR with changed tests do not close it", async () => {
+    const w = await mergedUnpassed()
+    await ev(w, "workflow_run", "completed", workflowPayload(71, { head_sha: "other", head_branch: "slot-101-x" }))
+    await ev(w, "workflow_run", "completed", workflowPayload(70, { head_repository: { id: 555 } }))
+    expect(w.byCode("SLOT-101").status).toBe("in_progress")
+    w.files.set(1, ["tests/api/a.test.ts"])
+    await ev(w, "workflow_run", "completed", workflowPayload(70, { head_sha: HEAD }))
+    expect(w.byCode("SLOT-101").status).toBe("in_progress")
+  })
+
+  it("a PR that GitHub does not report as merged does not close it", async () => {
+    const w = await mergedUnpassed()
+    w.pulls.set(1, openPull(1, { state: "closed", merged: false }))
+    await ev(w, "workflow_run", "completed", workflowPayload(70, { head_sha: HEAD }))
+    expect(w.byCode("SLOT-101").status).toBe("in_progress")
+  })
+
+  it("the reconcile does not link and unlink the remembered merged PR again on every cycle", async () => {
+    const w = await mergedUnpassed()
+    w.runs.delete(HEAD) // no finished run yet
+    const link = vi.spyOn(w.store, "linkPr")
+    await reconcile(w.deps, "u1")
+    w.clock.now += 61_000
+    await reconcile(w.deps, "u1")
+    expect(link).not.toHaveBeenCalled()
+    expect(w.byCode("SLOT-101")).toMatchObject({ status: "in_progress", pr_number: null })
+    // a new PR stays linked across reconciles
+    await ev(w, "pull_request", "opened", pullPayload(2, "slot-101-services-page-2", "newsha"))
+    w.pulls.set(2, openPull(2, { headRef: "slot-101-services-page-2", headSha: "newsha" }))
+    w.clock.now += 61_000
+    await reconcile(w.deps, "u1")
+    expect(w.byCode("SLOT-101")).toMatchObject({ pr_number: 2, head_sha: "newsha" })
+  })
+
+  it("a red late run leaves the ticket as it is", async () => {
+    const w = await mergedUnpassed()
+    const zip = w.artifacts.get(70) as Uint8Array
+    expect(zip).toBeTruthy()
+    w.artifacts.set(70, null) // no report: not a pass
+    await reconcile(w.deps, "u1")
+    expect(w.byCode("SLOT-101").status).toBe("in_progress")
+    expect(w.byCode("SLOT-101").attempts).toBe(0)
+  })
+})
+
+describe("a closed PR without merge", () => {
+  it("gives the ticket to the remaining open PR of the same ticket (the highest number)", async () => {
+    const w = await withPr()
+    w.pulls.set(1, openPull(1, { headRef: "slot-101-services-page" }))
+    await ev(w, "pull_request", "opened", pullPayload(2, "slot-101-services-page-2", "s2"))
+    w.pulls.set(2, openPull(2, { headRef: "slot-101-services-page-2", headSha: "s2" }))
+    await ev(w, "pull_request", "opened", pullPayload(3, "slot-101-services-page-3", "s3"))
+    w.pulls.set(3, openPull(3, { headRef: "slot-101-services-page-3", headSha: "s3" }))
+    w.pulls.set(4, openPull(4, { headRef: "slot-102-other", headSha: "s4" }))
+    w.pulls.set(5, openPull(5, { headRef: "slot-101-fork", headSha: "s5", headRepoId: 555 }))
+    w.pulls.set(3, openPull(3, { headRef: "slot-101-services-page-3", headSha: "s3", state: "closed" }))
+    await ev(w, "pull_request", "closed", pullPayload(3, "slot-101-services-page-3", "s3"))
+    expect(w.byCode("SLOT-101")).toMatchObject({ pr_number: 2, head_sha: "s2", status: "in_progress" })
+  })
+
+  it("leaves the ticket without a PR when no other open PR of it exists", async () => {
+    const w = await withPr()
+    w.pulls.set(1, openPull(1, { headRef: "slot-101-services-page", state: "closed" }))
+    w.pulls.set(4, openPull(4, { headRef: "slot-102-other", headSha: "s4" }))
+    await ev(w, "pull_request", "closed", pullPayload(1, "slot-101-services-page", HEAD))
+    expect(w.byCode("SLOT-101")).toMatchObject({ pr_number: null, status: "in_progress" })
+  })
+
+  it("does not take a merged-without-passing PR back", async () => {
+    const w = await withPr()
+    await mergePr(w)
+    w.pulls.set(1, openPull(1, { headRef: "slot-101-services-page", state: "closed", merged: true }))
+    await ev(w, "pull_request", "opened", pullPayload(2, "slot-101-services-page-2", "s2"))
+    w.pulls.set(2, openPull(2, { headRef: "slot-101-services-page-2", headSha: "s2", state: "closed" }))
+    await ev(w, "pull_request", "closed", pullPayload(2, "slot-101-services-page-2", "s2"))
+    expect(w.byCode("SLOT-101").pr_number).toBeNull()
+  })
+
+  it("the reconcile does the same when it finds the linked PR closed", async () => {
+    const w = await withPr()
+    await ev(w, "pull_request", "opened", pullPayload(2, "slot-101-services-page-2", "s2"))
+    w.pulls.set(1, openPull(1, { headRef: "slot-101-services-page" }))
+    w.pulls.set(2, openPull(2, { headRef: "slot-101-services-page-2", headSha: "s2", state: "closed" }))
+    await reconcile(w.deps, "u1")
+    expect(w.byCode("SLOT-101")).toMatchObject({ pr_number: 1, head_sha: HEAD })
+  })
+})
+
+describe("the reconcile finds the branch of a ticket", () => {
+  it("marks Branch and Push once for a branch with commits outside main", async () => {
+    const w = world()
+    await w.start()
+    w.branches.set("main", 0)
+    w.branches.set("slot-101-services-page", 2)
+    await reconcile(w.deps, "u1")
+    expect(w.byCode("SLOT-101")).toMatchObject({ status: "in_progress", branch: "slot-101-services-page" })
+    expect(w.byCode("SLOT-101").branch_pushed_at).not.toBeNull()
+    expect(w.byCode("SLOT-101").pushed_at).not.toBeNull()
+    w.clock.now += 61_000
+    await reconcile(w.deps, "u1")
+    await ev(w, "push", null, pushPayload("slot-101-services-page"))
+    expect(w.activity.filter((a) => a.kind === "branch_pushed")).toHaveLength(1)
+  })
+
+  it("does not mark a branch without commits of its own, a branch of a locked ticket, or an unsafe name", async () => {
+    const w = world()
+    await w.start()
+    w.branches.set("slot-101-services-page", 0)
+    w.branches.set("slot-102-free-slots", 3)
+    w.branches.set("slot-101-bad name", 3)
+    await reconcile(w.deps, "u1")
+    expect(w.byCode("SLOT-101")).toMatchObject({ status: "open", branch: null, branch_pushed_at: null, pushed_at: null })
+    expect(w.byCode("SLOT-102")).toMatchObject({ status: "locked", branch: null })
+    expect(w.activity.filter((a) => a.kind === "branch_pushed")).toHaveLength(0)
+  })
+
+  it("asks GitHub for the branches only when a ticket still misses Branch or Push", async () => {
+    const w = world()
+    await w.start()
+    w.ticketRuns.get(w.byCode("SLOT-101").id)!.branch_pushed_at = "2027-01-11T14:01:00Z"
+    w.ticketRuns.get(w.byCode("SLOT-101").id)!.pushed_at = "2027-01-11T14:02:00Z"
+    await reconcile(w.deps, "u1")
+    expect(w.gh.listBranchNames).not.toHaveBeenCalled()
+  })
+})
+

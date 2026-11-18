@@ -1,9 +1,10 @@
 import { branchName, ticketCodeFromBranch } from "./branch"
-import { isoNow, type TicketDeps } from "./deps"
-import { GRADE_WORKFLOW_PATH, processGradeRun } from "./grade"
-import { isOwnPull, linkPullRequest, type PullRef } from "./link"
+import type { TicketDeps } from "./deps"
+import { recordBranchPush } from "./push"
+import { GRADE_WORKFLOW_PATH, processGradeRun, processMergedGradeRun } from "./grade"
+import { isOwnPull, linkPullRequest, unlinkAndRebind, type PullRef } from "./link"
 import { byCode, loadLoop, type Loop } from "./loop"
-import { completeMerge } from "./merge"
+import { handleMergedPull } from "./merge"
 import { int, obj, str, type Obj } from "./payload"
 import { WORKING_STATUSES } from "./types"
 
@@ -40,25 +41,7 @@ async function handlePush(deps: TicketDeps, loop: Loop, payload: Obj): Promise<v
   const ticket = byCode(loop, ticketCodeFromBranch(ref))
   if (!ticket || !(ticket.status === "open" || ticket.status === "in_progress" || ticket.status === "in_review")) return
 
-  const { store } = deps
-  const at = isoNow(deps)
-  const name = branchName(ref)
-  if (await store.recordBranch(ticket.id, name, at)) {
-    await store.addActivity({
-      user_id: loop.run.user_id,
-      sprint_run_id: loop.run.id,
-      ticket_run_id: ticket.id,
-      kind: "branch_pushed",
-      params: { ticket: ticket.code, branch: name },
-      url: null,
-      dedupe_key: `branch_pushed:${ticket.code}`,
-    })
-  }
-  await store.markInProgress(ticket.id)
-  if (Array.isArray(payload.commits) && payload.commits.length > 0) {
-    // Server time, not the commit timestamp: that one is set by the user's machine.
-    await store.recordPush(ticket.id, at)
-  }
+  await recordBranchPush(deps, loop, ticket, branchName(ref), Array.isArray(payload.commits) && payload.commits.length > 0)
 }
 
 function toPullRef(pr: Obj): PullRef | null {
@@ -91,11 +74,11 @@ async function handlePullRequestEvent(deps: TicketDeps, loop: Loop, action: stri
   if (pr.merged === true) {
     const stamp = str(pr.merged_at)
     const mergedAt = stamp && Number.isFinite(Date.parse(stamp)) ? new Date(stamp).toISOString() : null
-    await completeMerge(deps, loop, ticket, mergedAt)
+    await handleMergedPull(deps, loop, ticket, { number: ref.number, headSha: ref.headSha, mergedAt })
     return
   }
-  // Closed without merge: the ticket goes back to work without a PR. No feed text for this event.
-  if (await deps.store.unlinkPr(ticket.id, ref.number)) console.info(`[tickets] pr #${ref.number} closed without merge: ${ticket.code} back in progress`)
+  // Closed without merge: the ticket goes back to work; another open PR of the ticket, if any, is linked. No feed text for this event.
+  if (await unlinkAndRebind(deps, loop, ticket, ref.number)) console.info(`[tickets] pr #${ref.number} closed without merge: ${ticket.code} back in progress`)
 }
 
 async function handleWorkflowRun(deps: TicketDeps, loop: Loop, action: string | null, run: Obj): Promise<void> {
@@ -108,6 +91,12 @@ async function handleWorkflowRun(deps: TicketDeps, loop: Loop, action: string | 
   const headSha = str(run.head_sha)
   if (id === null || !headSha) return
 
+  // A PR merged without passing tests is remembered by its head: a passing run for exactly that head closes the ticket.
+  const remembered = (await deps.store.listUnpassedMerges(loop.run.id)).find((m) => m.head_sha === headSha)
+  if (remembered && int(obj(run.head_repository).id) === loop.run.repo_id) {
+    await processMergedGradeRun(deps, loop, remembered, { id, attempt: int(run.run_attempt) ?? 1, headSha, url: str(run.html_url), completedAt: str(run.updated_at) })
+    return
+  }
   const prNumbers = Array.isArray(run.pull_requests) ? run.pull_requests.map((p) => int(obj(p).number)).filter((n): n is number => n !== null) : []
   // The run must come from a branch of the user's repository, not from a fork.
   if (int(obj(run.head_repository).id) !== loop.run.repo_id) {

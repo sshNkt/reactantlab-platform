@@ -34,6 +34,8 @@ const toPull = (p: PullData): PullInfo => ({
  * Real implementation on the installation client. Documentation of every call:
  *  - list pull requests: https://docs.github.com/en/rest/pulls/pulls#list-pull-requests
  *  - list pull requests with state=all (reconcile): same page, parameters state, sort, direction, per_page, page
+ *  - list branches: https://docs.github.com/en/rest/branches/branches#list-branches
+ *  - compare two commits: https://docs.github.com/en/rest/commits/commits#compare-two-commits
  *  - get a pull request: https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request
  *  - list pull requests files: https://docs.github.com/en/rest/pulls/pulls#list-pull-requests-files
  *  - list workflow runs for a workflow: https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-workflow
@@ -78,6 +80,36 @@ export function createGradeGithub(getGh: () => Promise<InstallationClient>, fetc
         if (list.length < 100) break
       }
       return out
+    },
+
+    async listBranchNames(repo, maxPages) {
+      const gh = await getGh()
+      const names: string[] = []
+      for (let page = 1; page <= Math.max(maxPages, 1); page++) {
+        // https://docs.github.com/en/rest/branches/branches#list-branches (permission: Contents, read)
+        const { data } = await gh.request("GET /repos/{owner}/{repo}/branches", { owner: repo.owner, repo: repo.name, per_page: 100, page })
+        const list = data as unknown as { name: string }[]
+        names.push(...list.map((b) => b.name))
+        if (list.length < 100) break
+      }
+      return names
+    },
+
+    async aheadBy(repo, base, head) {
+      const gh = await getGh()
+      try {
+        // https://docs.github.com/en/rest/commits/commits#compare-two-commits (permission: Contents, read); per_page=1: only the counts are used
+        const { data } = await gh.request("GET /repos/{owner}/{repo}/compare/{basehead}", {
+          owner: repo.owner,
+          repo: repo.name,
+          basehead: `${base}...${head}`,
+          per_page: 1,
+        })
+        return typeof data.ahead_by === "number" ? data.ahead_by : 0
+      } catch (e) {
+        if (statusOf(e) === 404) return 0
+        throw e
+      }
     },
 
     async getPull(repo, number) {

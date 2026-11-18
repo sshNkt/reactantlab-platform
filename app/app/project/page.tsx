@@ -6,6 +6,9 @@ import { LinkButton } from "@/components/dashboard/shared/link-button"
 import { PageTitle } from "@/components/dashboard/shared/page-title"
 import { ProjectTabs } from "@/components/dashboard/project/project-tabs"
 
+/** Signed-in screen, read per request (session, database): blocking is intended, so no instant-navigation validation (Next docs: authentication-with-cache-components, "Migrating an existing app"). */
+export const instant = false
+
 export default async function ProjectPage() {
   const session = await getDashboardSession()
   const run = await loadRun(session.userId, session.githubId, session.login)

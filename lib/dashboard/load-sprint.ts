@@ -24,6 +24,8 @@ export type TicketItem = TicketRun & {
   criteria: TicketCriterion[]
   /** `tickets.branch_name`, e.g. slot-102-free-slots. */
   branchName: string
+  /** Number of the PR that was merged without passing tests (the ticket is still open for work), or null. */
+  mergedUnpassedPr: number | null
 }
 
 export type SprintView = { run: SprintRunCtx; tickets: TicketItem[] }
@@ -113,6 +115,7 @@ export const loadSprintView = cache(async (userId: string): Promise<SprintView |
         description: c.description,
         criteria: parseCriteria(c.acceptance_criteria),
         branchName: c.branch_name,
+        mergedUnpassedPr: t.merged_pr_number,
       },
     ]
   })

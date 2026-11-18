@@ -30,6 +30,9 @@ export type TicketRun = {
   status: TicketStatus
   pr_number: number | null
   head_sha: string | null
+  /** Head and number of a PR merged without passing tests, while the ticket is still in work (cleared on done and on a new PR). */
+  merged_head_sha: string | null
+  merged_pr_number: number | null
   branch: string | null
   /** Step Read: the ticket page was opened (set by the screen, not by GitHub events). */
   read_at: string | null
@@ -84,6 +87,7 @@ export type ActivityKind =
   | "tests_no_report"
   | "tests_blocked"
   | "merged"
+  | "merged_unpassed"
   | "sprint_done"
 
 export type NewActivity = {
@@ -110,3 +114,13 @@ export type ApplyTestRunInput = {
   countAttempt?: boolean
 }
 export type ApplyTestRunOutcome = "applied" | "duplicate" | "stale"
+
+/**
+ * A PR that was merged without a passing report of its head (the ticket stays in progress, the PR is unlinked), as kept in
+ * `ticket_runs.merged_head_sha` / `merged_pr_number`, so that a passing run that arrives later can still close the ticket.
+ * The `merged_unpassed` feed row is the history line only.
+ */
+export type UnpassedMerge = { ticket_run_id: string; pr: number; head_sha: string }
+
+/** How `linkPr` treats a ticket that already has a PR: keep it (default), replace an older one only, or replace any. */
+export type LinkMode = "keep" | "newer" | "force"

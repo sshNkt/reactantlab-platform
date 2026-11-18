@@ -338,6 +338,7 @@ export const dashboardCopy = {
     testsNoReport: (ticket: string) => `Tests didn't report on ${ticket}`,
     testsBlocked: (ticket: string) => `Tests not counted on ${ticket}: tests or CI changed`,
     merged: (ticket: string) => `${ticket} merged · ticket done`,
+    mergedUnpassed: (pr: number) => `PR #${pr} merged without passing tests`,
     sprintDone: (sprint: number) => `Sprint ${sprint} is done.`,
   },
   ticketStatus: {
@@ -371,6 +372,7 @@ export const dashboardCopy = {
     skipped: "skipped",
     // Notices above the test results (ТЗ дашборд, «Дополнения P6»). `number` is the digits of the current ticket.
     notices: {
+      mergedUnpassed: "Merged without passing tests. Fix it in a new PR.",
       buildFailed: "The project doesn't build. Fix the build and push again.",
       testsNotRun: "Tests didn't run. Push again or view logs on GitHub.",
       testsOrCiChanged:

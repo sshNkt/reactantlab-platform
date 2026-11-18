@@ -1,15 +1,16 @@
 import { describe, expect, it } from "vitest"
 import { handleTicketEvent } from "@/lib/tickets/handle-event"
-import { openPull, pullPayload, pushPayload, world } from "./stubs/ticket-world"
+import { openPull, pullPayload, pushPayload, world, passReport } from "./stubs/ticket-world"
 
 type World = ReturnType<typeof world>
 const ev = (w: World, event: string, action: string | null, payload: Record<string, unknown>) => handleTicketEvent(w.deps, event, action, payload)
 const kinds = (w: World) => w.activity.map((a) => a.kind)
 
 /** Opens and merges a PR for the ticket through the event handlers (the first unlocked ticket by position). */
-async function mergeTicket(w: World, code: string, pr: number) {
+async function mergeTicket(w: World, code: string, pr: number, passed = true) {
   const branch = `${code.toLowerCase()}-work`
   await ev(w, "pull_request", "opened", pullPayload(pr, branch, `sha-${pr}`))
+  if (passed) passReport(w, code, `sha-${pr}`, 900 + pr)
   await ev(w, "pull_request", "closed", pullPayload(pr, branch, `sha-${pr}`, "Work", { merged: true, merged_at: "2027-01-12T10:00:00Z" }))
 }
 
@@ -135,12 +136,15 @@ describe("linking a pull request", () => {
     expect(w.byCode("SLOT-101")).toMatchObject({ head_sha: "a2", status: "in_progress", pr_number: 3 })
   })
 
-  it("a second PR does not take over a ticket that has one", async () => {
+  it("the newest open PR of a ticket takes over; an older one (opened late, reopened or synchronized) does not", async () => {
     const w = world()
     await w.start()
     await ev(w, "pull_request", "opened", pullPayload(3, "slot-101-fix", "a1"))
-    await ev(w, "pull_request", "opened", pullPayload(7, "slot-101-other", "a9"))
-    expect(w.byCode("SLOT-101").pr_number).toBe(3)
+    await ev(w, "pull_request", "opened", pullPayload(7, "slot-101-fix-2", "a9"))
+    expect(w.byCode("SLOT-101")).toMatchObject({ pr_number: 7, head_sha: "a9" })
+    await ev(w, "pull_request", "reopened", pullPayload(3, "slot-101-fix", "a1"))
+    await ev(w, "pull_request", "synchronize", pullPayload(3, "slot-101-fix", "a2"))
+    expect(w.byCode("SLOT-101")).toMatchObject({ pr_number: 7, head_sha: "a9" })
   })
 })
 
@@ -200,6 +204,7 @@ describe("merge", () => {
     const w = world()
     await w.start()
     await ev(w, "pull_request", "opened", pullPayload(1, "slot-101-work", "sha-1"))
+    passReport(w, "SLOT-101", "sha-1")
     const closed = pullPayload(1, "slot-101-work", "sha-1", "Work", { merged: true, merged_at: "2027-01-12T10:00:00Z" })
     await Promise.all([ev(w, "pull_request", "closed", closed), ev(w, "pull_request", "closed", closed)])
     expect(w.sprintRuns.get("sr1")!.current_day).toBe(2)

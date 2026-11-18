@@ -11,7 +11,7 @@ export type StepState = "done" | "current" | "failed" | "todo"
 
 export const STEP_KEYS: readonly StepKey[] = ["read", "branch", "push", "pr", "tests", "merge"]
 
-type RunLike = Pick<TicketRun, "status" | "pr_number" | "head_sha" | "tests_result">
+type RunLike = Pick<TicketRun, "status" | "pr_number" | "head_sha" | "tests_result"> & { merged_head_sha?: string | null }
 
 /** locked -> To Do; open and in_progress -> In Progress; in_review -> In Review; done -> Done. */
 export function uiStatusOf(status: TicketStatus): UiStatus {
@@ -33,10 +33,15 @@ const TYPE_KEYS: Record<string, TicketTypeKey> = { bugfix: "bug-fix", feature: "
 /** `tickets.type` -> label key. An unknown value falls back to Feature rather than breaking the board. */
 export const typeKeyOf = (type: string): TicketTypeKey => TYPE_KEYS[type] ?? "feature"
 
-/** The stored report is current only while it belongs to the head commit of the PR. */
-export function currentReport(run: Pick<TicketRun, "head_sha" | "tests_result">): TestsResult | null {
+/**
+ * The stored report is current only while it belongs to the head commit of the PR. With no PR linked after a merge without
+ * passing tests, the head of that merged PR (`merged_head_sha`) stands in, so its report stays visible (red Tests step)
+ * until a new PR is linked.
+ */
+export function currentReport(run: Pick<TicketRun, "head_sha" | "tests_result"> & { merged_head_sha?: string | null }): TestsResult | null {
   const result = run.tests_result
-  if (!result || run.head_sha === null || result.head_sha !== run.head_sha) return null
+  const head = run.head_sha ?? run.merged_head_sha ?? null
+  if (!result || head === null || result.head_sha !== head) return null
   return result
 }
 

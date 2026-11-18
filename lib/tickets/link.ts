@@ -1,4 +1,4 @@
-import { type TicketDeps } from "./deps"
+import { errorText, type TicketDeps } from "./deps"
 import { byCode, prUrl, type Loop } from "./loop"
 import { ticketCodeFromBranch, ticketCodeFromTitle } from "./branch"
 import { WORKING_STATUSES, type TicketRun } from "./types"
@@ -71,7 +71,8 @@ export async function linkPullRequest(deps: TicketDeps, loop: Loop, pr: PullRef,
   }
 
   const headChanged = ticket.head_sha !== null && ticket.head_sha !== pr.headSha
-  if (!(await store.linkPr(ticket.id, pr.number, pr.headSha))) {
+  // opened / reopened (announce): the newest open PR of the ticket takes over from an older one; a synchronize of the old PR, or a reopened older one, does not.
+  if (!(await store.linkPr(ticket.id, pr.number, pr.headSha, announce ? "newer" : "keep"))) {
     console.info(`[tickets] pr #${pr.number}: ${ticket.code} has another PR`)
     return null
   }
@@ -90,4 +91,25 @@ export async function linkPullRequest(deps: TicketDeps, loop: Loop, pr: PullRef,
     })
   }
   return { ...ticket, pr_number: pr.number, head_sha: pr.headSha }
+}
+
+/**
+ * The linked PR was closed without a merge: it is unlinked (ticket back in progress); if the ticket has another open PR of its
+ * own (by the branch / title rules, the highest number), that one is linked instead. A failure of the GitHub read is only
+ * logged: the ticket is then without a PR, and the reconcile links the remaining open PR on its next cycle.
+ */
+export async function unlinkAndRebind(deps: TicketDeps, loop: Loop, ticket: TicketRun, closedNumber: number): Promise<boolean> {
+  if (!(await deps.store.unlinkPr(ticket.id, closedNumber))) return false
+  try {
+    const open = (await deps.gh.listOpenPulls(loop.repo, 100)).filter(
+      (p) => p.number !== closedNumber && isOwnPull(loop, p) && matchByName(loop, p).ticket?.id === ticket.id,
+    )
+    const next = open.sort((a, b) => b.number - a.number)[0]
+    if (!next) return true
+    const fresh = { ...loop, tickets: await deps.store.listTicketRuns(loop.run.id) }
+    await linkPullRequest(deps, fresh, next, false)
+  } catch (error) {
+    console.error(`[tickets] rebind after closing pr #${closedNumber} failed: ${errorText(error)}`)
+  }
+  return true
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import { handleTicketEvent } from "@/lib/tickets/handle-event"
 import { RECONCILE_THROTTLE_SECONDS, reconcile } from "@/lib/tickets/reconcile"
-import { HEAD, REPO, fixture, openPull, pullPayload, pushPayload, reportZip, withRun, world } from "./stubs/ticket-world"
+import { HEAD, REPO, fixture, greenRun, openPull, passReport, pullPayload, pushPayload, reportZip, withRun, world } from "./stubs/ticket-world"
 import type { PullInfo } from "@/lib/tickets/github"
 
 type World = ReturnType<typeof world>
@@ -60,6 +60,7 @@ describe("reconcile: repairs lost events", () => {
   it("a merged PR without the webhook closes the ticket like the webhook does", async () => {
     const w = await inProgress()
     await ev(w, "pull_request", "opened", pullPayload(1, "slot-101-fix", HEAD))
+    passReport(w, "SLOT-101", HEAD)
     w.pulls.set(1, pull(1, { state: "closed", merged: true, mergedAt: "2027-01-12T09:00:00Z" }))
     await reconcile(w.deps, "u1")
     expect(w.byCode("SLOT-101")).toMatchObject({ status: "done", merged_at: "2027-01-12T09:00:00Z" })
@@ -83,6 +84,7 @@ describe("reconcile: repairs lost events", () => {
   it("a merged PR whose opened and closed events were lost is linked and closes the ticket like the webhook", async () => {
     const w = await inProgress()
     w.pulls.set(4, pull(4, { headRef: "slot-101-fix", state: "closed", merged: true, mergedAt: "2027-01-12T09:00:00Z" }))
+    greenRun(w, "SLOT-101", HEAD, 50)
     await reconcile(w.deps, "u1")
     expect(w.byCode("SLOT-101")).toMatchObject({ status: "done", pr_number: 4, merged_at: "2027-01-12T09:00:00Z" })
     expect(w.byCode("SLOT-102").status).toBe("open")
@@ -96,8 +98,14 @@ describe("reconcile: repairs lost events", () => {
 
   it("two merged PRs are closed oldest first, so the second ticket is unlocked in time", async () => {
     const w = await inProgress()
-    w.pulls.set(5, pull(5, { headRef: "slot-102-free", state: "closed", merged: true, mergedAt: "2027-01-12T10:00:00Z" }))
-    w.pulls.set(4, pull(4, { headRef: "slot-101-fix", state: "closed", merged: true, mergedAt: "2027-01-12T09:00:00Z" }))
+    w.pulls.set(5, pull(5, { headRef: "slot-102-free", headSha: "h5", state: "closed", merged: true, mergedAt: "2027-01-12T10:00:00Z" }))
+    w.pulls.set(4, pull(4, { headRef: "slot-101-fix", headSha: "h4", state: "closed", merged: true, mergedAt: "2027-01-12T09:00:00Z" }))
+    greenRun(w, "SLOT-101", "h4", 51)
+    greenRun(w, "SLOT-102", "h5", 52)
+    await reconcile(w.deps, "u1")
+    expect(w.byCode("SLOT-101").status).toBe("done")
+    // the second PR was met while its ticket was still locked: it is picked up by the next reconcile
+    w.clock.now += 61_000
     await reconcile(w.deps, "u1")
     expect(w.byCode("SLOT-101").status).toBe("done")
     expect(w.byCode("SLOT-102")).toMatchObject({ status: "done", pr_number: 5 })

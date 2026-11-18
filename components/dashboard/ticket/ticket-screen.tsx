@@ -38,7 +38,9 @@ export function TicketScreen({ ticket, opensAfter, repo, stub }: Props) {
     { id: "checkout", command: `git checkout -b ${ticket.branchName}` },
     { id: "push", command: `git push -u origin ${ticket.branchName}` },
   ]
-  const notice = noticeOf(report, ticket.code)
+  // A PR merged without passing tests: the ticket is open again and has no PR until a new one is linked.
+  const mergedUnpassed = ticket.mergedUnpassedPr !== null && ticket.pr_number === null && ticket.status !== "done"
+  const notice = mergedUnpassed ? { text: dashboardCopy.ticket.notices.mergedUnpassed, hard: false } : noticeOf(report, ticket.code)
   const summary =
     report && !notice ? { passed: report.passed, total: report.total, completedAt: report.run.completed_at, attempt: ticket.attempts } : null
   const logsHref = report?.run.url?.startsWith("https://github.com/") ? report.run.url : null

@@ -37,6 +37,10 @@ export type GradeGithub = {
    * at most `maxPages` pages of 100. Used by the reconcile to find a PR whose events were lost.
    */
   listRecentPulls(repo: RepoRef, maxPages: number): Promise<PullInfo[]>
+  /** Names of the branches of the repository (first `maxPages` pages of 100). */
+  listBranchNames(repo: RepoRef, maxPages: number): Promise<string[]>
+  /** Number of commits of `head` that are not in `base` (compare `base...head`); 0 if the branch does not exist. */
+  aheadBy(repo: RepoRef, base: string, head: string): Promise<number>
   getPull(repo: RepoRef, number: number): Promise<PullInfo | null>
   /** Paths of all changed files of a PR (for renames: both the new and the previous path). */
   listPullFilePaths(repo: RepoRef, number: number): Promise<{ paths: string[]; truncated: boolean }>
@@ -50,3 +54,6 @@ export function splitRepoName(full: string | null | undefined): RepoRef | null {
   const [owner, name, ...rest] = (full ?? "").split("/")
   return owner && name && rest.length === 0 ? { owner, name } : null
 }
+
+/** The branch the template repository is created with and student work is compared against (protected, see tests/protect-main). */
+export const DEFAULT_BRANCH = "main"

@@ -2,6 +2,38 @@ import { isoNow, type TicketDeps } from "./deps"
 import { prUrl, type Loop } from "./loop"
 import type { TicketRun } from "./types"
 
+export type MergedPull = { number: number; headSha: string; mergedAt: string | null }
+
+/**
+ * A PR of the ticket was merged. The ticket is closed (completeMerge) only if the last counted report is a pass for exactly
+ * the head of the merged PR (no block). Otherwise the ticket stays in progress, the PR is unlinked (a new PR can be linked),
+ * and the merge is remembered in the ticket run (merged_pr_number, merged_head_sha) that a later passing run of that head can
+ * turn into "done" (processMergedGradeRun); a `merged_unpassed` feed row (pr, ticket, head_sha, once per PR) is the history line. The day does not grow and the next ticket stays locked.
+ * The ticket is read again here: a report counted a moment ago must not be missed.
+ */
+export async function handleMergedPull(deps: TicketDeps, loop: Loop, linked: TicketRun, pr: MergedPull): Promise<"done" | "unpassed"> {
+  const { store } = deps
+  const ticket = (await store.listTicketRuns(loop.run.id)).find((t) => t.id === linked.id) ?? linked
+  const report = ticket.tests_result
+  const passed =
+    ticket.pr_number === pr.number && report !== null && report.head_sha === pr.headSha && report.status === "passed" && !report.block_reason
+  if (ticket.status === "done" || passed) {
+    await completeMerge(deps, loop, ticket, pr.mergedAt)
+    return "done"
+  }
+  await store.addActivity({
+    user_id: loop.run.user_id,
+    sprint_run_id: loop.run.id,
+    ticket_run_id: ticket.id,
+    kind: "merged_unpassed",
+    params: { pr: pr.number, ticket: ticket.code, head_sha: pr.headSha },
+    url: prUrl(loop, pr.number),
+    dedupe_key: `merged_unpassed:${pr.number}`,
+  })
+  await store.markMergedUnpassed(ticket.id, pr.number, pr.headSha)
+  return "unpassed"
+}
+
 /**
  * Closes the ticket and settles the sprint. Every step is idempotent and re-checked from the stored state, so a
  * repeated event (redelivery, reconcile, two handlers at once) changes nothing the second time and a crash between

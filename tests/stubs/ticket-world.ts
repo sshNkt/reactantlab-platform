@@ -44,7 +44,7 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[] } = {})
         const id = `tr${++seq}`
         ticketRuns.set(id, {
           id, user_id: r.user_id, sprint_run_id: r.sprint_run_id, ticket_id: r.ticket_id, code: t.code, position: t.position,
-          status: r.status, pr_number: null, head_sha: null, branch: null, read_at: null, branch_pushed_at: null, pushed_at: null, attempts: 0,
+          status: r.status, pr_number: null, head_sha: null, merged_head_sha: null, merged_pr_number: null, branch: null, read_at: null, branch_pushed_at: null, pushed_at: null, attempts: 0,
           last_run_id: null, last_run_attempt: null, started_at: r.started_at, merged_at: null, tests_result: null,
         })
       }
@@ -64,11 +64,15 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[] } = {})
       const t = ticketRuns.get(id)
       if (t?.status === "open") t.status = "in_progress"
     },
-    linkPr: async (id, pr, headSha) => {
+    linkPr: async (id, pr, headSha, mode = "keep") => {
       const t = ticketRuns.get(id)
-      if (!t || !WORKING_STATUSES.includes(t.status) || (t.pr_number !== null && t.pr_number !== pr)) return false
+      if (!t || !WORKING_STATUSES.includes(t.status) || (t.pr_number !== null && t.pr_number !== pr && (mode === "keep" || (mode === "newer" && t.pr_number > pr)))) return false
       t.pr_number = pr
       t.head_sha = headSha
+      if (mode !== "force") {
+        t.merged_head_sha = null
+        t.merged_pr_number = null
+      }
       return true
     },
     demoteFromReview: async (id) => {
@@ -81,6 +85,16 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[] } = {})
       t.pr_number = null
       t.head_sha = null
       t.status = "in_progress"
+      return true
+    },
+    markMergedUnpassed: async (id, pr, headSha) => {
+      const t = ticketRuns.get(id)
+      if (!t || t.pr_number !== pr || t.status === "done") return false
+      t.pr_number = null
+      t.head_sha = null
+      t.status = "in_progress"
+      t.merged_head_sha = headSha
+      t.merged_pr_number = pr
       return true
     },
     applyTestRun: async (id, input) => {
@@ -99,6 +113,8 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[] } = {})
       if (!t || t.status === "done") return false
       t.status = "done"
       t.merged_at = mergedAt
+      t.merged_head_sha = null
+      t.merged_pr_number = null
       return true
     },
     openTicket: async (id, at) => {
@@ -124,6 +140,10 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[] } = {})
       reconciledAt.set(id, now.getTime())
       return true
     },
+    listUnpassedMerges: async (runId) =>
+      sorted(runId)
+        .filter((t) => t.merged_head_sha !== null && t.merged_pr_number !== null)
+        .map((t) => ({ ticket_run_id: t.id, pr: t.merged_pr_number as number, head_sha: t.merged_head_sha as string })),
     addActivity: async (a) => {
       if (activity.some((x) => x.user_id === a.user_id && x.dedupe_key === a.dedupe_key)) return false
       activity.push({ ...a, id: ++seq })
@@ -144,6 +164,7 @@ export function fakeGradeGithub(opts: FakeGithubOptions = {}) {
   const files = new Map<number, string[]>(Object.entries(opts.files ?? {}).map(([k, v]) => [Number(k), v]))
   const runs = new Map<string, GradeRunInfo[]>() // by head sha
   const artifacts = new Map<number, Uint8Array | null | Error>() // by run id
+  const branches = new Map<string, number>() // branch name -> commits ahead of main
   const fail = { pulls: false }
   const gh: GradeGithub = {
     listOpenPulls: vi.fn(async (_repo, limit) => {
@@ -154,6 +175,11 @@ export function fakeGradeGithub(opts: FakeGithubOptions = {}) {
       if (fail.pulls) throw new Error("boom")
       return [...pulls.values()].sort((a, b) => b.number - a.number)
     }),
+    listBranchNames: vi.fn(async () => {
+      if (fail.pulls) throw new Error("boom")
+      return [...branches.keys()]
+    }),
+    aheadBy: vi.fn(async (_repo, _base, head) => branches.get(head) ?? 0),
     getPull: vi.fn(async (_repo, n) => {
       if (fail.pulls) throw Object.assign(new Error("HTTP 502"), { status: 502 })
       return pulls.get(n) ?? null
@@ -166,7 +192,7 @@ export function fakeGradeGithub(opts: FakeGithubOptions = {}) {
       return a ?? null
     }),
   }
-  return { gh, pulls, files, runs, artifacts, fail }
+  return { gh, pulls, files, runs, artifacts, fail, branches }
 }
 
 export function world(opts: { runs?: Partial<SprintRunCtx>[]; files?: Record<number, string[]>; clock?: { now: number } } = {}) {
@@ -201,3 +227,23 @@ export const workflowPayload = (id: number, over: Record<string, unknown> = {}) 
     pull_requests: [{ number: 5 }], html_url: `https://github.com/${REPO}/actions/runs/${id}`, updated_at: "2027-01-11T14:33:00Z", ...over,
   },
 })
+
+/** Gives the ticket a counted, passing report for `headSha` (the state after a green grade run on the PR head). */
+export function passReport(w: { byCode: (code: string) => TicketRun; ticketRuns: Map<string, TicketRun> }, code: string, headSha: string, runId = 900) {
+  const t = w.ticketRuns.get(w.byCode(code).id)!
+  t.tests_result = {
+    version: 1, status: "passed", error_kind: null, block_reason: null, passed: 3, total: 3, head_sha: headSha, ticket: code,
+    run: { id: runId, attempt: 1, url: null, completed_at: "2027-01-12T09:00:00Z" }, criteria: [],
+  }
+  t.last_run_id = runId
+  t.last_run_attempt = 1
+}
+
+/** A finished, green grade run of `sha` for `ticket` at GitHub (run + artifact), as the reconcile or a late workflow_run sees it. */
+export function greenRun(w: { runs: Map<string, GradeRunInfo[]>; artifacts: Map<number, Uint8Array | null | Error> }, ticket: string, sha: string, runId: number) {
+  const base = fixture("passed.json")
+  const criteria = (base.criteria as Record<string, unknown>[]).map((c) => ({ ...c, id: String(c.id).replace("SLOT-101", ticket), suite: c.suite === "SLOT-101" ? ticket : c.suite }))
+  const report = { ...base, ticket, head_sha: sha, tested_sha: sha, suites: ["scaffold", ticket], criteria, run: { id: runId, attempt: 1 } }
+  w.runs.set(sha, [{ id: runId, attempt: 1, headSha: sha, headBranch: "x", headRepoId: REPO_ID, conclusion: "success", status: "completed", url: `https://github.com/${REPO}/actions/runs/${runId}`, completedAt: "2027-01-12T09:30:00Z" }])
+  w.artifacts.set(runId, reportZip(report))
+}

@@ -8,6 +8,9 @@ import { dashboardCopy } from "@/lib/copy"
 type Props = { searchParams: Promise<{ ticket?: string | string[] }> }
 
 /** `/app/ticket` shows the current ticket; `/app/ticket?ticket=SLOT-102` a given one of the user's sprint (unknown code -> current). */
+/** Signed-in screen, read per request (session, database): blocking is intended, so no instant-navigation validation (Next docs: authentication-with-cache-components, "Migrating an existing app"). */
+export const instant = false
+
 export default async function TicketPage({ searchParams }: Props) {
   const session = await getDashboardSession()
   const { ticket: requested } = await searchParams

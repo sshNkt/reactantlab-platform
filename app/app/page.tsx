@@ -11,6 +11,9 @@ import { ActivityFeed } from "@/components/dashboard/home/activity-feed"
 import { NextStepCard } from "@/components/dashboard/home/next-step-card"
 import { ProjectCard } from "@/components/dashboard/home/project-card"
 
+/** Signed-in screen, read per request (session, database): blocking is intended, so no instant-navigation validation (Next docs: authentication-with-cache-components, "Migrating an existing app"). */
+export const instant = false
+
 export default async function HomePage() {
   const session = await getDashboardSession()
   const run = await loadRun(session.userId, session.githubId, session.login)

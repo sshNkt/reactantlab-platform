@@ -5,6 +5,8 @@ import type {
   SprintRunCtx,
   SprintTicket,
   TicketRun,
+  LinkMode,
+  UnpassedMerge,
 } from "./types"
 
 /**
@@ -29,8 +31,8 @@ export type TicketStore = {
   recordPush(ticketRunId: string, at: string): Promise<void>
   /** open -> in_progress. */
   markInProgress(ticketRunId: string): Promise<void>
-  /** Binds the PR and its head. Only while the ticket is working and has no other PR. False = not linked. */
-  linkPr(ticketRunId: string, pr: number, headSha: string): Promise<boolean>
+  /** Binds the PR and its head. Only while the ticket is working and has no other PR, unless `mode` allows replacing: "newer" = only an older PR (lower number) is replaced, checked in the same statement; "force" = any PR (late close by a merged PR). False = not linked. */
+  linkPr(ticketRunId: string, pr: number, headSha: string, mode?: LinkMode): Promise<boolean>
   /** in_review -> in_progress (a new commit made the last report outdated). */
   demoteFromReview(ticketRunId: string): Promise<void>
   /** PR closed without merge: pr_number and head_sha cleared, status in_progress. Only if the ticket still has this PR and is not done. */
@@ -41,7 +43,7 @@ export type TicketStore = {
    */
   applyTestRun(ticketRunId: string, input: ApplyTestRunInput): Promise<ApplyTestRunOutcome>
 
-  /** status <> done -> done, merged_at. True = this call closed the ticket. */
+  /** status <> done -> done, merged_at; the remembered merged PR is cleared. True = this call closed the ticket. */
   markDone(ticketRunId: string, mergedAt: string): Promise<boolean>
   /** locked -> open, started_at. True = this call opened it. */
   openTicket(ticketRunId: string, at: string): Promise<boolean>
@@ -51,6 +53,13 @@ export type TicketStore = {
   completeSprint(sprintRunId: string, at: string): Promise<boolean>
   /** Throttle: reconciled_at = now where it is null or older than `seconds`. True = the caller may reconcile. */
   claimReconcile(sprintRunId: string, seconds: number, now: Date): Promise<boolean>
+  /**
+   * The PR was merged without a passing report: pr_number and head_sha cleared, status in_progress, and the merged PR
+   * (number and head) remembered in merged_pr_number / merged_head_sha. Only if the ticket still has this PR and is not done.
+   */
+  markMergedUnpassed(ticketRunId: string, pr: number, headSha: string): Promise<boolean>
+  /** Merged PRs that did not pass the tests (`merged_head_sha` set, ticket in work) of a sprint run. */
+  listUnpassedMerges(sprintRunId: string): Promise<UnpassedMerge[]>
   /** Insert ignoring a repeated dedupe_key. True = a row was added. */
   addActivity(activity: NewActivity): Promise<boolean>
 }

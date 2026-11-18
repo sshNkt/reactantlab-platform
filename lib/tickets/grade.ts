@@ -3,8 +3,9 @@ import { isoNow, type TicketDeps } from "./deps"
 import { isRunCounted } from "./counted"
 import { isOwnPull } from "./link"
 import { prUrl, type Loop } from "./loop"
+import { completeMerge } from "./merge"
 import { MAX_REPORT_BYTES, readReportFromZip, type ParsedReport } from "./report"
-import { WORKING_STATUSES, type ActivityKind, type CriterionResult, type TestsResult, type TicketRun } from "./types"
+import { WORKING_STATUSES, type ActivityKind, type CriterionResult, type TestsResult, type TicketRun, type UnpassedMerge } from "./types"
 
 export const GRADE_WORKFLOW_PATH = ".github/workflows/grade.yml"
 export const BLOCKED_PREFIXES = [".github/", "tests/"] as const
@@ -42,6 +43,22 @@ async function judge(deps: TicketDeps, loop: Loop, ticket: TicketRun, run: Grade
   const derived = deriveStatus(report)
   if (derived.status === "error") return { status: "error", error_kind: derived.kind, block_reason: null, report }
   return { status: derived.status, error_kind: null, block_reason: null, report }
+}
+
+
+function toResult(deps: TicketDeps, ticket: TicketRun, run: GradeRun, verdict: Verdict, counts: ReturnType<typeof summarize>): TestsResult {
+  return {
+    version: 1,
+    status: verdict.status,
+    error_kind: verdict.error_kind,
+    block_reason: verdict.block_reason,
+    passed: counts.passed,
+    total: counts.total,
+    head_sha: run.headSha,
+    ticket: ticket.code,
+    run: { id: run.id, attempt: run.attempt, url: run.url, completed_at: run.completedAt ?? isoNow(deps) },
+    criteria: counts.criteria,
+  }
 }
 
 function activityFor(result: TestsResult): { kind: ActivityKind; params: Record<string, string | number> } {
@@ -89,18 +106,7 @@ export async function processGradeRun(deps: TicketDeps, loop: Loop, initial: Tic
   const verdict = await judge(deps, loop, ticket, run, blocked)
   const counts = summarize(verdict.report)
 
-  const result: TestsResult = {
-    version: 1,
-    status: verdict.status,
-    error_kind: verdict.error_kind,
-    block_reason: verdict.block_reason,
-    passed: counts.passed,
-    total: counts.total,
-    head_sha: run.headSha,
-    ticket: ticket.code,
-    run: { id: run.id, attempt: run.attempt, url: run.url, completed_at: run.completedAt ?? isoNow(deps) },
-    criteria: counts.criteria,
-  }
+  const result = toResult(deps, ticket, run, verdict, counts)
   const nextStatus = result.status === "passed" && !result.block_reason ? "in_review" : "in_progress"
   const outcome = await deps.store.applyTestRun(ticket.id, { headSha: run.headSha, runId: run.id, attempt: run.attempt, result, nextStatus, countAttempt: !result.block_reason })
   if (outcome !== "applied") {
@@ -121,3 +127,48 @@ export async function processGradeRun(deps: TicketDeps, loop: Loop, initial: Tic
   return "counted"
 }
 
+/**
+ * A finished grade run for the head of a PR that was merged without passing tests (UnpassedMerge). Only a pass closes the
+ * ticket; anything else is left as it is. Counted only if: the ticket is still in work; the run is exactly the remembered head;
+ * GitHub says that PR is merged, from this repository, with that head (the "PR is open" rule of processGradeRun is replaced by
+ * "PR is merged"); the files of that same PR are clean (no .github/, tests/, package.json, package-lock.json); the report is
+ * valid for this run and ticket and its derived status is passed. Then the merged PR is bound again, the run is counted
+ * (attempts + 1, feed line) and the ticket is closed by the usual merge handling (done, next ticket, day, "merged").
+ */
+export async function processMergedGradeRun(deps: TicketDeps, loop: Loop, merged: UnpassedMerge, run: GradeRun): Promise<"counted" | "ignored"> {
+  const { store } = deps
+  if (run.headSha !== merged.head_sha) return "ignored"
+  const ticket = (await store.listTicketRuns(loop.run.id)).find((t) => t.id === merged.ticket_run_id)
+  if (!ticket || !WORKING_STATUSES.includes(ticket.status)) return "ignored"
+  if (isRunCounted({ id: ticket.last_run_id, attempt: ticket.last_run_attempt }, run)) return "ignored"
+
+  const pr = await deps.gh.getPull(loop.repo, merged.pr)
+  if (!pr || !pr.merged || !isOwnPull(loop, pr) || pr.headSha !== run.headSha) {
+    console.info(`[tickets] late grade run ${run.id} for ${ticket.code}: PR #${merged.pr} is not the merged PR of this head`)
+    return "ignored"
+  }
+  const files = await deps.gh.listPullFilePaths(loop.repo, merged.pr)
+  const blocked = files.truncated || files.paths.some(isBlockedPath)
+  const verdict = await judge(deps, loop, ticket, run, blocked)
+  if (verdict.status !== "passed" || verdict.block_reason) return "ignored"
+
+  if (!(await store.linkPr(ticket.id, merged.pr, run.headSha, "force"))) return "ignored"
+  const result = toResult(deps, ticket, run, verdict, summarize(verdict.report))
+  const outcome = await store.applyTestRun(ticket.id, { headSha: run.headSha, runId: run.id, attempt: run.attempt, result, nextStatus: "in_review" })
+  if (outcome !== "applied") {
+    // Not counted (an equal or newer run was counted meanwhile): the ticket does not keep the merged PR.
+    await store.unlinkPr(ticket.id, merged.pr)
+    return "ignored"
+  }
+  await store.addActivity({
+    user_id: loop.run.user_id,
+    sprint_run_id: loop.run.id,
+    ticket_run_id: ticket.id,
+    kind: "tests_result",
+    params: { ticket: ticket.code, passed: result.passed, total: result.total },
+    url: run.url ?? prUrl(loop, merged.pr),
+    dedupe_key: `tests:${run.id}:${run.attempt}`,
+  })
+  await completeMerge(deps, loop, { ...ticket, pr_number: merged.pr, head_sha: run.headSha }, pr.mergedAt)
+  return "counted"
+}

@@ -66,6 +66,10 @@ export function feedEvent(row: ActivityRow): FeedEvent | null {
       return make(ticket === null ? null : activity.testsBlocked(ticket), null)
     case "merged":
       return make(ticket === null ? null : activity.merged(ticket), null)
+    case "merged_unpassed": {
+      const pr = num(p.pr)
+      return make(pr === null ? null : activity.mergedUnpassed(pr), null)
+    }
     case "sprint_done": {
       const sprint = num(p.sprint)
       return make(sprint === null ? null : activity.sprintDone(sprint), "/app/retro")
