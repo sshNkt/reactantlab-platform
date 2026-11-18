@@ -3,7 +3,6 @@ import { isoNow, type TicketDeps } from "./deps"
 import { isRunCounted } from "./counted"
 import { isOwnPull } from "./link"
 import { prUrl, type Loop } from "./loop"
-import { completeMerge } from "./merge"
 import { MAX_REPORT_BYTES, readReportFromZip, type ParsedReport } from "./report"
 import { WORKING_STATUSES, type ActivityKind, type CriterionResult, type TestsResult, type TicketRun, type UnpassedMerge } from "./types"
 
@@ -46,7 +45,7 @@ async function judge(deps: TicketDeps, loop: Loop, ticket: TicketRun, run: Grade
 }
 
 
-function toResult(deps: TicketDeps, ticket: TicketRun, run: GradeRun, verdict: Verdict, counts: ReturnType<typeof summarize>): TestsResult {
+function toResult(deps: TicketDeps, ticket: TicketRun, pr: number, run: GradeRun, verdict: Verdict, counts: ReturnType<typeof summarize>): TestsResult {
   return {
     version: 1,
     status: verdict.status,
@@ -55,6 +54,7 @@ function toResult(deps: TicketDeps, ticket: TicketRun, run: GradeRun, verdict: V
     passed: counts.passed,
     total: counts.total,
     head_sha: run.headSha,
+    pr_number: pr,
     ticket: ticket.code,
     run: { id: run.id, attempt: run.attempt, url: run.url, completed_at: run.completedAt ?? isoNow(deps) },
     criteria: counts.criteria,
@@ -97,7 +97,8 @@ export async function processGradeRun(deps: TicketDeps, loop: Loop, initial: Tic
   }
   if (ticket.head_sha !== run.headSha) {
     // The synchronize event has not arrived yet: bind the new head first, as synchronize would.
-    if (!(await deps.store.linkPr(ticket.id, prNumber, run.headSha, "keep", pr.headRef))) return "ignored"
+    const linked = await deps.store.linkPr(ticket.id, { pr: prNumber, headSha: run.headSha, base: pr.baseRef, prBranch: pr.headRef, mode: "keep" })
+    if (!linked.linked) return "ignored"
     ticket = { ...ticket, head_sha: run.headSha }
   }
 
@@ -106,9 +107,9 @@ export async function processGradeRun(deps: TicketDeps, loop: Loop, initial: Tic
   const verdict = await judge(deps, loop, ticket, run, blocked)
   const counts = summarize(verdict.report)
 
-  const result = toResult(deps, ticket, run, verdict, counts)
+  const result = toResult(deps, ticket, prNumber, run, verdict, counts)
   const nextStatus = result.status === "passed" && !result.block_reason ? "in_review" : "in_progress"
-  const outcome = await deps.store.applyTestRun(ticket.id, { headSha: run.headSha, runId: run.id, attempt: run.attempt, result, nextStatus, countAttempt: !result.block_reason })
+  const outcome = await deps.store.applyTestRun(ticket.id, { pr: prNumber, headSha: run.headSha, runId: run.id, attempt: run.attempt, result, nextStatus, countAttempt: !result.block_reason })
   if (outcome !== "applied") {
     console.info(`[tickets] grade run ${run.id}/${run.attempt} for ${ticket.code}: ${outcome}`)
     return "ignored"
@@ -132,8 +133,8 @@ export async function processGradeRun(deps: TicketDeps, loop: Loop, initial: Tic
  * ticket; anything else is left as it is. Counted only if: the ticket is still in work; the run is exactly the remembered head;
  * GitHub says that PR is merged, from this repository, with that head (the "PR is open" rule of processGradeRun is replaced by
  * "PR is merged"); the files of that same PR are clean (no .github/, tests/, package.json, package-lock.json); the report is
- * valid for this run and ticket and its derived status is passed. Then the merged PR is bound again, the run is counted
- * (attempts + 1, feed line) and the ticket is closed by the usual merge handling (done, next ticket, day, "merged").
+ * valid for this run and ticket and its derived status is passed. Then one database call (`ticket_apply_merged_run`) counts the run
+ * (attempts + 1, feed line) and closes the ticket (done, next ticket, day, "merged") in a single transaction.
  */
 export async function processMergedGradeRun(deps: TicketDeps, loop: Loop, merged: UnpassedMerge, run: GradeRun): Promise<"counted" | "ignored"> {
   const { store } = deps
@@ -154,26 +155,23 @@ export async function processMergedGradeRun(deps: TicketDeps, loop: Loop, merged
   const verdict = await judge(deps, loop, ticket, run, blocked)
   if (verdict.status !== "passed" || verdict.block_reason) return "ignored"
 
-  const previous = { pr: ticket.pr_number, head: ticket.head_sha, branch: ticket.pr_branch }
-  if (!(await store.linkPr(ticket.id, merged.pr, run.headSha, "force", pr.headRef))) return "ignored"
-  const result = toResult(deps, ticket, run, verdict, summarize(verdict.report))
-  const outcome = await store.applyTestRun(ticket.id, { headSha: run.headSha, runId: run.id, attempt: run.attempt, result, nextStatus: "in_review" })
-  if (outcome !== "applied") {
-    // Not counted (an equal or newer run was counted meanwhile): the ticket does not keep the merged PR. A PR it had before
-    // (a newer one, linked after the merge) is restored; otherwise the ticket is unlinked again.
-    if (previous.pr !== null && previous.head !== null) await store.linkPr(ticket.id, previous.pr, previous.head, "force", previous.branch)
-    else await store.unlinkPr(ticket.id, merged.pr)
+  const result = toResult(deps, ticket, merged.pr, run, verdict, summarize(verdict.report))
+  // One transaction in the database: the conditions (still this merged PR and head remembered, no new PR linked, the run is newer)
+  // are checked at the moment of the write; the result is counted, the ticket is closed and the sprint settled together.
+  const outcome = await store.applyMergedRun(ticket.id, {
+    pr: merged.pr,
+    headSha: run.headSha,
+    prBranch: pr.headRef,
+    runId: run.id,
+    attempt: run.attempt,
+    result,
+    mergedAt: pr.mergedAt ?? isoNow(deps),
+    repoUrl: loop.repoUrl,
+    testsUrl: run.url ?? prUrl(loop, merged.pr),
+  })
+  if (outcome !== "done") {
+    console.info(`[tickets] late grade run ${run.id}/${run.attempt} for ${ticket.code}: ${outcome}`)
     return "ignored"
   }
-  await store.addActivity({
-    user_id: loop.run.user_id,
-    sprint_run_id: loop.run.id,
-    ticket_run_id: ticket.id,
-    kind: "tests_result",
-    params: { ticket: ticket.code, passed: result.passed, total: result.total },
-    url: run.url ?? prUrl(loop, merged.pr),
-    dedupe_key: `tests:${run.id}:${run.attempt}`,
-  })
-  await completeMerge(deps, loop, { ...ticket, pr_number: merged.pr, head_sha: run.headSha }, pr.mergedAt)
   return "counted"
 }

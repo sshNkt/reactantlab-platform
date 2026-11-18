@@ -1,9 +1,10 @@
 import { errorText, type TicketDeps } from "./deps"
+import { DEFAULT_BRANCH } from "./github"
 import { byCode, prUrl, type Loop } from "./loop"
 import { ticketCodeFromBranch, ticketCodeFromTitle } from "./branch"
 import { WORKING_STATUSES, type TicketRun } from "./types"
 
-export type PullRef = { number: number; title: string; headRef: string; headSha: string; headRepoId: number | null }
+export type PullRef = { number: number; title: string; headRef: string; headSha: string; baseRef: string; headRepoId: number | null }
 
 /** Only PRs whose head branch is in the user's own repository count; PRs from forks of the public repository never do. */
 export const isOwnPull = (loop: Loop, pr: { headRepoId: number | null }) => pr.headRepoId !== null && pr.headRepoId === loop.run.repo_id
@@ -76,16 +77,16 @@ export async function linkPullRequest(deps: TicketDeps, loop: Loop, pr: PullRef,
     return null
   }
 
-  const headChanged = ticket.head_sha !== null && ticket.head_sha !== pr.headSha
   // opened / reopened (announce): the newest open PR of the ticket takes over from an older one; a synchronize of the old PR, or a reopened older one, does not.
-  if (!(await store.linkPr(ticket.id, pr.number, pr.headSha, announce ? "newer" : "keep", pr.headRef))) {
-    console.info(`[tickets] pr #${pr.number}: ${ticket.code} has another PR`)
+  // One transaction in the database: the conditions (ticket in work, base is main, no other PR) are checked at the moment of the write;
+  // open -> in_progress and in_review -> in_progress after a new head are part of it.
+  const outcome = await store.linkPr(ticket.id, { pr: pr.number, headSha: pr.headSha, base: pr.baseRef, prBranch: pr.headRef, mode: announce ? "newer" : "keep" })
+  if (!outcome.linked) {
+    console.info(`[tickets] pr #${pr.number}: not linked to ${ticket.code} (another PR, base is not ${DEFAULT_BRANCH}, or the ticket left the work)`)
     return null
   }
   // Why this ticket (branch, title, only-open): no payload, only the PR number, the ticket code and the rule.
   if (reason) console.info(`[tickets] linked PR #${pr.number} to ${ticket.code} by ${reason}`)
-  await store.markInProgress(ticket.id)
-  if (headChanged && ticket.status === "in_review") await store.demoteFromReview(ticket.id)
 
   if (announce) {
     await store.addActivity({

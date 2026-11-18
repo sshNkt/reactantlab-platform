@@ -8,6 +8,8 @@ export type PullInfo = {
   title: string
   headRef: string
   headSha: string
+  /** Base branch of the PR (`base.ref`); only a PR into `main` is linked to a ticket. */
+  baseRef: string
   /** Id of the repository the head branch lives in; null if it was deleted. Differs from the base repository for fork PRs. */
   headRepoId: number | null
 }

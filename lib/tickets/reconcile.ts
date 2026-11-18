@@ -25,6 +25,10 @@ export type ReconcileResult = { ran: boolean }
 /** Tickets that make GitHub state worth re-reading: every ticket in work (open, in progress, in review); done and locked ones are not. */
 const needsCheck = (t: TicketRun) => WORKING_STATUSES.includes(t.status)
 
+/** A sprint that is not settled: all tickets done (but not completed), or a locked ticket with everything before it done (nothing opened it). */
+const needsSettle = (tickets: TicketRun[]) =>
+  tickets.length > 0 && (tickets.every((t) => t.status === "done") || tickets.some((t) => t.status === "locked" && tickets.every((o) => o.position >= t.position || o.status === "done")))
+
 /**
  * Safety net for lost and late webhooks, called when Home, Board or Ticket is opened (wired in part C).
  * Throttled atomically (claimReconcile), then for the active sprint run:
@@ -40,10 +44,19 @@ export async function reconcile(deps: TicketDeps, userId: string): Promise<Recon
   try {
     const run = await deps.store.findActiveSprintRunForUser(userId)
     if (!run) return { ran: false }
-    const loop = await loadLoop(deps, run)
-    if (!loop || !loop.tickets.some(needsCheck)) return { ran: false }
+    const first = await loadLoop(deps, run)
+    if (!first || !(first.tickets.some(needsCheck) || needsSettle(first.tickets))) return { ran: false }
     if (!(await deps.store.claimReconcile(run.id, RECONCILE_THROTTLE_SECONDS, nowOf(deps)))) return { ran: false }
 
+    // A ticket that is done while the next one is still locked (a state left by older code, or a lost call) is settled first
+    // (`sprint_settle`, idempotent); the steps below then see the opened ticket.
+    let loop = first
+    if (needsSettle(first.tickets)) {
+      await step("settle sprint", async () => {
+        await deps.store.settleSprint(run.id)
+        loop = { ...first, tickets: await deps.store.listTicketRuns(run.id) }
+      })
+    }
     await step("branches", () => reconcileBranches(deps, loop))
     await reconcilePulls(deps, loop)
     await step("merged without passing", () => reconcileUnpassedMerges(deps, loop))

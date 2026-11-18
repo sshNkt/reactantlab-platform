@@ -1,13 +1,11 @@
 import "server-only"
 import { createAdminClient } from "@/lib/supabase/admin"
-import { isRunCounted } from "./counted"
 import type { TicketStore } from "./store"
-import { WORKING_STATUSES, type SprintRunCtx, type TicketRun, type TicketStatus } from "./types"
+import type { ApplyTestRunOutcome, MergeTicketOutcome, MergedRunOutcome, SprintRunCtx, TicketRun } from "./types"
 
 const UNIQUE_VIOLATION = "23505"
 // Values inside .or(...) are double-quoted: PostgREST reserved characters (":" "," "(" ")" ".") need it,
 // https://docs.postgrest.org/en/stable/references/api/tables_views.html#reserved-characters
-const MAX_ATTEMPT_RETRIES = 4
 
 type Db = ReturnType<typeof createAdminClient>
 
@@ -73,6 +71,20 @@ export function createSupabaseTicketStore(db: Db = createAdminClient()): TicketS
     return (data?.length ?? 0) > 0
   }
 
+  /** Calls a transition function (https://supabase.com/docs/reference/javascript/rpc); every one returns a jsonb object. */
+  async function rpc(name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const { data, error } = await db.rpc(name, args)
+    if (error) fail(`rpc ${name}`, error)
+    if (typeof data !== "object" || data === null || Array.isArray(data)) fail(`rpc ${name}`, { message: "unexpected result" })
+    return data as Record<string, unknown>
+  }
+  const oneOf = <T extends string>(name: string, value: unknown, allowed: readonly T[]): T => {
+    if (typeof value === "string" && (allowed as readonly string[]).includes(value)) return value as T
+    return fail(`rpc ${name}`, { message: "unexpected outcome" })
+  }
+
+  const bool = (name: string, value: unknown): boolean => (typeof value === "boolean" ? value : fail(`rpc ${name}`, { message: "unexpected outcome" }))
+
   return {
     async findActiveSprintRun(repoId) {
       const { data, error } = await db.from("sprint_runs").select(RUN_COLUMNS).eq("repo_id", repoId).is("completed_at", null)
@@ -121,97 +133,64 @@ export function createSupabaseTicketStore(db: Db = createAdminClient()): TicketS
       const { error } = await db.from("ticket_runs").update({ status: "in_progress" }).eq("id", id).eq("status", "open")
       if (error) fail("ticket_runs status", error)
     },
-    async linkPr(id, pr, headSha, mode = "keep", prBranch = null) {
-      // A new PR (keep / newer) makes the remembered merged one history: its report is no longer the one shown.
-      // force (late close by the merged PR itself) leaves it; markDone clears it.
-      let update = db
-        .from("ticket_runs")
-        .update(
-          mode === "force"
-            ? { pr_number: pr, head_sha: headSha, pr_branch: prBranch }
-            : { pr_number: pr, head_sha: headSha, pr_branch: prBranch, merged_head_sha: null, merged_pr_number: null },
-        )
-        .eq("id", id)
-        .in("status", [...WORKING_STATUSES])
-      // keep: no other PR. newer: no PR, or an older one (lower number) - the condition is part of the statement, so two
-      // parallel `opened` events cannot let the older PR overwrite the newer one. force: any.
-      if (mode === "keep") update = update.or(`pr_number.is.null,pr_number.eq."${pr}"`)
-      else if (mode === "newer") update = update.or(`pr_number.is.null,pr_number.lte."${pr}"`)
-      const { data, error } = await update.select("id")
-      return changed(data, error, "ticket_runs link")
-    },
-    async demoteFromReview(id) {
-      const { error } = await db.from("ticket_runs").update({ status: "in_progress" }).eq("id", id).eq("status", "in_review")
-      if (error) fail("ticket_runs status", error)
+    async linkPr(id, input) {
+      const out = await rpc("ticket_link_pr", {
+        p_ticket_run_id: id,
+        p_pr: input.pr,
+        p_head_sha: input.headSha,
+        p_base: input.base,
+        p_pr_branch: input.prBranch,
+        p_mode: input.mode ?? "keep",
+      })
+      const previous = out.previous_pr
+      if (previous !== null && typeof previous !== "number") fail("rpc ticket_link_pr", { message: "unexpected outcome" })
+      return { linked: bool("ticket_link_pr", out.linked), previous_pr: previous, head_changed: bool("ticket_link_pr", out.head_changed) }
     },
     async unlinkPr(id, pr) {
-      const { data, error } = await db
-        .from("ticket_runs")
-        .update({ pr_number: null, head_sha: null, pr_branch: null, status: "in_progress" })
-        .eq("id", id)
-        .eq("pr_number", pr)
-        .neq("status", "done")
-        .select("id")
-      return changed(data, error, "ticket_runs unlink")
-    },
-    async markMergedUnpassed(id, pr, headSha) {
-      const { data, error } = await db
-        .from("ticket_runs")
-        .update({ pr_number: null, head_sha: null, pr_branch: null, status: "in_progress", merged_head_sha: headSha, merged_pr_number: pr })
-        .eq("id", id)
-        .eq("pr_number", pr)
-        .neq("status", "done")
-        // never replace the record of a newer merged PR with an older one
-        .or(`merged_pr_number.is.null,merged_pr_number.lte."${pr}"`)
-        .select("id")
-      return changed(data, error, "ticket_runs merged unpassed")
+      return bool("ticket_unlink_pr", (await rpc("ticket_unlink_pr", { p_ticket_run_id: id, p_pr: pr })).unlinked)
     },
     async applyTestRun(id, input) {
-      // attempts + 1 cannot be written as an increment through PostgREST: compare-and-set on the value that was read.
-      for (let i = 0; i < MAX_ATTEMPT_RETRIES; i++) {
-        const { data: row, error } = await db.from("ticket_runs").select("attempts, head_sha, status, last_run_id, last_run_attempt").eq("id", id).maybeSingle()
-        if (error) fail("ticket_runs select", error)
-        if (!row || row.head_sha !== input.headSha || !WORKING_STATUSES.includes(row.status as TicketStatus)) return "stale"
-        const last = { id: row.last_run_id === null ? null : Number(row.last_run_id), attempt: row.last_run_attempt as number | null }
-        if (isRunCounted(last, { id: input.runId, attempt: input.attempt })) return "duplicate"
-        // Compare-and-set on everything that was read: attempts, and the last counted run (a blocked run does not change
-        // attempts, so without the last_run_* check an older run could overwrite a newer last_run_id).
-        let update = db
-          .from("ticket_runs")
-          .update({
-            tests_result: input.result,
-            attempts: (row.attempts as number) + (input.countAttempt === false ? 0 : 1),
-            last_run_id: input.runId,
-            last_run_attempt: input.attempt,
-            status: input.nextStatus,
-          })
-          .eq("id", id)
-          .eq("attempts", row.attempts)
-          .eq("head_sha", input.headSha)
-          .in("status", [...WORKING_STATUSES])
-        update = row.last_run_id === null ? update.is("last_run_id", null) : update.eq("last_run_id", row.last_run_id)
-        update = row.last_run_attempt === null ? update.is("last_run_attempt", null) : update.eq("last_run_attempt", row.last_run_attempt)
-        const { data, error: updateError } = await update.select("id")
-        if (changed(data, updateError, "ticket_runs test run")) return "applied"
-      }
-      throw new Error("ticket_runs test run: too much contention")
+      const out = await rpc("ticket_apply_run", {
+        p_ticket_run_id: id,
+        p_pr: input.pr,
+        p_head_sha: input.headSha,
+        p_run_id: input.runId,
+        p_attempt: input.attempt,
+        p_result: input.result,
+        p_status: input.nextStatus,
+        p_block: input.countAttempt === false,
+      })
+      return oneOf<ApplyTestRunOutcome>("ticket_apply_run", out.outcome, ["applied", "duplicate", "stale"])
     },
-
-    async markDone(id, mergedAt) {
-      const { data, error } = await db.from("ticket_runs").update({ status: "done", merged_at: mergedAt, merged_head_sha: null, merged_pr_number: null }).eq("id", id).neq("status", "done").select("id")
-      return changed(data, error, "ticket_runs done")
+    async mergeTicket(id, input) {
+      const out = await rpc("ticket_merge", {
+        p_ticket_run_id: id,
+        p_pr: input.pr,
+        p_head_sha: input.headSha,
+        p_merged_at: input.mergedAt,
+        p_repo_url: input.repoUrl,
+      })
+      const result = oneOf("ticket_merge", out.result, ["done", "already_done", "unpassed", "locked", "not_found"] as const)
+      return (result === "locked" || result === "not_found" ? "ignored" : result) satisfies MergeTicketOutcome
     },
-    async openTicket(id, at) {
-      const { data, error } = await db.from("ticket_runs").update({ status: "open", started_at: at }).eq("id", id).eq("status", "locked").select("id")
-      return changed(data, error, "ticket_runs open")
+    async applyMergedRun(id, input) {
+      const out = await rpc("ticket_apply_merged_run", {
+        p_ticket_run_id: id,
+        p_pr: input.pr,
+        p_head_sha: input.headSha,
+        p_pr_branch: input.prBranch,
+        p_run_id: input.runId,
+        p_attempt: input.attempt,
+        p_result: input.result,
+        p_merged_at: input.mergedAt,
+        p_repo_url: input.repoUrl,
+        p_tests_url: input.testsUrl,
+      })
+      return oneOf<MergedRunOutcome>("ticket_apply_merged_run", out.outcome, ["done", "stale", "duplicate"])
     },
-    async raiseDay(sprintRunId, day) {
-      const { error } = await db.from("sprint_runs").update({ current_day: day }).eq("id", sprintRunId).lt("current_day", day)
-      if (error) fail("sprint_runs day", error)
-    },
-    async completeSprint(sprintRunId, at) {
-      const { data, error } = await db.from("sprint_runs").update({ completed_at: at }).eq("id", sprintRunId).is("completed_at", null).select("id")
-      return changed(data, error, "sprint_runs complete")
+    async settleSprint(sprintRunId) {
+      const out = await rpc("sprint_settle", { p_sprint_run_id: sprintRunId })
+      return { opened: bool("sprint_settle", out.opened), completed: bool("sprint_settle", out.completed) }
     },
     async claimReconcile(sprintRunId, seconds, now) {
       const before = new Date(now.getTime() - seconds * 1000).toISOString()

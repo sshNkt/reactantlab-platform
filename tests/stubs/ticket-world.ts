@@ -7,14 +7,14 @@ import type { TicketDeps } from "@/lib/tickets/deps"
 import type { GradeGithub, GradeRunInfo, PullInfo } from "@/lib/tickets/github"
 import { ensureTicketRuns } from "@/lib/tickets/start"
 import type { TicketStore } from "@/lib/tickets/store"
-import { WORKING_STATUSES, type NewActivity, type SprintRunCtx, type SprintTicket, type TicketRun } from "@/lib/tickets/types"
+import { WORKING_STATUSES, type LinkPrInput, type LinkPrOutcome, type NewActivity, type SprintRunCtx, type SprintTicket, type TicketRun } from "@/lib/tickets/types"
 
 export const REPO_ID = 900
 export const REPO = "org/slotly-octo"
 export const HEAD = "77e6186a1b2c3d4e5f60718293a4b5c6d7e8f901"
 
 /** In-memory model of the ticket tables. Each method body is synchronous, so it is atomic like one SQL statement. */
-export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[] } = {}) {
+export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[]; now?: () => Date } = {}) {
   const sprintRuns = new Map<string, SprintRunCtx>()
   const ticketRuns = new Map<string, TicketRun>()
   const activity: (NewActivity & { id: number })[] = []
@@ -31,6 +31,68 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[] } = {})
   const codeOf = (ticketId: string) => Object.values(sprintTickets).flat().find((t) => t.id === ticketId)!
   const sorted = (runId: string) => [...ticketRuns.values()].filter((t) => t.sprint_run_id === runId).sort((a, b) => a.position - b.position)
   const active = (list: SprintRunCtx[]) => list.filter((r) => r.completed_at === null).sort((a, b) => a.sprint_position - b.sprint_position)[0] ?? null
+
+  const nowIso = () => (opts.now?.() ?? new Date()).toISOString()
+  /** Same as `insert ... on conflict (user_id, dedupe_key) do nothing`. */
+  const activityRow = (a: NewActivity): boolean => {
+    if (activity.some((x) => x.user_id === a.user_id && x.dedupe_key === a.dedupe_key)) return false
+    activity.push({ ...a, id: ++seq })
+    return true
+  }
+  /** sprint_settle: next ticket opens, day raised (never lowered), sprint completed once. */
+  const settle = (runId: string): { opened: boolean; completed: boolean } => {
+    const list = sorted(runId)
+    const run = sprintRuns.get(runId)
+    if (!run || list.length === 0) return { opened: false, completed: false }
+    const next = list.find((t) => t.status === "locked")
+    let opened = false
+    if (next && list.filter((t) => t.position < next.position).every((t) => t.status === "done")) {
+      next.status = "open"
+      next.started_at = nowIso()
+      opened = true
+    }
+    const done = list.filter((t) => t.status === "done").length
+    run.current_day = Math.max(run.current_day, Math.min(1 + done, list.length))
+    let completed = false
+    if (done === list.length) {
+      if (run.completed_at === null) {
+        run.completed_at = nowIso()
+        completed = true
+      }
+      activityRow({ user_id: run.user_id, sprint_run_id: run.id, ticket_run_id: null, kind: "sprint_done", params: { sprint: run.sprint_position }, url: null, dedupe_key: `sprint_done:${run.id}` })
+    }
+    return { opened, completed }
+  }
+  /** _ticket_close_locked. */
+  const close = (t: TicketRun, pr: number, headSha: string, prBranch: string | null, mergedAt: string, repoUrl: string) => {
+    t.status = "done"
+    t.merged_at = mergedAt
+    t.pr_number = pr
+    t.head_sha = headSha
+    t.pr_branch = prBranch ?? t.pr_branch
+    t.merged_head_sha = null
+    t.merged_pr_number = null
+    activityRow({ user_id: t.user_id, sprint_run_id: t.sprint_run_id, ticket_run_id: t.id, kind: "merged", params: { ticket: t.code }, url: `${repoUrl}/pull/${pr}`, dedupe_key: `merged:${t.code}` })
+    settle(t.sprint_run_id)
+  }
+  /** ticket_link_pr. */
+  const link = (id: string, input: LinkPrInput): LinkPrOutcome => {
+    const mode = input.mode ?? "keep"
+    const t = ticketRuns.get(id)
+    const refused = { linked: false, previous_pr: t?.pr_number ?? null, head_changed: false }
+    if (!t || !WORKING_STATUSES.includes(t.status) || input.base !== "main") return refused
+    if (t.pr_number !== null && t.pr_number !== input.pr && (mode === "keep" || t.pr_number > input.pr)) return refused
+    const headChanged = t.head_sha !== null && t.head_sha !== input.headSha
+    const previous = t.pr_number
+    if (t.status === "in_review" && (headChanged || previous !== input.pr)) t.status = "in_progress"
+    if (t.status === "open") t.status = "in_progress"
+    t.pr_number = input.pr
+    t.head_sha = input.headSha
+    t.pr_branch = input.prBranch
+    t.merged_head_sha = null
+    t.merged_pr_number = null
+    return { linked: true, previous_pr: previous, head_changed: headChanged }
+  }
 
   const store: TicketStore = {
     findActiveSprintRun: async (repoId) => active([...sprintRuns.values()].filter((r) => r.repo_id === repoId)),
@@ -69,22 +131,7 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[] } = {})
       const t = ticketRuns.get(id)
       if (t) t.branch = branch
     },
-    linkPr: async (id, pr, headSha, mode = "keep", prBranch = null) => {
-      const t = ticketRuns.get(id)
-      if (!t || !WORKING_STATUSES.includes(t.status) || (t.pr_number !== null && t.pr_number !== pr && (mode === "keep" || (mode === "newer" && t.pr_number > pr)))) return false
-      t.pr_number = pr
-      t.head_sha = headSha
-      t.pr_branch = prBranch
-      if (mode !== "force") {
-        t.merged_head_sha = null
-        t.merged_pr_number = null
-      }
-      return true
-    },
-    demoteFromReview: async (id) => {
-      const t = ticketRuns.get(id)
-      if (t?.status === "in_review") t.status = "in_progress"
-    },
+    linkPr: async (id, input) => link(id, input),
     unlinkPr: async (id, pr) => {
       const t = ticketRuns.get(id)
       if (!t || t.pr_number !== pr || t.status === "done") return false
@@ -94,55 +141,59 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[] } = {})
       t.status = "in_progress"
       return true
     },
-    markMergedUnpassed: async (id, pr, headSha) => {
-      const t = ticketRuns.get(id)
-      if (!t || t.pr_number !== pr || t.status === "done") return false
-      if (t.merged_pr_number !== null && t.merged_pr_number > pr) return false
-      t.pr_number = null
-      t.head_sha = null
-      t.pr_branch = null
-      t.status = "in_progress"
-      t.merged_head_sha = headSha
-      t.merged_pr_number = pr
-      return true
-    },
     applyTestRun: async (id, input) => {
       const t = ticketRuns.get(id)
-      if (!t || t.head_sha !== input.headSha || !WORKING_STATUSES.includes(t.status)) return "stale"
+      if (!t || !WORKING_STATUSES.includes(t.status) || t.pr_number !== input.pr || t.head_sha !== input.headSha) return "stale"
       if (isRunCounted({ id: t.last_run_id, attempt: t.last_run_attempt }, { id: input.runId, attempt: input.attempt })) return "duplicate"
-      t.tests_result = input.result
+      t.tests_result = { ...input.result, pr_number: input.pr, head_sha: input.headSha }
       if (input.countAttempt !== false) t.attempts += 1
       t.last_run_id = input.runId
       t.last_run_attempt = input.attempt
       t.status = input.nextStatus
       return "applied"
     },
-    markDone: async (id, mergedAt) => {
+    mergeTicket: async (id, input) => {
       const t = ticketRuns.get(id)
-      if (!t || t.status === "done") return false
-      t.status = "done"
-      t.merged_at = mergedAt
-      t.merged_head_sha = null
-      t.merged_pr_number = null
-      return true
+      if (!t) return "ignored"
+      if (t.status === "done") {
+        settle(t.sprint_run_id)
+        return "already_done"
+      }
+      if (t.status === "locked") return "ignored"
+      const r = t.tests_result
+      const passed = r !== null && r.status === "passed" && !r.block_reason && r.pr_number === input.pr && r.head_sha === input.headSha && (t.pr_number === input.pr || t.merged_pr_number === input.pr)
+      if (passed) {
+        close(t, input.pr, input.headSha, null, input.mergedAt, input.repoUrl)
+        return "done"
+      }
+      activityRow({ user_id: t.user_id, sprint_run_id: t.sprint_run_id, ticket_run_id: t.id, kind: "merged_unpassed", params: { pr: input.pr, ticket: t.code, head_sha: input.headSha }, url: `${input.repoUrl}/pull/${input.pr}`, dedupe_key: `merged_unpassed:${input.pr}` })
+      if (t.pr_number === input.pr) {
+        const remember = t.merged_pr_number === null || t.merged_pr_number <= input.pr
+        t.pr_number = null
+        t.head_sha = null
+        t.pr_branch = null
+        t.status = "in_progress"
+        if (remember) {
+          t.merged_pr_number = input.pr
+          t.merged_head_sha = input.headSha
+        }
+      }
+      return "unpassed"
     },
-    openTicket: async (id, at) => {
+    applyMergedRun: async (id, input) => {
       const t = ticketRuns.get(id)
-      if (!t || t.status !== "locked") return false
-      t.status = "open"
-      t.started_at = at
-      return true
+      if (!t || !WORKING_STATUSES.includes(t.status) || t.merged_pr_number !== input.pr || t.merged_head_sha !== input.headSha || t.pr_number !== null) return "stale"
+      if (input.result.status !== "passed" || input.result.block_reason) return "stale"
+      if (isRunCounted({ id: t.last_run_id, attempt: t.last_run_attempt }, { id: input.runId, attempt: input.attempt })) return "duplicate"
+      t.tests_result = { ...input.result, pr_number: input.pr, head_sha: input.headSha }
+      t.attempts += 1
+      t.last_run_id = input.runId
+      t.last_run_attempt = input.attempt
+      activityRow({ user_id: t.user_id, sprint_run_id: t.sprint_run_id, ticket_run_id: t.id, kind: "tests_result", params: { ticket: t.code, passed: input.result.passed, total: input.result.total }, url: input.testsUrl, dedupe_key: `tests:${input.runId}:${input.attempt}` })
+      close(t, input.pr, input.headSha, input.prBranch, input.mergedAt, input.repoUrl)
+      return "done"
     },
-    raiseDay: async (id, day) => {
-      const r = sprintRuns.get(id)
-      if (r && r.current_day < day) r.current_day = day
-    },
-    completeSprint: async (id, at) => {
-      const r = sprintRuns.get(id)
-      if (!r || r.completed_at !== null) return false
-      r.completed_at = at
-      return true
-    },
+    settleSprint: async (runId) => settle(runId),
     claimReconcile: async (id, seconds, now) => {
       const last = reconciledAt.get(id)
       if (last !== undefined && last >= now.getTime() - seconds * 1000) return false
@@ -154,11 +205,7 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[] } = {})
       sorted(runId)
         .filter((t) => t.merged_head_sha !== null && t.merged_pr_number !== null)
         .map((t) => ({ ticket_run_id: t.id, pr: t.merged_pr_number as number, head_sha: t.merged_head_sha as string })),
-    addActivity: async (a) => {
-      if (activity.some((x) => x.user_id === a.user_id && x.dedupe_key === a.dedupe_key)) return false
-      activity.push({ ...a, id: ++seq })
-      return true
-    },
+    addActivity: async (a) => activityRow(a),
   }
   return { store, sprintRuns, ticketRuns, activity, byCode: (code: string, runId = "sr1") => sorted(runId).find((t) => t.code === code)! }
 }
@@ -206,15 +253,15 @@ export function fakeGradeGithub(opts: FakeGithubOptions = {}) {
 }
 
 export function world(opts: { runs?: Partial<SprintRunCtx>[]; files?: Record<number, string[]>; clock?: { now: number } } = {}) {
-  const mem = memoryTicketStore({ runs: opts.runs })
-  const g = fakeGradeGithub({ files: opts.files })
   const clock = opts.clock ?? { now: Date.parse("2027-01-11T14:00:00Z") }
+  const mem = memoryTicketStore({ runs: opts.runs, now: () => new Date(clock.now) })
+  const g = fakeGradeGithub({ files: opts.files })
   const deps: TicketDeps = { store: mem.store, gh: g.gh, now: () => new Date(clock.now) }
   return { ...mem, ...g, deps, clock, start: () => ensureTicketRuns(deps, "sr1") }
 }
 
 export const openPull = (number: number, over: Partial<PullInfo> = {}): PullInfo => ({
-  number, state: "open", merged: false, mergedAt: null, title: "Work", headRef: "slot-101-fix", headSha: HEAD, headRepoId: REPO_ID, ...over,
+  number, state: "open", merged: false, mergedAt: null, title: "Work", headRef: "slot-101-fix", headSha: HEAD, baseRef: "main", headRepoId: REPO_ID, ...over,
 })
 /** The report of the fixture, as written by the run (id, attempt). */
 export const withRun = (report: Record<string, unknown>, id: number, attempt = 1) => ({ ...report, run: { id, attempt } })
@@ -228,7 +275,7 @@ export const pushPayload = (ref: string, extra: Record<string, unknown> = {}) =>
   ref: `refs/heads/${ref}`, repository, deleted: false, commits: [{ id: "c1" }], head_commit: { timestamp: "2027-01-11T14:05:00Z" }, ...extra,
 })
 export const pullPayload = (number: number, headRef: string, sha = HEAD, title = "Work", extra: Record<string, unknown> = {}) => ({
-  repository, pull_request: { number, title, head: { ref: headRef, sha, repo: { id: REPO_ID } }, ...extra },
+  repository, pull_request: { number, title, head: { ref: headRef, sha, repo: { id: REPO_ID } }, base: { ref: "main" }, ...extra },
 })
 export const workflowPayload = (id: number, over: Record<string, unknown> = {}) => ({
   repository,
@@ -239,10 +286,10 @@ export const workflowPayload = (id: number, over: Record<string, unknown> = {}) 
 })
 
 /** Gives the ticket a counted, passing report for `headSha` (the state after a green grade run on the PR head). */
-export function passReport(w: { byCode: (code: string) => TicketRun; ticketRuns: Map<string, TicketRun> }, code: string, headSha: string, runId = 900) {
+export function passReport(w: { byCode: (code: string) => TicketRun; ticketRuns: Map<string, TicketRun> }, code: string, headSha: string, runId = 900, pr?: number) {
   const t = w.ticketRuns.get(w.byCode(code).id)!
   t.tests_result = {
-    version: 1, status: "passed", error_kind: null, block_reason: null, passed: 3, total: 3, head_sha: headSha, ticket: code,
+    version: 1, status: "passed", error_kind: null, block_reason: null, passed: 3, total: 3, head_sha: headSha, pr_number: pr ?? t.pr_number ?? t.merged_pr_number ?? 0, ticket: code,
     run: { id: runId, attempt: 1, url: null, completed_at: "2027-01-12T09:00:00Z" }, criteria: [],
   }
   t.last_run_id = runId

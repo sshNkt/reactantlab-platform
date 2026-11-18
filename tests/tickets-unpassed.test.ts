@@ -354,7 +354,7 @@ describe("second live run fixes", () => {
     expect(testsStateOf(stale)).toBe("running")
   })
 
-  it("the PR block branch is the head branch of the PR: written on link, rebind and force, cleared on unlink and merge without pass", async () => {
+  it("the PR block branch is the head branch of the PR: written on link and rebind, cleared on unlink and merge without pass", async () => {
     const w = await withPr()
     expect(w.byCode("SLOT-101").pr_branch).toBe("slot-101-services-page")
     await ev(w, "pull_request", "opened", pullPayload(2, "slot-101-services-page-2", "s2"))

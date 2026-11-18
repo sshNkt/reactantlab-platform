@@ -42,12 +42,16 @@ describe("reconcile: throttle and scope", () => {
     expect(w.byCode("SLOT-101")).toMatchObject({ status: "open", pr_number: null })
   })
 
-  it("does not ask GitHub when no ticket is in work (all done)", async () => {
+  it("does not ask GitHub when no ticket is in work (all done); it only settles the sprint", async () => {
     const w = world()
     await w.start()
     for (const code of ["SLOT-101", "SLOT-102", "SLOT-103"]) w.ticketRuns.get(w.byCode(code).id)!.status = "done"
-    expect(await reconcile(w.deps, "u1")).toEqual({ ran: false })
+    expect(await reconcile(w.deps, "u1")).toEqual({ ran: true })
     expect(w.gh.listRecentPulls).not.toHaveBeenCalled()
+    expect(w.gh.getPull).not.toHaveBeenCalled()
+    expect(w.sprintRuns.get("sr1")!.completed_at).not.toBeNull()
+    // settled: nothing left to do, the sprint is completed and no longer active
+    expect(await reconcile(w.deps, "u1")).toEqual({ ran: false })
   })
 
   it("does nothing for a user without a run", async () => {

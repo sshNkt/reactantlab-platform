@@ -6,7 +6,7 @@ const crit = (id: string, status: "passed" | "failed" | "skipped", expected: str
   id, suite: id.split("/")[0], kind: "api" as const, title: id, status, expected, got,
 })
 const report = (over: Partial<TestsResult> = {}): TestsResult => ({
-  version: 1, status: "failed", error_kind: null, block_reason: null, passed: 1, total: 2, head_sha: "h1", ticket: "SLOT-102",
+  version: 1, status: "failed", error_kind: null, block_reason: null, passed: 1, total: 2, head_sha: "h1", pr_number: 5, ticket: "SLOT-102",
   run: { id: 1, attempt: 1, url: "https://github.com/o/r/actions/runs/1", completed_at: "2027-01-12T14:32:00Z" },
   criteria: [crit("SLOT-102/API/AC1", "passed"), crit("SLOT-102/API/AC2", "failed", "200 []", "500")], ...over,
 })

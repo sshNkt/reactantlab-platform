@@ -75,6 +75,12 @@ export type TestsResult = {
   passed: number
   total: number
   head_sha: string
+  /**
+   * The PR this report belongs to. Written by `ticket_apply_run` / `ticket_apply_merged_run` from their arguments. Reports counted
+   * before the column existed may lack it (the migration fills in what it can): such a report never closes a ticket, because
+   * `ticket_merge` needs the number to match. Hence the field may be missing or null and nothing may treat it as a PR.
+   */
+  pr_number?: number | null
   ticket: string
   run: { id: number; attempt: number; url: string | null; completed_at: string }
   criteria: CriterionResult[]
@@ -108,6 +114,8 @@ export type NewActivity = {
 }
 
 export type ApplyTestRunInput = {
+  /** The PR the run belongs to: counted only while the ticket still has exactly this PR linked. */
+  pr: number
   headSha: string
   runId: number
   attempt: number
@@ -126,5 +134,28 @@ export type ApplyTestRunOutcome = "applied" | "duplicate" | "stale"
  */
 export type UnpassedMerge = { ticket_run_id: string; pr: number; head_sha: string }
 
-/** How `linkPr` treats a ticket that already has a PR: keep it (default), replace an older one only, or replace any. */
-export type LinkMode = "keep" | "newer" | "force"
+/** What `ticket_link_pr` did: `linked` false = nothing changed (ticket not in work, base is not main, another PR). */
+export type LinkPrOutcome = { linked: boolean; previous_pr: number | null; head_changed: boolean }
+export type LinkPrInput = { pr: number; headSha: string; /** Base branch of the PR (`base.ref`): only `main` links. */ base: string; prBranch: string | null; mode?: LinkMode }
+
+export type MergeTicketInput = { pr: number; headSha: string; mergedAt: string; repoUrl: string }
+/** `done` closed now, `already_done` closed before, `unpassed` merged without a passing report, `ignored` no such ticket run / still locked. */
+export type MergeTicketOutcome = "done" | "already_done" | "unpassed" | "ignored"
+
+export type MergedRunInput = {
+  pr: number
+  headSha: string
+  prBranch: string | null
+  runId: number
+  attempt: number
+  result: TestsResult
+  mergedAt: string
+  repoUrl: string
+  testsUrl: string | null
+}
+export type MergedRunOutcome = "done" | "stale" | "duplicate"
+
+export type SettleOutcome = { opened: boolean; completed: boolean }
+
+/** How `linkPr` treats a ticket that already has a PR: keep it (default), or replace an older one only (lower number). */
+export type LinkMode = "keep" | "newer"

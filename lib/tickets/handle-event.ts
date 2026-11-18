@@ -49,8 +49,9 @@ function toPullRef(pr: Obj): PullRef | null {
   const head = obj(pr.head)
   const number = int(pr.number)
   const headSha = str(head.sha)
-  if (number === null || !headSha) return null
-  return { number, title: typeof pr.title === "string" ? pr.title : "", headRef: str(head.ref) ?? "", headSha, headRepoId: int(obj(head.repo).id) }
+  const baseRef = str(obj(pr.base).ref)
+  if (number === null || !headSha || !baseRef) return null
+  return { number, title: typeof pr.title === "string" ? pr.title : "", headRef: str(head.ref) ?? "", headSha, baseRef, headRepoId: int(obj(head.repo).id) }
 }
 
 async function handlePullRequestEvent(deps: TicketDeps, loop: Loop, action: string | null, pr: Obj): Promise<void> {

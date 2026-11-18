@@ -3,7 +3,7 @@ import { boardCards, currentReport, stepsOf, testsStateOf, typeKeyOf, uiStatusOf
 import type { TestsResult, TicketStatus } from "@/lib/tickets/types"
 
 const report = (over: Partial<TestsResult> = {}): TestsResult => ({
-  version: 1, status: "passed", error_kind: null, block_reason: null, passed: 3, total: 3, head_sha: "h1", ticket: "SLOT-102",
+  version: 1, status: "passed", error_kind: null, block_reason: null, passed: 3, total: 3, head_sha: "h1", pr_number: 5, ticket: "SLOT-102",
   run: { id: 1, attempt: 1, url: null, completed_at: "2027-01-12T14:32:00Z" }, criteria: [], ...over,
 })
 const run = (over: Record<string, unknown> = {}) => ({

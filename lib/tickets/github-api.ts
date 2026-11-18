@@ -17,7 +17,7 @@ type PullData = {
   merged_at?: string | null
   title: string
   head: { ref: string; sha: string; repo?: { id: number } | null }
-  base?: { repo?: { id: number } | null }
+  base: { ref: string; repo?: { id: number } | null }
 }
 const toPull = (p: PullData): PullInfo => ({
   number: p.number,
@@ -27,6 +27,7 @@ const toPull = (p: PullData): PullInfo => ({
   title: p.title,
   headRef: p.head.ref,
   headSha: p.head.sha,
+  baseRef: p.base.ref,
   headRepoId: p.head.repo?.id ?? null,
 })
 
