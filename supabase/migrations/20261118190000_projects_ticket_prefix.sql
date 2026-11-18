@@ -10,3 +10,8 @@ update public.projects set ticket_prefix = 'SLOT' where id = '00000000-0000-4000
 alter table public.projects alter column ticket_prefix set not null;
 alter table public.projects
   add constraint projects_ticket_prefix_format check (ticket_prefix ~ '^[A-Z][A-Z0-9]{1,9}$');
+
+-- RL-23: the AI tip of a ticket is a ticket field (texts come with RL-02; empty until then).
+-- tickets stays closed to anon and authenticated (RLS on, no policies); the column is read from the server with the
+-- secret key, so no privileges change here.
+alter table public.tickets add column ai_tip text;

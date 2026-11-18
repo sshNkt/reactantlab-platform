@@ -411,6 +411,7 @@ export const dashboardCopy = {
     sprint: "Sprint",
     openTicket: "Open today's ticket",
     earlier: "Earlier standups",
+    empty: "No standups yet. Your team checks in here once you start shipping tickets.",
   },
   team: {
     remembers: "Remembers",
@@ -425,6 +426,7 @@ export const dashboardCopy = {
   },
   retro: {
     sprint: "Sprint",
+    notFinished: "Retro opens when every ticket in the sprint is merged.",
     shipped: "shipped",
     merged: "merged",
     tries: (count: number) => (count === 1 ? "1 try" : `${count} tries`),

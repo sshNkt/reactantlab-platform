@@ -26,6 +26,9 @@ type RunRow = {
 
 function toRun(row: RunRow): SprintRunCtx {
   const sprint = Array.isArray(row.sprints) ? row.sprints[0] : row.sprints
+  const project = Array.isArray(sprint?.projects) ? sprint.projects[0] : sprint?.projects
+  const prefix = project?.ticket_prefix
+  if (typeof prefix !== "string" || prefix === "") fail("sprint_runs select", { message: "missing projects.ticket_prefix" })
   return {
     id: row.id,
     user_id: row.user_id,
@@ -34,7 +37,7 @@ function toRun(row: RunRow): SprintRunCtx {
     repo: row.repo,
     // bigint comes back as a number from PostgREST (GitHub ids stay far below 2^53).
     repo_id: row.repo_id === null ? null : Number(row.repo_id),
-    ticket_prefix: (Array.isArray(sprint.projects) ? sprint.projects[0] : sprint.projects).ticket_prefix,
+    ticket_prefix: prefix,
     current_day: row.current_day,
     completed_at: row.completed_at,
   }

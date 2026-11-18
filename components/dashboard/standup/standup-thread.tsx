@@ -2,7 +2,7 @@
 
 import { motion, useReducedMotion } from "motion/react"
 import { PersonaLine } from "@/components/dashboard/shared/persona-line"
-import type { StandupLine } from "@/lib/mock"
+import type { StandupLine } from "@/lib/dashboard/types"
 
 const STAGGER_S = 0.7
 const FADE_S = 0.25

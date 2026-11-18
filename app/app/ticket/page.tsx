@@ -1,6 +1,5 @@
 import { getDashboardSession } from "@/lib/dashboard/session"
 import { currentTicket, loadSprintView, reconcileForScreen } from "@/lib/dashboard/load-sprint"
-import { mockTicketDetail } from "@/lib/mock"
 import { TicketScreen } from "@/components/dashboard/ticket/ticket-screen"
 import { PageTitle } from "@/components/dashboard/shared/page-title"
 import { dashboardCopy } from "@/lib/copy"
@@ -24,5 +23,5 @@ export default async function TicketPage({ searchParams }: Props) {
   }
   const index = view.tickets.indexOf(ticket)
   const opensAfter = ticket.status === "locked" ? (view.tickets[index - 1]?.code ?? null) : null
-  return <TicketScreen ticket={ticket} opensAfter={opensAfter} repo={view.run.repo} stub={mockTicketDetail()} />
+  return <TicketScreen ticket={ticket} opensAfter={opensAfter} repo={view.run.repo} ticketPrefix={view.run.ticket_prefix} />
 }

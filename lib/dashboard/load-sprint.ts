@@ -9,7 +9,7 @@ import { reconcile } from "@/lib/tickets/reconcile"
 import { ensureTicketRuns } from "@/lib/tickets/start"
 import { createSupabaseTicketStore } from "@/lib/tickets/supabase-store"
 import type { SprintRunCtx, TicketRun } from "@/lib/tickets/types"
-import { asTestsResult, parseCriteria, type TicketCriterion } from "./criteria-view"
+import { aiTipOf, asTestsResult, parseCriteria, type TicketCriterion } from "./criteria-view"
 import type { ActivityRow } from "./feed"
 import { withTimeout } from "./with-timeout"
 
@@ -24,6 +24,8 @@ export type TicketItem = TicketRun & {
   criteria: TicketCriterion[]
   /** `tickets.branch_name`, e.g. slot-102-free-slots. */
   branchName: string
+  /** `tickets.ai_tip`: the tip text, or null when empty. */
+  aiTip: string | null
   /** Number of the PR that was merged without passing tests (the ticket is still open for work), or null. */
   mergedUnpassedPr: number | null
 }
@@ -37,6 +39,7 @@ type ContentRow = {
   description: string
   acceptance_criteria: unknown
   branch_name: string
+  ai_tip: string | null
 }
 
 /** Server code only; every query is scoped by the verified session user id. */
@@ -99,7 +102,7 @@ export const loadSprintView = cache(async (userId: string): Promise<SprintView |
   const db = createAdminClient()
   const { data, error } = await db
     .from("tickets")
-    .select("id, title, type, description, acceptance_criteria, branch_name")
+    .select("id, title, type, description, acceptance_criteria, branch_name, ai_tip")
     .eq("sprint_id", run.sprint_id)
   if (error) throw new Error(`tickets select: ${error.message}`)
   const content = new Map((data ?? []).map((row) => [(row as ContentRow).id, row as ContentRow]))
@@ -115,6 +118,7 @@ export const loadSprintView = cache(async (userId: string): Promise<SprintView |
         description: c.description,
         criteria: parseCriteria(c.acceptance_criteria),
         branchName: c.branch_name,
+        aiTip: aiTipOf(c.ai_tip),
         mergedUnpassedPr: t.merged_pr_number,
       },
     ]

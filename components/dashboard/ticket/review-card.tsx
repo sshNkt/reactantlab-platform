@@ -3,7 +3,7 @@ import { PersonaAvatar } from "@/components/landing/persona-avatar"
 import { StatusLabel } from "@/components/landing/status-label"
 import { copy, dashboardCopy } from "@/lib/copy"
 import { formatRelativeTime } from "@/lib/dashboard/relative-time"
-import { MOCK_NOW, type MockReview, type RubricLevel } from "@/lib/mock"
+import type { ReviewView, RubricLevel } from "@/lib/dashboard/types"
 import { cn } from "@/lib/utils"
 
 const { ticket } = dashboardCopy
@@ -15,7 +15,7 @@ const LEVEL = {
 } as const satisfies Record<RubricLevel, unknown>
 
 /** One review by Ana: header, summary, optional hard block, five rubrics. */
-export function ReviewCard({ review }: { review: MockReview }) {
+export function ReviewCard({ review, now }: { review: ReviewView; now: Date }) {
   return (
     <div className="flex flex-col gap-3 rounded-md border border-border bg-surface p-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -23,7 +23,7 @@ export function ReviewCard({ review }: { review: MockReview }) {
         <span className="text-h3 text-ink">{copy.personas.ana.name}</span>
         <StatusLabel kind={review.status === "approved" ? "approved" : "changes"} />
         <time dateTime={review.at} className="text-caption text-ink-muted">
-          {formatRelativeTime(review.at, MOCK_NOW)}
+          {formatRelativeTime(review.at, now)}
         </time>
       </div>
       <p className="text-body text-ink">{review.summary}</p>

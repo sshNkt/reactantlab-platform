@@ -1,6 +1,6 @@
 import { PersonaAvatar } from "@/components/landing/persona-avatar"
 import { copy } from "@/lib/copy"
-import type { PersonaKey } from "@/lib/mock"
+import type { PersonaKey } from "@/lib/dashboard/types"
 
 /** Persona message: avatar and name above a surface card (design system, "Персонажи"). */
 export function PersonaLine({ persona, text }: { persona: PersonaKey; text: string }) {

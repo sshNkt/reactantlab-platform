@@ -1,4 +1,3 @@
-import type { MockTicketDetail } from "@/lib/mock"
 import { dashboardCopy } from "@/lib/copy"
 import { stepHint } from "@/lib/dashboard/step-hint"
 import { criteriaRows, noticeOf } from "@/lib/dashboard/criteria-view"
@@ -6,10 +5,8 @@ import type { TicketItem } from "@/lib/dashboard/load-sprint"
 import { currentReport, currentStepKey, isHardBlock, stepsOf, testsStateOf, typeKeyOf, uiStatusOf } from "@/lib/dashboard/ticket-view"
 import { repoUrlFromName } from "@/lib/projects/repo-url"
 import { AiTip } from "./ai-tip"
-import { AskKaiDialog } from "./ask-kai-dialog"
 import { Commands } from "./commands"
 import { Criteria } from "./criteria"
-import { KaiChat } from "./kai-chat"
 import { MarkRead } from "./mark-read"
 import { PrBlock } from "./pr-block"
 import { ProgressSteps } from "./progress-steps"
@@ -21,12 +18,12 @@ type Props = {
   opensAfter: string | null
   /** `owner/name` of the user's repository. */
   repo: string | null
-  /** AI tip and chat with Kai stay test data until those features are real. Ana's review is not shown until it is real (RL-06, RL-09). */
-  stub: MockTicketDetail
+  /** `projects.ticket_prefix`, e.g. SLOT. */
+  ticketPrefix: string
 }
 
-/** Ticket screen: wide left column, sticky right column (AI tip, Commands, chat). One column on mobile. */
-export function TicketScreen({ ticket, opensAfter, repo, stub }: Props) {
+/** Ticket screen: wide left column, sticky right column (AI tip when set, Commands). One column on mobile. */
+export function TicketScreen({ ticket, opensAfter, repo, ticketPrefix }: Props) {
   const locked = ticket.status === "locked"
   const repoUrl = repoUrlFromName(repo)
   const report = currentReport(ticket)
@@ -40,11 +37,10 @@ export function TicketScreen({ ticket, opensAfter, repo, stub }: Props) {
   ]
   // A PR merged without passing tests: the ticket is open again and has no PR until a new one is linked.
   const mergedUnpassed = ticket.mergedUnpassedPr !== null && ticket.pr_number === null && ticket.status !== "done"
-  const notice = mergedUnpassed ? { text: dashboardCopy.ticket.notices.mergedUnpassed, hard: false } : noticeOf(report, ticket.code)
+  const notice = mergedUnpassed ? { text: dashboardCopy.ticket.notices.mergedUnpassed, hard: false } : noticeOf(report, ticket.code, ticketPrefix)
   const summary =
     report && !notice ? { passed: report.passed, total: report.total, completedAt: report.run.completed_at, attempt: ticket.attempts } : null
   const logsHref = report?.run.url?.startsWith("https://github.com/") ? report.run.url : null
-  const chat = <KaiChat chat={stub.chat} />
 
   return (
     <div className="flex flex-col gap-8 pb-16 lg:flex-row lg:pb-0">
@@ -81,16 +77,12 @@ export function TicketScreen({ ticket, opensAfter, repo, stub }: Props) {
           </>
         ) : null}
       </div>
-      {/* A locked ticket is read-only: no AI tip, commands or chat. */}
+      {/* A locked ticket is read-only: no AI tip or commands. The chat with Kai is hidden until it exists (RL-10, RL-11). */}
       {locked ? null : (
-        <>
-          <aside className="flex w-full flex-col gap-4 lg:sticky lg:top-20 lg:w-80 lg:shrink-0 lg:self-start">
-            <AiTip text={stub.aiTip} />
-            <Commands commands={commands} codespaceHref={repoUrl} />
-            <div className="hidden lg:block">{chat}</div>
-          </aside>
-          <AskKaiDialog>{chat}</AskKaiDialog>
-        </>
+        <aside className="flex w-full flex-col gap-4 lg:sticky lg:top-20 lg:w-80 lg:shrink-0 lg:self-start">
+          {ticket.aiTip ? <AiTip text={ticket.aiTip} /> : null}
+          <Commands commands={commands} codespaceHref={repoUrl} />
+        </aside>
       )}
     </div>
   )

@@ -1,17 +1,16 @@
-import Link from "next/link"
 import { PersonaAvatar } from "@/components/landing/persona-avatar"
 import { copy, dashboardCopy } from "@/lib/copy"
-import type { MockNote } from "@/lib/mock"
+import type { MemoryNote } from "@/lib/dashboard/types"
 import { PageTitle } from "@/components/dashboard/shared/page-title"
 import { MemoryNotes } from "./memory-notes"
 
 const { team } = dashboardCopy
 
-export function TeamScreen({ notes }: { notes: ReadonlyArray<MockNote> }) {
+export function TeamScreen({ notes }: { notes: ReadonlyArray<MemoryNote> }) {
   return (
     <div className="flex flex-col gap-6">
       <PageTitle>{dashboardCopy.nav.team}</PageTitle>
-      <p className="max-w-prose text-body text-ink-muted">{team.explainer}</p>
+      {notes.length > 0 ? <p className="max-w-prose text-body text-ink-muted">{team.explainer}</p> : null}
       <ul className="grid gap-4 lg:grid-cols-3">
         {copy.team.members.map((member) => (
           <li key={member.persona}>
@@ -29,11 +28,7 @@ export function TeamScreen({ notes }: { notes: ReadonlyArray<MockNote> }) {
                 </div>
               </div>
               <p className="text-body text-ink">{member.text}</p>
-              {member.persona === "kai" ? (
-                <Link href="/app/ticket" className="self-start rounded-sm text-body-sm text-primary underline-offset-4 hover:underline">
-                  {team.askKai}
-                </Link>
-              ) : null}
+              {/* "Ask Kai" link: hidden until the chat exists (RL-10, RL-11). */}
               <div className="flex flex-col gap-3 border-t border-border pt-4">
                 <h3 className="text-caption text-ink-muted">{team.remembers}</h3>
                 <MemoryNotes notes={notes.filter((note) => note.persona === member.persona)} />

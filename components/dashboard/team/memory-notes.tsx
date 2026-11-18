@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { dashboardCopy } from "@/lib/copy"
 import { formatShortDate } from "@/lib/dashboard/format-date"
-import type { MockNote } from "@/lib/mock"
+import type { MemoryNote } from "@/lib/dashboard/types"
 import { cn } from "@/lib/utils"
 
 const { team } = dashboardCopy
@@ -12,7 +12,7 @@ const { team } = dashboardCopy
 const DOT = { strength: "bg-success", "work-on": "bg-warning" } as const
 
 /** Notes a teammate remembers. Delete asks for confirmation; local state only (nothing is saved yet). */
-export function MemoryNotes({ notes: initial }: { notes: ReadonlyArray<MockNote> }) {
+export function MemoryNotes({ notes: initial }: { notes: ReadonlyArray<MemoryNote> }) {
   const [notes, setNotes] = useState(initial)
   const [confirming, setConfirming] = useState<string | null>(null)
 

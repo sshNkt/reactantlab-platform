@@ -2,12 +2,14 @@ import { Send } from "lucide-react"
 import { PersonaAvatar } from "@/components/landing/persona-avatar"
 import { Button } from "@/components/ui/button"
 import { copy, dashboardCopy } from "@/lib/copy"
-import type { MockTicketDetail } from "@/lib/mock"
+import type { PersonaKey } from "@/lib/dashboard/types"
 
 const { ticket } = dashboardCopy
 
+export type ChatView = { messagesLeft: number; messages: ReadonlyArray<{ persona: PersonaKey; text: string }> }
+
 /** Chat with Kai: messages, counter and an input. Sending is not wired up yet (disabled). */
-export function KaiChat({ chat }: { chat: MockTicketDetail["chat"] }) {
+export function KaiChat({ chat }: { chat: ChatView }) {
   const limitReached = chat.messagesLeft <= 0
   return (
     <section aria-label={ticket.askKai} className="flex flex-col gap-3 rounded-md border border-border bg-surface p-4">

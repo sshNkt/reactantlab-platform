@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { asTestsResult, criteriaRows, formatClock, noticeOf, parseCriteria } from "@/lib/dashboard/criteria-view"
+import { aiTipOf, asTestsResult, criteriaRows, formatClock, noticeOf, parseCriteria } from "@/lib/dashboard/criteria-view"
 import type { TestsResult } from "@/lib/tickets/types"
 
 const crit = (id: string, status: "passed" | "failed" | "skipped", expected: string | null = null, got: string | null = null) => ({
@@ -35,18 +35,18 @@ describe("criteriaRows", () => {
 describe("noticeOf", () => {
   const err = (error_kind: TestsResult["error_kind"], over: Partial<TestsResult> = {}) => report({ status: "error", error_kind, criteria: [], ...over })
   it("has no notice without a report or for a normal result", () => {
-    expect(noticeOf(null, "SLOT-102")).toBeNull()
-    expect(noticeOf(report(), "SLOT-102")).toBeNull()
+    expect(noticeOf(null, "SLOT-102", "SLOT")).toBeNull()
+    expect(noticeOf(report(), "SLOT-102", "SLOT")).toBeNull()
   })
   it("maps each error kind to its text", () => {
-    expect(noticeOf(err("build_failed"), "SLOT-102")).toEqual({ text: "The project doesn't build. Fix the build and push again.", hard: false })
-    expect(noticeOf(err("no_tests"), "SLOT-102")?.text).toBe("No tests ran for this ticket. Name your branch slot-102-… and push again.")
+    expect(noticeOf(err("build_failed"), "SLOT-102", "SLOT")).toEqual({ text: "The project doesn't build. Fix the build and push again.", hard: false })
+    expect(noticeOf(err("no_tests"), "SLOT-102", "SLOT")?.text).toBe("No tests ran for this ticket. Name your branch slot-102-… and push again.")
     for (const kind of ["no_report", "server_failed", "unknown_ticket", "internal"] as const) {
-      expect(noticeOf(err(kind), "SLOT-102")?.text).toBe("Tests didn't run. Push again or view logs on GitHub.")
+      expect(noticeOf(err(kind), "SLOT-102", "SLOT")?.text).toBe("Tests didn't run. Push again or view logs on GitHub.")
     }
   })
   it("treats a block as the only hard notice", () => {
-    expect(noticeOf(err(null, { block_reason: "tests_or_ci_modified" }), "SLOT-102")).toMatchObject({ hard: true })
+    expect(noticeOf(err(null, { block_reason: "tests_or_ci_modified" }), "SLOT-102", "SLOT")).toMatchObject({ hard: true })
   })
 })
 
@@ -64,5 +64,24 @@ describe("parsers", () => {
     expect(formatClock("2027-01-12T14:32:00Z", "UTC")).toBe("14:32")
     expect(formatClock("2027-01-12T14:32:00Z", "Asia/Tokyo")).toBe("23:32")
     expect(formatClock("2027-01-12T00:05:00Z", "UTC")).toBe("00:05")
+  })
+})
+
+describe("noticeOf with a digit in the prefix", () => {
+  const err = (error_kind: TestsResult["error_kind"]) => report({ status: "error", error_kind, criteria: [] })
+  it("builds the branch hint from the project prefix and the number after the last hyphen", () => {
+    expect(noticeOf(err("no_tests"), "AB1-102", "AB1")?.text).toBe("No tests ran for this ticket. Name your branch ab1-102-… and push again.")
+  })
+})
+
+describe("aiTipOf", () => {
+  it("is null for null, undefined, empty and blank", () => {
+    expect(aiTipOf(null)).toBeNull()
+    expect(aiTipOf(undefined)).toBeNull()
+    expect(aiTipOf("")).toBeNull()
+    expect(aiTipOf("  \n ")).toBeNull()
+  })
+  it("returns the trimmed text", () => {
+    expect(aiTipOf(" Ask for the edge cases first. ")).toBe("Ask for the edge cases first.")
   })
 })
