@@ -3,14 +3,20 @@ import { GithubRateLimitError, logError } from "./errors"
 import { DEFAULT_BRANCH } from "./github"
 import { byCode, prUrl, type Loop } from "./loop"
 import { ticketCodeFromBranch, ticketCodeFromTitle } from "./branch"
-import { SameTimeConflictError, withFreshPull } from "./observed"
-import { WORKING_STATUSES, type TicketRun } from "./types"
+import { expectedRevisionFor, SameTimeConflictError, withFreshPull } from "./observed"
+import { WORKING_STATUSES, type ExpectedRevision, type TicketRun } from "./types"
 
-export type PullRef = { number: number; title: string; headRef: string; headSha: string; baseRef: string; headRepoId: number | null; baseRepoId: number | null; /** `updated_at` of the PR snapshot. */ updatedAt: string; /** Read again after a same-time conflict. */ reread?: boolean }
+export type PullRef = { number: number; title: string; headRef: string; headSha: string; baseRef: string; headRepoId: number | null; baseRepoId: number | null; /** `updated_at` of the PR snapshot. */ updatedAt: string; /** Revision of the row at the same-time conflict this snapshot was re-read after. */ expectedRevision?: ExpectedRevision }
 
 /** Only PRs whose head branch is in the user's own repository count; PRs from forks of the public repository never do. */
 export const isOwnPull = (loop: Loop, pr: { headRepoId: number | null; baseRepoId: number | null }) =>
   pr.headRepoId !== null && pr.headRepoId === loop.run.repo_id && pr.baseRepoId === pr.headRepoId
+
+/** A conflict always carries the revision (the store checks it); a missing one is a bug, not a default. */
+function conflictOf(ticketRunId: string, revision: number | null): ExpectedRevision {
+  if (revision === null) throw new Error("same_time_conflict without a revision")
+  return { ticketRunId, revision }
+}
 
 const isWorking = (t: TicketRun) => WORKING_STATUSES.includes(t.status)
 
@@ -83,8 +89,8 @@ export async function linkPullRequest(deps: TicketDeps, loop: Loop, pr: PullRef,
   // opened / reopened (announce): the newest open PR of the ticket takes over from an older one; a synchronize of the old PR, or a reopened older one, does not.
   // One transaction in the database: the conditions (ticket in work, base is main, no other PR) are checked at the moment of the write;
   // open -> in_progress and in_review -> in_progress after a new head are part of it.
-  const outcome = await store.linkPr(ticket.id, { pr: pr.number, headSha: pr.headSha, base: pr.baseRef, prBranch: pr.headRef, observedAt: pr.updatedAt, reread: pr.reread === true, mode: announce ? "newer" : "keep" })
-  if (outcome.reason === "same_time_conflict") throw new SameTimeConflictError(`link pr #${pr.number}`)
+  const outcome = await store.linkPr(ticket.id, { pr: pr.number, headSha: pr.headSha, base: pr.baseRef, prBranch: pr.headRef, observedAt: pr.updatedAt, expectedRevision: expectedRevisionFor(pr.expectedRevision, ticket.id), mode: announce ? "newer" : "keep" })
+  if (outcome.reason === "same_time_conflict") throw new SameTimeConflictError(`link pr #${pr.number}`, conflictOf(ticket.id, outcome.revision))
   if (outcome.reason === "stale") return null
   if (!outcome.linked) {
     console.info(`[tickets] pr #${pr.number}: not linked to ${ticket.code} (another PR, base is not ${DEFAULT_BRANCH}, or the ticket left the work)`)
@@ -113,9 +119,9 @@ export async function linkPullRequest(deps: TicketDeps, loop: Loop, pr: PullRef,
  * logged: the ticket is then without a PR, and the reconcile links the remaining open PR on its next cycle. The GitHub rate limit is
  * the exception: it is thrown (the unlink is already written; for the webhook that is a failed delivery, the reconcile heals it).
  */
-export async function unlinkAndRebind(deps: TicketDeps, loop: Loop, ticket: TicketRun, closedNumber: number, observedAt: string, reread = false): Promise<boolean> {
-  const unlinked = await deps.store.unlinkPr(ticket.id, closedNumber, observedAt, reread)
-  if (unlinked.reason === "same_time_conflict") throw new SameTimeConflictError(`unlink pr #${closedNumber}`)
+export async function unlinkAndRebind(deps: TicketDeps, loop: Loop, ticket: TicketRun, closedNumber: number, observedAt: string, expected?: ExpectedRevision): Promise<boolean> {
+  const unlinked = await deps.store.unlinkPr(ticket.id, closedNumber, observedAt, expectedRevisionFor(expected, ticket.id))
+  if (unlinked.reason === "same_time_conflict") throw new SameTimeConflictError(`unlink pr #${closedNumber}`, conflictOf(ticket.id, unlinked.revision))
   if (!unlinked.unlinked) return false
   try {
     const open = (await deps.gh.listOpenPulls(loop.repo, 100)).filter(

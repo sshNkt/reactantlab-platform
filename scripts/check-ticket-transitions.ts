@@ -1,4 +1,4 @@
-// Check of the ticket transition functions (supabase/migrations/20261119120000_ticket_transitions.sql and 20261119150000_ticket_observed_state.sql) on the dev database
+// Check of the ticket transition functions (supabase/migrations/20261119120000_ticket_transitions.sql, 20261119150000_ticket_observed_state.sql, 20261123120000_ticket_revision.sql) on the dev database
 // from .env.local (NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SECRET_KEY, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY).
 // Run after the migration is applied: node scripts/check-ticket-transitions.ts
 // Parallel RPCs over HTTP may or may not overlap in the database; the checks hold for every order, so a PASS is
@@ -61,6 +61,15 @@ const activity = async (sprintRunId: string, kind: string) =>
 const passed = (pr: number, head: string, code: string) => ({
   version: 1, status: "passed", error_kind: null, block_reason: null, passed: 1, total: 1, head_sha: head, pr_number: pr, ticket: code,
   run: { id: 1, attempt: 1, url: null, completed_at: new Date().toISOString() }, criteria: [],
+});
+
+const failedResult = (code: string) => ({
+  version: 1, status: "failed", error_kind: null, block_reason: null, passed: 1, total: 2, head_sha: "h1", ticket: code,
+  run: { id: 50, attempt: 1, url: null, completed_at: new Date().toISOString() }, criteria: [],
+});
+const noReportResult = (code: string) => ({
+  version: 1, status: "error", error_kind: "no_report", block_reason: null, passed: 0, total: 0, head_sha: "h1", ticket: code,
+  run: { id: 90, attempt: 1, url: null, completed_at: new Date().toISOString() }, criteria: [],
 });
 
 try {
@@ -270,38 +279,121 @@ try {
     );
   }
 
-  // l2) the same second, another head: with p_reread the write is allowed, without it nothing changes
+  // l2) the same second, another head: the write is allowed only with the revision the conflict reported
   {
     const s = await scenario(["in_progress", "locked", "locked"], [{ pr_number: 1, head_sha: "h1", pr_observed: { "1": "2027-01-12T10:00:01.000Z" } }]);
     const t = "2027-01-12T10:00:01.000Z";
     const args = { p_ticket_run_id: s.ids[0], p_pr: 1, p_head_sha: "h2", p_base: "main", p_pr_branch: "slot-101-a", p_mode: "keep", p_observed_at: t };
     const without = await db.rpc("ticket_link_pr", args);
     const mid = await ticket(s.ids[0]);
-    const withReread = await db.rpc("ticket_link_pr", { ...args, p_reread: true });
-    const older = await db.rpc("ticket_link_pr", { ...args, p_head_sha: "h3", p_observed_at: "2027-01-12T10:00:00.000Z", p_reread: true });
+    const revision = (without.data as { revision?: number }).revision;
+    const wrong = await db.rpc("ticket_link_pr", { ...args, p_expected_revision: (revision ?? 0) + 1 });
+    const withRevision = await db.rpc("ticket_link_pr", { ...args, p_expected_revision: revision });
+    const older = await db.rpc("ticket_link_pr", { ...args, p_head_sha: "h3", p_observed_at: "2027-01-12T10:00:00.000Z", p_expected_revision: (await ticket(s.ids[0])).revision });
     const row = await ticket(s.ids[0]);
     report(
-      !without.error && !withReread.error && !older.error && (without.data as { reason?: string }).reason === "same_time_conflict" && mid.head_sha === "h1" &&
-        (withReread.data as { linked?: boolean }).linked === true && (older.data as { reason?: string }).reason === "stale" && row.head_sha === "h2",
-      "l2) same second: p_reread writes, no p_reread conflicts, older is stale even with p_reread",
-      `without=${JSON.stringify(without.data)}, reread=${JSON.stringify(withReread.data)}, older=${JSON.stringify(older.data)}, head=${row.head_sha}`,
+      !without.error && !wrong.error && !withRevision.error && !older.error && (without.data as { reason?: string }).reason === "same_time_conflict" && revision === mid.revision &&
+        (wrong.data as { reason?: string }).reason === "same_time_conflict" && mid.head_sha === "h1" &&
+        (withRevision.data as { linked?: boolean }).linked === true && (older.data as { reason?: string }).reason === "stale" && row.head_sha === "h2",
+      "l2) same second: the conflict reports the revision; only that revision writes; older is stale even with it",
+      `without=${JSON.stringify(without.data)}, wrong=${JSON.stringify(wrong.data)}, withRevision=${JSON.stringify(withRevision.data)}, older=${JSON.stringify(older.data)}, head=${row.head_sha}`,
     );
   }
 
-  // l3) the same second, the PR recorded as unlinked: an open snapshot conflicts without p_reread, binds with it
+  // l3) the same second, the PR recorded as unlinked: an open snapshot conflicts without the revision, binds with it
   {
     const s = await scenario(["in_progress", "locked", "locked"], [{ pr_observed: { "1": "2027-01-12T10:00:02.000Z" } }]);
     const args = { p_ticket_run_id: s.ids[0], p_pr: 1, p_head_sha: "h1", p_base: "main", p_pr_branch: "slot-101-a", p_mode: "keep", p_observed_at: "2027-01-12T10:00:02.000Z" };
     const without = await db.rpc("ticket_link_pr", args);
     const mid = await ticket(s.ids[0]);
-    const withReread = await db.rpc("ticket_link_pr", { ...args, p_reread: true });
+    const withRevision = await db.rpc("ticket_link_pr", { ...args, p_expected_revision: (without.data as { revision?: number }).revision });
     const row = await ticket(s.ids[0]);
     report(
-      !without.error && !withReread.error && (without.data as { reason?: string }).reason === "same_time_conflict" && mid.pr_number === null &&
-        (withReread.data as { linked?: boolean }).linked === true && row.pr_number === 1,
-      "l3) same second, PR not linked: conflict without p_reread, binds with it",
-      `without=${JSON.stringify(without.data)}, reread=${JSON.stringify(withReread.data)}, pr=${row.pr_number}`,
+      !without.error && !withRevision.error && (without.data as { reason?: string }).reason === "same_time_conflict" && mid.pr_number === null &&
+        (withRevision.data as { linked?: boolean }).linked === true && row.pr_number === 1,
+      "l3) same second, PR not linked: conflict without the revision, binds with it",
+      `without=${JSON.stringify(without.data)}, withRevision=${JSON.stringify(withRevision.data)}, pr=${row.pr_number}`,
     );
+  }
+
+  // p) revision race: A conflicts at r; B records a fresher snapshot of the same second (r+1); A's repeat at r is refused, with the new revision
+  {
+    const t = "2027-01-12T10:00:03.000Z";
+    const s = await scenario(["in_progress", "locked", "locked"], [{ pr_number: 1, head_sha: "h1", pr_observed: { "1": t } }]);
+    const id = s.ids[0];
+    const link = (head: string, expected?: number) =>
+      db.rpc("ticket_link_pr", { p_ticket_run_id: id, p_pr: 1, p_head_sha: head, p_base: "main", p_pr_branch: "slot-101-a", p_mode: "keep", p_observed_at: t, p_expected_revision: expected ?? null });
+    const a1 = await link("h2");
+    const r = (a1.data as { revision?: number }).revision;
+    const b = await link("h3", r);
+    const afterB = await ticket(id);
+    const a2 = await link("h2", r);
+    const afterA2 = await ticket(id);
+    const a3 = await link("h2", (a2.data as { revision?: number }).revision);
+    report(
+      !a1.error && !b.error && !a2.error && !a3.error && typeof r === "number" && (a1.data as { reason?: string }).reason === "same_time_conflict" &&
+        (b.data as { linked?: boolean }).linked === true && afterB.head_sha === "h3" && Number(afterB.revision) > r &&
+        (a2.data as { reason?: string }).reason === "same_time_conflict" && (a2.data as { revision?: number }).revision === afterB.revision && afterA2.head_sha === "h3" &&
+        (a3.data as { linked?: boolean }).linked === true,
+      "p) revision race: A's repeat at the old revision is refused (new revision reported); B's snapshot stands; A may write after re-reading",
+      `a1=${JSON.stringify(a1.data)}, b=${JSON.stringify(b.data)}, a2=${JSON.stringify(a2.data)}, a3=${JSON.stringify(a3.data)}, head after B/A2=${afterB.head_sha}/${afterA2.head_sha}`,
+    );
+    // two handlers hold the same revision and write in parallel: exactly one writes, the other conflicts
+    const s2 = await scenario(["in_progress", "locked", "locked"], [{ pr_number: 1, head_sha: "h1", pr_observed: { "1": t } }]);
+    const id2 = s2.ids[0];
+    const link2 = (head: string, expected: number) =>
+      db.rpc("ticket_link_pr", { p_ticket_run_id: id2, p_pr: 1, p_head_sha: head, p_base: "main", p_pr_branch: "slot-101-a", p_mode: "keep", p_observed_at: t, p_expected_revision: expected });
+    const rev = Number((await ticket(id2)).revision);
+    const [pa, pb] = await Promise.all([link2("h2", rev), link2("h3", rev)]);
+    const row = await ticket(id2);
+    const linkedCount = [pa, pb].filter((x) => (x.data as { linked?: boolean }).linked === true).length;
+    const winner = (pa.data as { linked?: boolean }).linked === true ? "h2" : "h3";
+    report(
+      !pa.error && !pb.error && linkedCount === 1 && row.head_sha === winner,
+      "p2) two writers at the same revision in parallel: exactly one writes",
+      `a=${JSON.stringify(pa.data)}, b=${JSON.stringify(pb.data)}, head=${row.head_sha}`,
+    );
+  }
+
+  // q) a no_report run that is newer arrives before an older valid run of the same head: the valid run is counted
+  {
+    const s = await scenario(["in_progress", "locked", "locked"], [{ pr_number: 1, head_sha: "h1" }]);
+    const id = s.ids[0];
+    const apply = (runId: number, result: Row) =>
+      db.rpc("ticket_apply_run", { p_ticket_run_id: id, p_pr: 1, p_head_sha: "h1", p_run_id: runId, p_attempt: 1, p_result: result, p_status: "in_progress", p_block: false });
+    const nr = noReportResult("SLOT-101");
+    const blank = await apply(90, nr);
+    const afterBlank = await ticket(id);
+    const valid = await apply(50, failedResult("SLOT-101"));
+    const afterValid = await ticket(id);
+    const blankAgain = await apply(90, nr);
+    const after = await ticket(id);
+    const outcome = (r: { data: unknown }) => (r.data as { outcome?: string }).outcome;
+    report(
+      !blank.error && !valid.error && !blankAgain.error && outcome(blank) === "applied" && afterBlank.last_run_id === null && Number(afterBlank.no_report_run_id) === 90 && afterBlank.attempts === 1 &&
+        outcome(valid) === "applied" && Number(afterValid.last_run_id) === 50 && (afterValid.tests_result as Row).status === "failed" && afterValid.attempts === 2 &&
+        outcome(blankAgain) === "duplicate" && after.attempts === 2 && (after.tests_result as Row).status === "failed",
+      "q) no_report (id 90) first, valid run (id 50) after: the valid run is counted; the repeat of the no_report is a duplicate",
+      `blank=${JSON.stringify(blank.data)}, valid=${JSON.stringify(valid.data)}, again=${JSON.stringify(blankAgain.data)}, last_run=${after.last_run_id}, no_report=${after.no_report_run_id}, attempts=${after.attempts}`,
+    );
+  }
+
+  // r) a no_report and a valid run of the same head in parallel: the valid result stays, in either order
+  {
+    for (const order of ["valid, no_report", "no_report, valid"]) {
+      const s = await scenario(["in_progress", "locked", "locked"], [{ pr_number: 1, head_sha: "h1" }]);
+      const id = s.ids[0];
+      const apply = (runId: number, result: Row) =>
+        db.rpc("ticket_apply_run", { p_ticket_run_id: id, p_pr: 1, p_head_sha: "h1", p_run_id: runId, p_attempt: 1, p_result: result, p_status: "in_progress", p_block: false });
+      const calls = order === "valid, no_report" ? [apply(50, failedResult("SLOT-101")), apply(90, noReportResult("SLOT-101"))] : [apply(90, noReportResult("SLOT-101")), apply(50, failedResult("SLOT-101"))];
+      const out = await Promise.all(calls);
+      const row = await ticket(id);
+      report(
+        out.every((x) => !x.error) && (row.tests_result as Row).status === "failed" && Number(row.last_run_id) === 50,
+        `r) parallel no_report and valid run (${order}): the valid result stays`,
+        `out=${out.map((x) => JSON.stringify(x.data)).join(" ")}, status=${(row.tests_result as Row).status}, last_run=${row.last_run_id}, attempts=${row.attempts}`,
+      );
+    }
   }
 
   // n) observations are per PR: PR 5 closed, PR 6 linked and closed, then an older open snapshot of PR 5 does not bind it

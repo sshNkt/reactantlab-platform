@@ -47,6 +47,12 @@ export type TicketRun = {
   attempts: number
   last_run_id: number | null
   last_run_attempt: number | null
+  /**
+   * Position of the last counted run WITHOUT a report (`no_report`), kept apart from `last_run_*` (the runs that are confirmed: counted
+   * with a report, or blocked): a run without a report must never hide a valid run of the same head with a smaller id.
+   */
+  no_report_run_id: number | null
+  no_report_run_attempt: number | null
   started_at: string | null
   merged_at: string | null
   tests_result: TestsResult | null
@@ -143,7 +149,19 @@ export type UnpassedMerge = { ticket_run_id: string; pr: number; head_sha: strin
  */
 export type LinkRefusal = "not_found" | "not_working" | "base" | "stale" | "same_time_conflict" | "other_pr"
 /** What `ticket_link_pr` did: `linked` false = nothing changed, `reason` says why (null when linked). */
-export type LinkPrOutcome = { linked: boolean; previous_pr: number | null; head_changed: boolean; reason: LinkRefusal | null }
+export type LinkPrOutcome = {
+  linked: boolean
+  previous_pr: number | null
+  head_changed: boolean
+  reason: LinkRefusal | null
+  /** Current revision of the ticket run row; only with `same_time_conflict` (the repeat sends it back as `expectedRevision`). */
+  revision: number | null
+}
+/**
+ * The revision a same-time conflict reported, with the ticket run it belongs to. Revisions of different rows are not comparable (each
+ * starts at 0), so a repeat may use it only for the same row (`expectedRevisionFor`).
+ */
+export type ExpectedRevision = { ticketRunId: string; revision: number }
 export type LinkPrInput = {
   pr: number
   headSha: string
@@ -152,13 +170,16 @@ export type LinkPrInput = {
   prBranch: string | null
   /** `updated_at` of the PR as GitHub returned it (get a pull request): orders snapshots of the same PR in the database. */
   observedAt: string
-  /** The snapshot was read again after a same-time conflict: it may overwrite a record of the same second (database `p_reread`). */
-  reread?: boolean
+  /**
+   * The snapshot was read again after a same-time conflict that reported this revision of the row: it may overwrite a record of the same
+   * second only if the row is still at this revision (database `p_expected_revision`).
+   */
+  expectedRevision?: number
   mode?: LinkMode
 }
 
 /** `ticket_unlink_pr`: `reason` only when nothing changed because of the snapshot's time. */
-export type UnlinkOutcome = { unlinked: boolean; reason: "stale" | "same_time_conflict" | null }
+export type UnlinkOutcome = { unlinked: boolean; reason: "stale" | "same_time_conflict" | null; /** With `same_time_conflict` only. */ revision: number | null }
 
 export type MergeTicketInput = { pr: number; headSha: string; mergedAt: string; repoUrl: string; /** `updated_at` of the PR snapshot, see LinkPrInput. */ observedAt: string }
 /**

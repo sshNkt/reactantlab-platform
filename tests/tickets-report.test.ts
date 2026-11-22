@@ -70,6 +70,7 @@ describe("parseGradeReport: the contract is strict", () => {
     ["duration_ms is a fraction", { duration_ms: 1.5 }],
     ["error is a string", { status: "error", error: "boom" }],
     ["error.kind is unknown", { status: "error", error: { kind: "weird", message: "x" } }],
+    ["error.kind is no_report (known only to the platform, a report never carries it)", { status: "error", error: { kind: "no_report", message: "x" }, criteria: [] }],
     ["error.message is missing", { status: "error", error: { kind: "build_failed" } }],
     ["error.message is above 200 characters", { status: "error", error: { kind: "build_failed", message: long }, criteria: [] }],
     ["a build error with criteria", { status: "error", error: { kind: "build_failed", message: "x" } }],

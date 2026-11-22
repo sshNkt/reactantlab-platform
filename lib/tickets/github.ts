@@ -1,3 +1,5 @@
+import type { ExpectedRevision } from "./types"
+
 export type RepoRef = { owner: string; name: string }
 
 export type PullInfo = {
@@ -16,8 +18,8 @@ export type PullInfo = {
   baseRepoId: number | null
   /** `updated_at` of the PR: orders snapshots of one PR (https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request). Resolution: one second. */
   updatedAt: string
-  /** Set by `withFreshPull` on a snapshot read again after a same-time conflict (see `LinkPrInput.reread`). Never comes from GitHub. */
-  reread?: boolean
+  /** Set by `withFreshPull` on a snapshot read again after a same-time conflict (see `LinkPrInput.expectedRevision`). Never comes from GitHub. */
+  expectedRevision?: ExpectedRevision
 }
 
 export type GradeRunInfo = {

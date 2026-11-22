@@ -55,17 +55,19 @@ export type TicketStore = {
    * `ticket_link_pr`: binds the PR and its head. Only while the ticket is in work, only for a PR into `main`, and only if
    * the ticket has no other PR, unless `mode` allows replacing: "newer" = only an older PR (lower number).
    * open -> in_progress; a new head takes in_review back to in_progress. `linked` false = nothing changed (`reason` says why).
-   * A snapshot older than the one recorded for the same PR (`input.observedAt`) is refused as `stale`; the same time with another state as `same_time_conflict`.
+   * A snapshot older than the one recorded for the same PR (`input.observedAt`) is refused as `stale`; the same time with another state as `same_time_conflict` (with the current `revision`; the repeat passes it as `expectedRevision`).
    */
   linkPr(ticketRunId: string, input: LinkPrInput): Promise<LinkPrOutcome>
   /**
    * `ticket_unlink_pr`: PR closed without merge: pr_number and head_sha cleared, status in_progress. Only if the ticket still has this PR and is not done.
-   * `observedAt` = `updated_at` of the closed snapshot; refused as stale / same_time_conflict like `linkPr`; `reread` as in `LinkPrInput`.
+   * `observedAt` = `updated_at` of the closed snapshot; refused as stale / same_time_conflict like `linkPr`; `expectedRevision` as in `LinkPrInput`.
    */
-  unlinkPr(ticketRunId: string, pr: number, observedAt: string, reread?: boolean): Promise<UnlinkOutcome>
+  unlinkPr(ticketRunId: string, pr: number, observedAt: string, expectedRevision?: number): Promise<UnlinkOutcome>
   /**
    * `ticket_apply_run`: counts one grade run (tests_result with pr_number, attempts + 1, last_run_*, status) only if the
    * ticket is in work, still has PR `input.pr` linked at head `input.headSha`, and (runId, attempt) is newer than the last counted run.
+   * A result without a report (`error_kind: "no_report"`, no block) has its own position (`no_report_run_*`): it never moves `last_run_*`
+   * and never replaces a result of the same PR and head that is not a no_report (decided under the lock in the database).
    */
   applyTestRun(ticketRunId: string, input: ApplyTestRunInput): Promise<ApplyTestRunOutcome>
   /**

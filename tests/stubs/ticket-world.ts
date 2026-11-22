@@ -39,7 +39,16 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[]; now?: 
   /** pr_observed of the ticket runs: per ticket run, per PR number (see 20261119150000_ticket_observed_state.sql). */
   const observed = new Map<string, Map<number, number>>()
   const seenOf = (id: string, pr: number) => observed.get(id)?.get(pr) ?? null
-  const observe = (id: string, pr: number, at: number) => observed.set(id, (observed.get(id) ?? new Map()).set(pr, at))
+  /** Rows written by the current store call, even if the written values equal the old ones (an SQL update moves the revision regardless). */
+  const touched = new Set<string>()
+  const touch = (id: string) => touched.add(id)
+  const observe = (id: string, pr: number, at: number) => {
+    touch(id)
+    observed.set(id, (observed.get(id) ?? new Map()).set(pr, at))
+  }
+  /** `ticket_runs.revision`: moved by the wrapper at the end of this function for every store call that changed the row (the BEFORE UPDATE trigger). */
+  const revisions = new Map<string, number>()
+  const revisionOf = (id: string) => revisions.get(id) ?? 0
 
   const codeOf = (ticketId: string) => Object.values(sprintTickets).flat().find((t) => t.id === ticketId)!
   const sorted = (runId: string) => [...ticketRuns.values()].filter((t) => t.sprint_run_id === runId).sort((a, b) => a.position - b.position)
@@ -78,6 +87,7 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[]; now?: 
   }
   /** _ticket_close_locked. */
   const close = (t: TicketRun, pr: number, headSha: string, prBranch: string | null, mergedAt: string, repoUrl: string) => {
+    touch(t.id)
     t.status = "done"
     t.merged_at = mergedAt
     t.pr_number = pr
@@ -93,13 +103,13 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[]; now?: 
     const mode = input.mode ?? "keep"
     const t = ticketRuns.get(id)
     const at = Date.parse(input.observedAt)
-    const refused = (reason: NonNullable<LinkPrOutcome["reason"]>): LinkPrOutcome => ({ linked: false, previous_pr: t?.pr_number ?? null, head_changed: false, reason })
+    const refused = (reason: NonNullable<LinkPrOutcome["reason"]>): LinkPrOutcome => ({ linked: false, previous_pr: t?.pr_number ?? null, head_changed: false, reason, revision: reason === "same_time_conflict" ? revisionOf(id) : null })
     if (!t) return refused("not_found")
     if (!WORKING_STATUSES.includes(t.status)) return refused("not_working")
     if (input.base !== "main") return refused("base")
     const seen = seenOf(id, input.pr)
     if (seen !== null && at < seen) return refused("stale")
-    if (seen !== null && at === seen && !input.reread && (t.pr_number !== input.pr || t.head_sha !== input.headSha)) return refused("same_time_conflict")
+    if (seen !== null && at === seen && (t.pr_number !== input.pr || t.head_sha !== input.headSha) && input.expectedRevision !== revisionOf(id)) return refused("same_time_conflict")
     if (t.pr_number !== null && t.pr_number !== input.pr && (mode === "keep" || t.pr_number > input.pr)) return refused("other_pr")
     observe(id, input.pr, at)
     const headChanged = t.head_sha !== null && t.head_sha !== input.headSha
@@ -111,7 +121,7 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[]; now?: 
     t.pr_branch = input.prBranch
     t.merged_head_sha = null
     t.merged_pr_number = null
-    return { linked: true, previous_pr: previous, head_changed: headChanged, reason: null }
+    return { linked: true, previous_pr: previous, head_changed: headChanged, reason: null, revision: null }
   }
 
   const store: TicketStore = {
@@ -133,13 +143,14 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[]; now?: 
         ticketRuns.set(id, {
           id, user_id: r.user_id, sprint_run_id: r.sprint_run_id, ticket_id: r.ticket_id, code: t.code, position: t.position,
           status: r.status, pr_number: null, head_sha: null, pr_branch: null, merged_head_sha: null, merged_pr_number: null, branch: null, branch_heads: {}, read_at: null, branch_pushed_at: null, pushed_at: null, attempts: 0,
-          last_run_id: null, last_run_attempt: null, started_at: r.started_at, merged_at: null, tests_result: null,
+          last_run_id: null, last_run_attempt: null, no_report_run_id: null, no_report_run_attempt: null, started_at: r.started_at, merged_at: null, tests_result: null,
         })
       }
     },
     recordBranch: async (id, branch, at) => {
       const t = ticketRuns.get(id)
       if (!t || t.branch_pushed_at !== null) return false
+      touch(id)
       t.branch = branch
       t.branch_pushed_at = at
       return true
@@ -155,41 +166,66 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[]; now?: 
         return true
       }
       if (t.branch_heads[branch] === sha) return false
+      touch(id)
       t.branch_heads = { ...t.branch_heads, [branch]: sha } // one statement in the database: `branch_heads || {branch: sha}`
       return true
     },
     recordPush: async (id, at) => {
       const t = ticketRuns.get(id)
-      if (t && (t.pushed_at === null || t.pushed_at < at)) t.pushed_at = at
+      if (t && (t.pushed_at === null || t.pushed_at < at)) {
+        touch(id)
+        t.pushed_at = at
+      }
     },
     markInProgress: async (id) => {
       const t = ticketRuns.get(id)
-      if (t?.status === "open") t.status = "in_progress"
+      if (t?.status === "open") {
+        touch(id)
+        t.status = "in_progress"
+      }
     },
     setBranch: async (id, branch) => {
       const t = ticketRuns.get(id)
-      if (t) t.branch = branch
+      // The real store updates only when the branch differs (no needless revision).
+      if (t && t.branch !== branch) {
+        touch(id)
+        t.branch = branch
+      }
     },
     linkPr: async (id, input) => link(id, input),
-    unlinkPr: async (id, pr, observedAt, reread): Promise<UnlinkOutcome> => {
+    unlinkPr: async (id, pr, observedAt, expectedRevision): Promise<UnlinkOutcome> => {
       const t = ticketRuns.get(id)
-      if (!t || t.pr_number !== pr || t.status === "done") return { unlinked: false, reason: null }
+      if (!t || t.pr_number !== pr || t.status === "done") return { unlinked: false, reason: null, revision: null }
       const at = Date.parse(observedAt)
       const seen = seenOf(id, pr)
-      if (seen !== null && at < seen) return { unlinked: false, reason: "stale" }
-      if (seen !== null && at === seen && !reread) return { unlinked: false, reason: "same_time_conflict" }
+      if (seen !== null && at < seen) return { unlinked: false, reason: "stale", revision: null }
+      if (seen !== null && at === seen && expectedRevision !== revisionOf(id)) return { unlinked: false, reason: "same_time_conflict", revision: revisionOf(id) }
       observe(id, pr, at)
       t.pr_number = null
       t.head_sha = null
       t.pr_branch = null
       t.status = "in_progress"
-      return { unlinked: true, reason: null }
+      return { unlinked: true, reason: null, revision: null }
     },
     applyTestRun: async (id, input) => {
       const t = ticketRuns.get(id)
       if (!t || !WORKING_STATUSES.includes(t.status) || t.pr_number !== input.pr || t.head_sha !== input.headSha) return "stale"
-      if (isRunCounted({ id: t.last_run_id, attempt: t.last_run_attempt }, { id: input.runId, attempt: input.attempt })) return "duplicate"
-      t.tests_result = { ...input.result, pr_number: input.pr, head_sha: input.headSha }
+      const run = { id: input.runId, attempt: input.attempt }
+      if (isRunCounted({ id: t.last_run_id, attempt: t.last_run_attempt }, run)) return "duplicate"
+      const r = input.result
+      if (r.status === "error" && r.error_kind === "no_report" && !r.block_reason) {
+        // ticket_apply_run, a run without a report: its own position; never replaces a result of this PR and head that is not a no_report.
+        if (isRunCounted({ id: t.no_report_run_id, attempt: t.no_report_run_attempt }, run)) return "duplicate"
+        const had = t.tests_result
+        if (had && had.head_sha === input.headSha && had.pr_number === input.pr && !(had.status === "error" && had.error_kind === "no_report")) return "duplicate"
+        t.tests_result = { ...r, pr_number: input.pr, head_sha: input.headSha }
+        t.attempts += 1
+        t.no_report_run_id = input.runId
+        t.no_report_run_attempt = input.attempt
+        t.status = input.nextStatus
+        return "applied"
+      }
+      t.tests_result = { ...r, pr_number: input.pr, head_sha: input.headSha }
       if (input.countAttempt !== false) t.attempts += 1
       t.last_run_id = input.runId
       t.last_run_attempt = input.attempt
@@ -255,7 +291,21 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[]; now?: 
         .map((t) => ({ ticket_run_id: t.id, pr: t.merged_pr_number as number, head_sha: t.merged_head_sha as string })),
     addActivity: async (a) => activityRow(a),
   }
-  return { store, sprintRuns, ticketRuns, activity, byCode: (code: string, runId = "sr1") => sorted(runId).find((t) => t.code === code)! }
+  // The BEFORE UPDATE trigger of the database: every call that changed a ticket run moves its revision. The body of each store method is
+  // synchronous, so the rows are compared right after the call starts, before anything else can run.
+  const snapshot = () => new Map([...ticketRuns].map(([id, t]) => [id, JSON.stringify(t)]))
+  for (const name of Object.keys(store) as (keyof TicketStore)[]) {
+    const original = store[name] as (...args: unknown[]) => Promise<unknown>
+    ;(store as Record<string, unknown>)[name] = (...args: unknown[]) => {
+      const before = snapshot()
+      touched.clear()
+      const result = original(...args)
+      for (const [id, t] of ticketRuns) if (touched.has(id) || before.get(id) !== JSON.stringify(t)) revisions.set(id, revisionOf(id) + 1)
+      touched.clear()
+      return result
+    }
+  }
+  return { store, sprintRuns, ticketRuns, activity, revisionOf, byCode: (code: string, runId = "sr1") => sorted(runId).find((t) => t.code === code)! }
 }
 
 export type FakeGithubOptions = {

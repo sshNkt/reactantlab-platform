@@ -14,19 +14,19 @@ describe("transition functions are called through rpc with the documented argume
   it("linkPr -> ticket_link_pr (mode defaults to keep) and reads the outcome", async () => {
     const { db, rpc } = fakeDb({ linked: true, previous_pr: 4, head_changed: true })
     const out = await createSupabaseTicketStore(db).linkPr("r1", { pr: 5, headSha: "h5", base: "main", prBranch: "slot-101-x", observedAt: "2027-01-12T10:00:00.000Z" })
-    expect(rpc).toHaveBeenCalledWith("ticket_link_pr", { p_ticket_run_id: "r1", p_pr: 5, p_head_sha: "h5", p_base: "main", p_pr_branch: "slot-101-x", p_mode: "keep", p_observed_at: "2027-01-12T10:00:00.000Z", p_reread: false })
-    expect(out).toEqual({ linked: true, previous_pr: 4, head_changed: true, reason: null })
+    expect(rpc).toHaveBeenCalledWith("ticket_link_pr", { p_ticket_run_id: "r1", p_pr: 5, p_head_sha: "h5", p_base: "main", p_pr_branch: "slot-101-x", p_mode: "keep", p_observed_at: "2027-01-12T10:00:00.000Z", p_expected_revision: null })
+    expect(out).toEqual({ linked: true, previous_pr: 4, head_changed: true, reason: null, revision: null })
   })
 
   it("linkPr: a refusal is not an error", async () => {
     const { db } = fakeDb({ linked: false, previous_pr: null, head_changed: false, reason: "base" })
-    expect(await createSupabaseTicketStore(db).linkPr("r1", { pr: 5, headSha: "h", base: "dev", prBranch: null, observedAt: "2027-01-12T10:00:00.000Z", mode: "newer" })).toEqual({ linked: false, previous_pr: null, head_changed: false, reason: "base" })
+    expect(await createSupabaseTicketStore(db).linkPr("r1", { pr: 5, headSha: "h", base: "dev", prBranch: null, observedAt: "2027-01-12T10:00:00.000Z", mode: "newer" })).toEqual({ linked: false, previous_pr: null, head_changed: false, reason: "base", revision: null })
   })
 
   it("unlinkPr -> ticket_unlink_pr", async () => {
     const { db, rpc } = fakeDb({ unlinked: true })
-    expect(await createSupabaseTicketStore(db).unlinkPr("r1", 5, "2027-01-12T10:00:00.000Z")).toEqual({ unlinked: true, reason: null })
-    expect(rpc).toHaveBeenCalledWith("ticket_unlink_pr", { p_ticket_run_id: "r1", p_pr: 5, p_observed_at: "2027-01-12T10:00:00.000Z", p_reread: false })
+    expect(await createSupabaseTicketStore(db).unlinkPr("r1", 5, "2027-01-12T10:00:00.000Z")).toEqual({ unlinked: true, reason: null, revision: null })
+    expect(rpc).toHaveBeenCalledWith("ticket_unlink_pr", { p_ticket_run_id: "r1", p_pr: 5, p_observed_at: "2027-01-12T10:00:00.000Z", p_expected_revision: null })
   })
 
   it("applyTestRun -> ticket_apply_run with the PR; a blocked run sends p_block", async () => {
@@ -51,23 +51,30 @@ describe("transition functions are called through rpc with the documented argume
   it("the time refusals are read strictly: stale and same_time_conflict", async () => {
     const link = { pr: 5, headSha: "h", base: "main", prBranch: null, observedAt: "2027-01-12T10:00:00.000Z" }
     for (const reason of ["stale", "same_time_conflict"] as const) {
-      expect(await createSupabaseTicketStore(fakeDb({ linked: false, previous_pr: 5, head_changed: false, reason }).db).linkPr("r1", link)).toMatchObject({ linked: false, reason })
-      expect(await createSupabaseTicketStore(fakeDb({ unlinked: false, reason }).db).unlinkPr("r1", 5, "2027-01-12T10:00:00.000Z")).toEqual({ unlinked: false, reason })
+      const revision = reason === "same_time_conflict" ? { revision: 4 } : {}
+      expect(await createSupabaseTicketStore(fakeDb({ linked: false, previous_pr: 5, head_changed: false, reason, ...revision }).db).linkPr("r1", link)).toMatchObject({ linked: false, reason, revision: revision.revision ?? null })
+      expect(await createSupabaseTicketStore(fakeDb({ unlinked: false, reason, ...revision }).db).unlinkPr("r1", 5, "2027-01-12T10:00:00.000Z")).toEqual({ unlinked: false, reason, revision: revision.revision ?? null })
       if (reason === "stale") expect(await createSupabaseTicketStore(fakeDb({ result: reason }).db).mergeTicket("r1", { pr: 5, headSha: "h", mergedAt: "2027-01-12T10:00:00.000Z", repoUrl: "https://github.com/o/r", observedAt: "2027-01-12T10:00:00.000Z" })).toBe(reason)
     }
     await expect(createSupabaseTicketStore(fakeDb({ linked: false, previous_pr: null, head_changed: false, reason: "weird" }).db).linkPr("r1", link)).rejects.toThrow("unexpected outcome")
     await expect(createSupabaseTicketStore(fakeDb({ linked: true, previous_pr: null, head_changed: false, reason: "stale" }).db).linkPr("r1", link)).rejects.toThrow("unexpected outcome")
+    // The conflict must carry a revision (a non-negative integer); a revision without a conflict is not expected either.
+    for (const bad of [undefined, -1, 1.5, "4", null]) {
+      await expect(createSupabaseTicketStore(fakeDb({ linked: false, previous_pr: 5, head_changed: false, reason: "same_time_conflict", revision: bad }).db).linkPr("r1", link)).rejects.toThrow("unexpected outcome")
+      await expect(createSupabaseTicketStore(fakeDb({ unlinked: false, reason: "same_time_conflict", revision: bad }).db).unlinkPr("r1", 5, "2027-01-12T10:00:00.000Z")).rejects.toThrow("unexpected outcome")
+    }
+    await expect(createSupabaseTicketStore(fakeDb({ linked: false, previous_pr: 5, head_changed: false, reason: "stale", revision: 4 }).db).linkPr("r1", link)).rejects.toThrow("unexpected outcome")
     await expect(createSupabaseTicketStore(fakeDb({ unlinked: false, reason: "weird" }).db).unlinkPr("r1", 5, "2027-01-12T10:00:00.000Z")).rejects.toThrow("unexpected outcome")
   })
 
-  it("a re-read snapshot is sent with p_reread", async () => {
+  it("a re-read snapshot is sent with p_expected_revision", async () => {
     const at = "2027-01-12T10:00:00.000Z"
     const a = fakeDb({ linked: true, previous_pr: 5, head_changed: true })
-    await createSupabaseTicketStore(a.db).linkPr("r1", { pr: 5, headSha: "h", base: "main", prBranch: null, observedAt: at, reread: true })
-    expect(a.rpc).toHaveBeenCalledWith("ticket_link_pr", expect.objectContaining({ p_reread: true }))
+    await createSupabaseTicketStore(a.db).linkPr("r1", { pr: 5, headSha: "h", base: "main", prBranch: null, observedAt: at, expectedRevision: 7 })
+    expect(a.rpc).toHaveBeenCalledWith("ticket_link_pr", expect.objectContaining({ p_expected_revision: 7 }))
     const b = fakeDb({ unlinked: true })
-    await createSupabaseTicketStore(b.db).unlinkPr("r1", 5, at, true)
-    expect(b.rpc).toHaveBeenCalledWith("ticket_unlink_pr", { p_ticket_run_id: "r1", p_pr: 5, p_observed_at: at, p_reread: true })
+    await createSupabaseTicketStore(b.db).unlinkPr("r1", 5, at, 7)
+    expect(b.rpc).toHaveBeenCalledWith("ticket_unlink_pr", { p_ticket_run_id: "r1", p_pr: 5, p_observed_at: at, p_expected_revision: 7 })
   })
 
   it("settleSprint -> sprint_settle", async () => {

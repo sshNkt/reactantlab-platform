@@ -43,16 +43,23 @@ function toRun(row: RunRow): SprintRunCtx {
 }
 
 const TICKET_RUN_COLUMNS =
-  "id, user_id, sprint_run_id, ticket_id, status, pr_number, head_sha, pr_branch, merged_head_sha, merged_pr_number, branch, read_at, branch_pushed_at, pushed_at, branch_heads, attempts, last_run_id, last_run_attempt, started_at, merged_at, tests_result, tickets!inner(code, position)"
-type TicketRunRow = Omit<TicketRun, "code" | "position" | "last_run_id"> & {
+  "id, user_id, sprint_run_id, ticket_id, status, pr_number, head_sha, pr_branch, merged_head_sha, merged_pr_number, branch, read_at, branch_pushed_at, pushed_at, branch_heads, attempts, last_run_id, last_run_attempt, no_report_run_id, no_report_run_attempt, started_at, merged_at, tests_result, tickets!inner(code, position)"
+type TicketRunRow = Omit<TicketRun, "code" | "position" | "last_run_id" | "no_report_run_id"> & {
   last_run_id: number | string | null
+  no_report_run_id: number | string | null
   tickets: { code: string; position: number } | { code: string; position: number }[]
 }
 
 function toTicketRun(row: TicketRunRow): TicketRun {
-  const { tickets, last_run_id, ...rest } = row
+  const { tickets, last_run_id, no_report_run_id, ...rest } = row
   const t = Array.isArray(tickets) ? tickets[0] : tickets
-  return { ...rest, code: t.code, position: t.position, last_run_id: last_run_id === null ? null : Number(last_run_id) }
+  return {
+    ...rest,
+    code: t.code,
+    position: t.position,
+    last_run_id: last_run_id === null ? null : Number(last_run_id),
+    no_report_run_id: no_report_run_id === null ? null : Number(no_report_run_id),
+  }
 }
 
 function fail(what: string, error: { message: string }): never {
@@ -82,6 +89,12 @@ export function createSupabaseTicketStore(db: Db = createAdminClient()): TicketS
   const oneOf = <T extends string>(name: string, value: unknown, allowed: readonly T[]): T => {
     if (typeof value === "string" && (allowed as readonly string[]).includes(value)) return value as T
     return fail(`rpc ${name}`, { message: "unexpected outcome" })
+  }
+
+  /** `revision` comes with a same-time conflict and only then: a non-negative integer (bigint arrives as a JSON number). */
+  const conflictRevision = (name: string, reason: string | null, value: unknown): number | null => {
+    if (reason !== "same_time_conflict") return value === undefined ? null : fail(`rpc ${name}`, { message: "unexpected outcome" })
+    return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : fail(`rpc ${name}`, { message: "unexpected outcome" })
   }
 
   const bool = (name: string, value: unknown): boolean => (typeof value === "boolean" ? value : fail(`rpc ${name}`, { message: "unexpected outcome" }))
@@ -135,7 +148,8 @@ export function createSupabaseTicketStore(db: Db = createAdminClient()): TicketS
       return changed(data, error, "ticket_runs branch")
     },
     async setBranch(id, branch) {
-      const { error } = await db.from("ticket_runs").update({ branch }).eq("id", id)
+      // Only when it changes: every write moves the row revision, and a push must not do that for nothing.
+      const { error } = await db.from("ticket_runs").update({ branch }).eq("id", id).or(`branch.is.null,branch.neq."${branch.replace(/["\\]/g, "\\$&")}"`)
       if (error) fail("ticket_runs branch", error)
     },
     async recordBranchHead(id, branch, sha) {
@@ -159,21 +173,21 @@ export function createSupabaseTicketStore(db: Db = createAdminClient()): TicketS
         p_pr_branch: input.prBranch,
         p_mode: input.mode ?? "keep",
         p_observed_at: input.observedAt,
-        p_reread: input.reread === true,
+        p_expected_revision: input.expectedRevision ?? null,
       })
       const previous = out.previous_pr
       if (previous !== null && typeof previous !== "number") fail("rpc ticket_link_pr", { message: "unexpected outcome" })
       const linked = bool("ticket_link_pr", out.linked)
       const reason = out.reason === undefined ? null : oneOf<LinkRefusal>("ticket_link_pr", out.reason, ["not_found", "not_working", "base", "stale", "same_time_conflict", "other_pr"])
       if (linked !== (reason === null)) fail("rpc ticket_link_pr", { message: "unexpected outcome" })
-      return { linked, previous_pr: previous, head_changed: bool("ticket_link_pr", out.head_changed), reason }
+      return { linked, previous_pr: previous, head_changed: bool("ticket_link_pr", out.head_changed), reason, revision: conflictRevision("ticket_link_pr", reason, out.revision) }
     },
-    async unlinkPr(id, pr, observedAt, reread) {
-      const out = await rpc("ticket_unlink_pr", { p_ticket_run_id: id, p_pr: pr, p_observed_at: observedAt, p_reread: reread === true })
+    async unlinkPr(id, pr, observedAt, expectedRevision) {
+      const out = await rpc("ticket_unlink_pr", { p_ticket_run_id: id, p_pr: pr, p_observed_at: observedAt, p_expected_revision: expectedRevision ?? null })
       const unlinked = bool("ticket_unlink_pr", out.unlinked)
       const reason = out.reason === undefined ? null : oneOf<"stale" | "same_time_conflict">("ticket_unlink_pr", out.reason, ["stale", "same_time_conflict"])
       if (unlinked && reason !== null) fail("rpc ticket_unlink_pr", { message: "unexpected outcome" })
-      return { unlinked, reason }
+      return { unlinked, reason, revision: conflictRevision("ticket_unlink_pr", reason, out.revision) }
     },
     async applyTestRun(id, input) {
       const out = await rpc("ticket_apply_run", {

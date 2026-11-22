@@ -3,6 +3,7 @@ import { DEFAULT_BRANCH, GRADED_EVENT } from "./github"
 import { isoNow, type TicketDeps } from "./deps"
 import { isRunCounted } from "./counted"
 import { isOwnPull } from "./link"
+import { MAX_REREADS } from "./observed"
 import { prUrl, type Loop } from "./loop"
 import { MAX_REPORT_BYTES, readReportFromZip, type ParsedReport } from "./report"
 import type { GradeRunInfo } from "./github"
@@ -134,9 +135,13 @@ export async function processGradeRun(deps: TicketDeps, loop: Loop, initial: Tic
     logRun(GRADE_RUN_PR_MISMATCH, run)
     return "not_this_pr"
   }
+  // A run without a report has its own position (`no_report_run_*`); it never competes with the confirmed one above, and a valid run
+  // with a smaller id than a no_report run is still counted.
+  if (!report && isRunCounted({ id: ticket.no_report_run_id, attempt: ticket.no_report_run_attempt }, run)) return "ignored"
 
   // A run without a report must not roll back a valid result of the same PR and head (a broken run of another PR with the same
-  // commit). Checked BEFORE GitHub is asked (getPull, the file list): a repeated reconcile pass must not cost API calls for it.
+  // commit). The database decides that under the lock (ticket_apply_run); this check only saves the GitHub calls (getPull, the file
+  // list): a repeated reconcile pass must not cost API calls for it.
   // Exception: a stored BLOCKED result. A blocked verdict does not depend on the report, and a new run (another attempt) of a blocked
   // PR must still be marked as handled (last_run_*) so that the reconcile does not return to it; that needs the file list.
   const had = ticket.tests_result
@@ -152,14 +157,15 @@ export async function processGradeRun(deps: TicketDeps, loop: Loop, initial: Tic
   }
   if (ticket.head_sha !== run.headSha) {
     // The synchronize event has not arrived yet: bind the new head first, as synchronize would.
-    const bind = (p: typeof pr, reread: boolean) =>
-      deps.store.linkPr(ticket.id, { pr: prNumber, headSha: run.headSha, base: p.baseRef, prBranch: p.headRef, observedAt: p.updatedAt, reread, mode: "keep" })
-    let linked = await bind(pr, false)
-    if (linked.reason === "same_time_conflict") {
-      // The same second, another state: read the PR again and judge by the fresh state; the re-read may write (database p_reread).
+    const bind = (p: typeof pr, expectedRevision?: number) =>
+      deps.store.linkPr(ticket.id, { pr: prNumber, headSha: run.headSha, base: p.baseRef, prBranch: p.headRef, observedAt: p.updatedAt, expectedRevision, mode: "keep" })
+    let linked = await bind(pr)
+    for (let reread = 0; linked.reason === "same_time_conflict" && linked.revision !== null && reread < MAX_REREADS; reread++) {
+      // The same second, another state: read the PR again and judge by the fresh state; the write is allowed only if the row is still
+      // at the revision the conflict reported (database p_expected_revision), otherwise it conflicts again and the PR is read again.
       const again = await deps.gh.getPull(loop.repo, prNumber)
       if (!again || again.state !== "open" || !isOwnPull(loop, again) || again.baseRef !== DEFAULT_BRANCH || again.headSha !== run.headSha) return "ignored"
-      linked = await bind(again, true)
+      linked = await bind(again, linked.revision)
     }
     if (!linked.linked) return "ignored"
     ticket = { ...ticket, head_sha: run.headSha }
@@ -296,7 +302,8 @@ export async function reconcileRunsFor(deps: TicketDeps, loop: Loop, ticket: Tic
     if (isRunCounted({ id: ticket.last_run_id, attempt: ticket.last_run_attempt }, run)) continue
     const report = await loadRunReport(deps, loop, run)
     if (!report) {
-      blank ??= run
+      // Counted already as a no_report (its own position): not a candidate again; older ones are counted too (lower id).
+      if (!isRunCounted({ id: ticket.no_report_run_id, attempt: ticket.no_report_run_attempt }, run)) blank ??= run
       continue
     }
     const loaded = { ...run, report }

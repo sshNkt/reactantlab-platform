@@ -185,7 +185,7 @@ async function reconcileLinkedPull(deps: TicketDeps, loop: Loop, ticket: TicketR
     const number = snapshot.number
     // Linked PR whose base is not main (the base was changed after linking, the event was lost): it does not count any more.
     if (snapshot.baseRef !== DEFAULT_BRANCH) {
-      await unlinkAndRebind(deps, current, own, number, snapshot.updatedAt, snapshot.reread === true)
+      await unlinkAndRebind(deps, current, own, number, snapshot.updatedAt, snapshot.expectedRevision)
       return
     }
     if (snapshot.merged) {
@@ -193,7 +193,7 @@ async function reconcileLinkedPull(deps: TicketDeps, loop: Loop, ticket: TicketR
       return
     }
     if (snapshot.state === "closed") {
-      await unlinkAndRebind(deps, current, own, number, snapshot.updatedAt, snapshot.reread === true)
+      await unlinkAndRebind(deps, current, own, number, snapshot.updatedAt, snapshot.expectedRevision)
       return
     }
     const linked = await linkPullRequest(deps, current, snapshot, true)

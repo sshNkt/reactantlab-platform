@@ -30,7 +30,7 @@ export async function applyPullState(deps: TicketDeps, loop: Loop, pr: PullInfo,
       console.info(`[tickets] pr #${pr.number}: base is ${pr.baseRef}, not ${DEFAULT_BRANCH}, ignored`)
       return
     }
-    if (await unlinkAndRebind(deps, loop, ticket, pr.number, pr.updatedAt, pr.reread === true)) console.info(`[tickets] pr #${pr.number}: base is now ${pr.baseRef}: unlinked from ${ticket.code}`)
+    if (await unlinkAndRebind(deps, loop, ticket, pr.number, pr.updatedAt, pr.expectedRevision)) console.info(`[tickets] pr #${pr.number}: base is now ${pr.baseRef}: unlinked from ${ticket.code}`)
     return
   }
 
@@ -48,5 +48,5 @@ export async function applyPullState(deps: TicketDeps, loop: Loop, pr: PullInfo,
     await handleMergedPull(deps, loop, ticket, { number: pr.number, headSha: pr.headSha, mergedAt, baseRef: pr.baseRef, updatedAt: pr.updatedAt })
     return
   }
-  if (await unlinkAndRebind(deps, loop, ticket, pr.number, pr.updatedAt, pr.reread === true)) console.info(`[tickets] pr #${pr.number} closed without merge: ${ticket.code} back in progress`)
+  if (await unlinkAndRebind(deps, loop, ticket, pr.number, pr.updatedAt, pr.expectedRevision)) console.info(`[tickets] pr #${pr.number} closed without merge: ${ticket.code} back in progress`)
 }
