@@ -1,16 +1,19 @@
 # Контракт отчёта grade-report
 
+Версия `reactantlab.grade-report/2` (RL-05, 22.11.2026): добавлено обязательное поле `pull_request` — связь прогона с PR берётся из отчёта, а не из `workflow_run.pull_requests`. Эталон переходит на `/2` в SL-08.
+
 Контракт между платформой и эталоном Slotly. Отчёт формирует эталон (отдельной задачей), платформа только читает.
 
 Workflow `grade` (`.github/workflows/grade.yml`) кладёт артефакт с именем `grade-report`, внутри файл `grade-report.json`:
 
 ```json
 {
-  "schema": "reactantlab.grade-report/1",
+  "schema": "reactantlab.grade-report/2",
   "ticket": "SLOT-102",
   "head_sha": "77e6186…",
   "tested_sha": "191186e…",
   "run": { "id": 44156966659, "attempt": 1 },
+  "pull_request": { "number": 12, "base_ref": "main", "base_sha": "a1b2c3d…", "head_sha": "77e6186…" },
   "suites": ["scaffold", "SLOT-101", "SLOT-102"],
   "status": "failed",
   "error": null,
@@ -26,10 +29,16 @@ Workflow `grade` (`.github/workflows/grade.yml`) кладёт артефакт �
 
 ## Поля
 
-- `schema` — версия контракта; другая версия отчёт не засчитывает.
+- `schema` — версия контракта; другая версия отчёт не засчитывает. Действует `reactantlab.grade-report/2`; отчёты `/1` платформа не принимает (в них нет связи с PR).
 - `ticket` — тикет, по которому выбраны наборы, или `null` (только каркас).
 - `head_sha` — коммит головы PR (`github.event.pull_request.head.sha`); `tested_sha` — коммит, на котором шли тесты (пробное слияние, `GITHUB_SHA`).
 - `run` — `GITHUB_RUN_ID`, `GITHUB_RUN_ATTEMPT`.
+- `pull_request` (обязательно, с версии `/2`) — PR, который запустил прогон, из события `pull_request` самого прогона:
+  - `number` — `github.event.pull_request.number`, целое ≥ 1;
+  - `base_ref` — `github.event.pull_request.base.ref` (имя ветки, например `main`);
+  - `base_sha` — `github.event.pull_request.base.sha` (коммит базы, из которого эталон восстанавливает тесты);
+  - `head_sha` — `github.event.pull_request.head.sha`; равен полю `head_sha` верхнего уровня.
+  Прогон не по событию `pull_request` отчёт с этим полем не пишет: такой отчёт платформа отклоняет (`no_report`).
 - `status`: `passed` | `failed` | `error`. `error` — проверка не дошла до тестов или у тикета нет прогнанных критериев: `error = { "kind": "build_failed" | "server_failed" | "unknown_ticket" | "no_tests" | "internal", "message": "<до 200 символов>" }`, `criteria` пустой (кроме `no_tests`: там критерии есть, но у текущего набора все `skipped`). Иначе `error = null`.
 - Правила `status`:
   - `failed` — есть хотя бы один критерий `failed` (в любом наборе);
@@ -57,7 +66,9 @@ Workflow `grade` (`.github/workflows/grade.yml`) кладёт артефакт �
 - Отчёт засчитывается, только если:
   - `workflow_run.path` = `.github/workflows/grade.yml`;
   - `workflow_run.event` = `pull_request` (прогоны по `push` не засчитываются: шаблон восстанавливает тесты из base только на `pull_request`; сверка запрашивает список прогонов с параметром `event=pull_request`: https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-workflow);
-  - `head_sha` отчёта = `workflow_run.head_sha` = текущая голова привязанного PR;
+  - `pull_request.number` = номер PR, привязанного к тикету (для позднего `passed` — номер слитого PR, `merged_pr_number`); `workflow_run.pull_requests` доказательством связи не считается (по документации GitHub там открытые PR с той же головой или веткой, не обязательно запустившие прогон);
+  - `pull_request.base_ref` = `main`;
+  - `pull_request.head_sha` = `head_sha` отчёта = `workflow_run.head_sha` = текущая голова привязанного PR (для позднего `passed` — голова слитого PR, `merged_head_sha`); `tested_sha` — коммит пробного слияния и с головой не сравнивается;
   - `ticket` = тикет, к которому привязан PR;
   - схема валидна;
   - PR не меняет файлы в `.github/` и `tests/`, а также `package.json` и `package-lock.json` в корне (иначе отчёт не засчитывается, `block_reason = tests_or_ci_modified`, плашка на тикете). Переименования учитываются: считаются и новый, и прежний путь файла.
@@ -71,7 +82,7 @@ Workflow `grade` (`.github/workflows/grade.yml`) кладёт артефакт �
 
 ## Слияние без зелёного отчёта
 
-Тикет закрывается слиянием только если последний засчитанный отчёт относится к голове слитого PR (`head.sha` из события `closed`) и его выведенный статус — `passed` без `block_reason`. Иначе (failed, error, no_report, блокировка, отчёта нет) тикет остаётся `in_progress`, привязка PR снимается (новый PR привяжется; побеждает PR с большим номером), день не растёт, следующий тикет остаётся закрытым; в ленту пишется `merged_unpassed` (`pr`, `ticket`, `head_sha`, один раз на PR). Слитый PR запоминается в самом прохождении тикета (`ticket_runs.merged_head_sha`, `merged_pr_number`; строка ленты — только история): пока нового PR нет, отчёт именно этой головы остаётся текущим для показа (шаг Tests красный при failed / error / блокировке); при привязке нового PR и при `done` запись очищается. Поздний `passed`: если прогон `grade` ровно для этой головы позже даст `passed` (событие `workflow_run` или сверка), тикет закрывается обычным слиянием. Для такого прогона правило «PR открыт» заменяется на «PR слит, из этого репозитория, голова = `run.head_sha`»; файлы проверяются по этому же PR.
+Тикет закрывается слиянием только если последний засчитанный отчёт относится к голове слитого PR (`head.sha` из события `closed`) и его выведенный статус — `passed` без `block_reason`. Иначе (failed, error, no_report, блокировка, отчёта нет) тикет остаётся `in_progress`, привязка PR снимается (новый PR привяжется; побеждает PR с большим номером), день не растёт, следующий тикет остаётся закрытым; в ленту пишется `merged_unpassed` (`pr`, `ticket`, `head_sha`, один раз на PR). Слитый PR запоминается в самом прохождении тикета (`ticket_runs.merged_head_sha`, `merged_pr_number`; строка ленты — только история): пока нового PR нет, отчёт именно этой головы остаётся текущим для показа (шаг Tests красный при failed / error / блокировке); при привязке нового PR и при `done` запись очищается. Поздний `passed`: если прогон `grade` ровно для этой головы позже даст `passed` (событие `workflow_run` или сверка) и `pull_request.number` отчёта = `merged_pr_number`, `pull_request.base_ref` = `main`, тикет закрывается обычным слиянием. Для такого прогона правило «PR открыт» заменяется на «PR слит, из этого репозитория, голова = `run.head_sha`»; файлы проверяются по этому же PR.
 
 ## Закрытие PR без слияния
 
