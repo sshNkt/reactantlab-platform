@@ -111,8 +111,9 @@ function activityFor(result: TestsResult): { kind: ActivityKind; params: Record<
 
 /**
  * Counts one finished grade run for the ticket (docs/contracts/grade-report.md): stale commit, already counted run and
- * non-working tickets are ignored; PR files are checked first (a PR that changes .github/ or tests/ is not graded and
- * its report is downloaded only to learn the PR, and is not used); the report is validated; the status is derived by the platform.
+ * non-working tickets are ignored; the report is downloaded first, because it proves which PR the run belongs to; then the PR is
+ * read from GitHub (the head must be the current one) and its files are checked (a PR that changes .github/ or tests/ is not
+ * graded: the report is not used); the report is validated; the status is derived by the platform.
  * A blocked run is marked as handled (last_run_id/attempt) so the reconcile does not process it again, but it is not an
  * attempt: `attempts` does not grow. The feed line "Tests not counted" is written once per run id + attempt.
  *
@@ -133,6 +134,13 @@ export async function processGradeRun(deps: TicketDeps, loop: Loop, initial: Tic
     logRun(GRADE_RUN_PR_MISMATCH, run)
     return "not_this_pr"
   }
+
+  // A run without a report must not roll back a valid result of the same PR and head (a broken run of another PR with the same
+  // commit). Checked BEFORE GitHub is asked (getPull, the file list): a repeated reconcile pass must not cost API calls for it.
+  // Exception: a stored BLOCKED result. A blocked verdict does not depend on the report, and a new run (another attempt) of a blocked
+  // PR must still be marked as handled (last_run_*) so that the reconcile does not return to it; that needs the file list.
+  const had = ticket.tests_result
+  if (!report && had && !had.block_reason && had.pr_number === prNumber && had.head_sha === run.headSha && had.error_kind !== "no_report") return "ignored"
 
   // GitHub is the source of truth for the head: the run counts only if it ran on the commit the open PR has now.
   // The files below are read at the current head, so a run of an older commit could hide a changed workflow.
@@ -159,9 +167,7 @@ export async function processGradeRun(deps: TicketDeps, loop: Loop, initial: Tic
 
   const files = await deps.gh.listPullFilePaths(loop.repo, prNumber)
   const blocked = files.truncated || files.paths.some(isBlockedPath)
-  // A run without a report must not roll back a valid result of the same PR and head (a broken run of another PR with the same commit).
-  // A blocked PR is the exception: that verdict does not depend on the report.
-  const had = ticket.tests_result
+  // Only a stored blocked result got here (the check above): if the PR is not blocked now, a run without a report still must not replace it.
   if (!report && !blocked && had && had.pr_number === prNumber && had.head_sha === run.headSha && had.error_kind !== "no_report") return "ignored"
   const verdict = judge(ticket, run, report, blocked)
   const counts = summarize(verdict.report)

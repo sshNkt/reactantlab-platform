@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { reconcile } from "@/lib/tickets/reconcile"
 import { evMirrored as ev, HEAD, greenRun, openPull, pullPayload, pushPayload, world } from "./stubs/ticket-world"
 
@@ -48,67 +48,128 @@ describe("reconcile: a newer PR of a linked ticket", () => {
   })
 })
 
-describe("reconcile: a push to a new branch when the steps are filled", () => {
+describe("reconcile: a push is found by the head sha of a branch", () => {
   const T0 = Date.parse("2027-01-11T14:00:00Z")
+  const heads = (w: Awaited<ReturnType<typeof withPr>>) => w.byCode("SLOT-101").branch_heads
   async function filled() {
     const w = await withPr()
     expect(w.byCode("SLOT-101")).toMatchObject({ branch: "slot-101-fix" })
-    expect(w.byCode("SLOT-101").branch_pushed_at).not.toBeNull()
-    expect(w.byCode("SLOT-101").pushed_at).not.toBeNull()
     w.branches.set("slot-101-fix", 1)
-    w.branchDates.set("slot-101-fix", new Date(T0 - 60_000).toISOString())
+    w.branchShas.set("slot-101-fix", "sha-1")
+    await w.store.recordBranchHead(w.byCode("SLOT-101").id, "slot-101-fix", "sha-1")
     return w
   }
+  const pushes = (w: Awaited<ReturnType<typeof withPr>>) => w.activity.filter((a) => a.kind === "branch_pushed")
 
-  it("a newer branch with commits becomes the ticket branch and records a push", async () => {
+  it("a new branch with commits becomes the ticket branch and records a push", async () => {
     const w = await filled()
     w.clock.now = T0 + 3600_000
     w.branches.set("slot-101-second", 2)
-    w.branchDates.set("slot-101-second", new Date(T0 + 1800_000).toISOString())
     await reconcile(w.deps, "u1")
     const t = w.byCode("SLOT-101")
     expect(t.branch).toBe("slot-101-second")
     expect(t.pushed_at).toBe(new Date(w.clock.now).toISOString())
-    expect(w.activity.filter((a) => a.kind === "branch_pushed")).toHaveLength(2)
+    expect(pushes(w)).toHaveLength(2)
+    expect(heads(w)).toEqual({ "slot-101-fix": "sha-1", "slot-101-second": "head-of-slot-101-second" })
   })
 
-  it("a commit dated in the future does not record a push on every reconcile, and two such branches do not make the branch jump", async () => {
+  it("a ticket in review is checked too: a push to a new branch is noticed", async () => {
     const w = await filled()
+    w.ticketRuns.get(w.byCode("SLOT-101").id)!.status = "in_review"
     w.clock.now = T0 + 3600_000
-    w.branches.set("slot-101-future-a", 1)
-    w.branches.set("slot-101-future-b", 1)
-    w.branchDates.set("slot-101-future-a", new Date(w.clock.now + 86_400_000).toISOString())
-    w.branchDates.set("slot-101-future-b", new Date(w.clock.now + 2 * 86_400_000).toISOString())
-    const before = { ...w.byCode("SLOT-101") }
+    w.branches.set("slot-101-more", 1)
     await reconcile(w.deps, "u1")
-    w.clock.now += 61_000
-    await reconcile(w.deps, "u1")
-    expect(w.byCode("SLOT-101")).toMatchObject({ branch: before.branch, pushed_at: before.pushed_at })
-    expect(w.activity.filter((a) => a.kind === "branch_pushed")).toHaveLength(1)
+    expect(w.byCode("SLOT-101")).toMatchObject({ branch: "slot-101-more", status: "in_review", pushed_at: new Date(w.clock.now).toISOString() })
   })
 
-  it("an older branch, a branch without commits and the recorded one change nothing", async () => {
+  it("an old commit pushed late to a new branch is noticed: the sha is new for that branch", async () => {
     const w = await filled()
     w.clock.now = T0 + 3600_000
-    w.branches.set("slot-101-old", 3)
-    w.branchDates.set("slot-101-old", new Date(T0 - 3600_000).toISOString())
-    w.branches.set("slot-101-empty", 0)
-    w.branchDates.set("slot-101-empty", new Date(T0 + 1800_000).toISOString())
-    const before = { ...w.byCode("SLOT-101") }
+    w.branches.set("slot-101-late", 1)
+    w.branchShas.set("slot-101-late", "sha-1") // the very commit that slot-101-fix already has
     await reconcile(w.deps, "u1")
-    expect(w.byCode("SLOT-101")).toMatchObject({ branch: "slot-101-fix", pushed_at: before.pushed_at })
+    expect(w.byCode("SLOT-101").branch).toBe("slot-101-late")
+    expect(heads(w)["slot-101-late"]).toBe("sha-1")
   })
 
   it("new commits on the recorded branch update the push time once", async () => {
     const w = await filled()
     w.clock.now = T0 + 3600_000
-    w.branchDates.set("slot-101-fix", new Date(T0 + 1800_000).toISOString())
+    w.branchShas.set("slot-101-fix", "sha-2")
     await reconcile(w.deps, "u1")
     const first = w.byCode("SLOT-101").pushed_at
     expect(first).toBe(new Date(w.clock.now).toISOString())
     w.clock.now += 61_000
     await reconcile(w.deps, "u1")
     expect(w.byCode("SLOT-101").pushed_at).toBe(first)
+  })
+
+  it("two branches that changed at once: the ticket branch does not jump between them on repeated reconciles", async () => {
+    const w = await filled()
+    w.branches.set("slot-101-a", 1)
+    w.branches.set("slot-101-b", 1)
+    const seen: (string | null)[] = []
+    for (let i = 0; i < 3; i++) {
+      w.clock.now = T0 + (i + 1) * 3600_000
+      await reconcile(w.deps, "u1")
+      seen.push(w.byCode("SLOT-101").branch)
+    }
+    expect(seen).toEqual(["slot-101-b", "slot-101-b", "slot-101-b"]) // not the current branch among the changed: the last by name
+    expect(pushes(w)).toHaveLength(2)
+  })
+
+  it("the current ticket branch stays when it is among the changed ones", async () => {
+    const w = await filled()
+    w.branchShas.set("slot-101-fix", "sha-2")
+    w.branches.set("slot-101-zzz", 1)
+    await reconcile(w.deps, "u1")
+    expect(w.byCode("SLOT-101").branch).toBe("slot-101-fix")
+  })
+
+  it("a branch without commits of its own and an unchanged branch change nothing, but the head is recorded", async () => {
+    const w = await filled()
+    w.clock.now = T0 + 3600_000
+    w.branches.set("slot-101-empty", 0)
+    const before = { ...w.byCode("SLOT-101") }
+    await reconcile(w.deps, "u1")
+    expect(w.byCode("SLOT-101")).toMatchObject({ branch: "slot-101-fix", pushed_at: before.pushed_at })
+    expect(heads(w)["slot-101-empty"]).toBe("head-of-slot-101-empty")
+    w.clock.now += 61_000
+    vi.mocked(w.gh.aheadBy).mockClear()
+    await reconcile(w.deps, "u1")
+    expect(w.gh.aheadBy).not.toHaveBeenCalled()
+  })
+
+  it("the push webhook records the head sha of the branch (`after`); the reconcile then sees nothing new", async () => {
+    const w = await withPr()
+    const sha = "b".repeat(40)
+    await ev(w, "push", null, pushPayload("slot-101-hook", { after: sha }))
+    expect(heads(w)["slot-101-hook"]).toBe(sha)
+    w.branches.set("slot-101-hook", 1)
+    w.branchShas.set("slot-101-hook", sha)
+    w.clock.now += 3600_000
+    const before = w.byCode("SLOT-101").pushed_at
+    await reconcile(w.deps, "u1")
+    expect(w.byCode("SLOT-101").pushed_at).toBe(before)
+  })
+
+  it("a deleted branch drops its record: created again at the same commit it counts as a push", async () => {
+    const w = await filled()
+    w.clock.now = T0 + 3600_000
+    await ev(w, "push", null, { ref: "refs/heads/slot-101-fix", repository: { id: 900, full_name: "org/slotly-octo" }, deleted: true, after: "0".repeat(40) })
+    expect(heads(w)).toEqual({})
+    w.clock.now += 3600_000
+    await reconcile(w.deps, "u1") // the branch is created again at sha-1, the commit it had before
+    expect(w.byCode("SLOT-101").pushed_at).toBe(new Date(w.clock.now).toISOString())
+    expect(heads(w)).toEqual({ "slot-101-fix": "sha-1" })
+  })
+
+  it("the webhook does not record a push without commits, a missing sha, or the zero sha of a deleted branch", async () => {
+    const w = await withPr()
+    await ev(w, "push", null, pushPayload("slot-101-x", { after: "c".repeat(40), commits: [] }))
+    await ev(w, "push", null, pushPayload("slot-101-y"))
+    await ev(w, "push", null, pushPayload("slot-101-z", { after: "0".repeat(40) }))
+    expect(heads(w)).toEqual({})
   })
 })
 

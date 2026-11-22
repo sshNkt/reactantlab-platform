@@ -364,9 +364,14 @@ describe("grade run: which runs count", () => {
     it("a run without a report does not roll back a valid result of the same PR and head", async () => {
       const w = await secondTicket()
       await send(w, 13, 5)
+      vi.mocked(w.gh.getPull).mockClear()
+      vi.mocked(w.gh.listPullFilePaths).mockClear()
       await run(w, 14)
       expect(w.byCode("SLOT-102")).toMatchObject({ attempts: 1, last_run_id: 13 })
       expect(result(w)).toMatchObject({ status: "failed" })
+      // decided before GitHub is asked: no PR read, no file list
+      expect(w.gh.listPullFilePaths).not.toHaveBeenCalled()
+      expect(w.gh.getPull).not.toHaveBeenCalled()
     })
 
     it("a report of schema /1 (no pull_request) is no_report", async () => {

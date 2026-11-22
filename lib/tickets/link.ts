@@ -1,4 +1,5 @@
-import { errorText, type TicketDeps } from "./deps"
+import type { TicketDeps } from "./deps"
+import { GithubRateLimitError, logError } from "./errors"
 import { DEFAULT_BRANCH } from "./github"
 import { byCode, prUrl, type Loop } from "./loop"
 import { ticketCodeFromBranch, ticketCodeFromTitle } from "./branch"
@@ -109,7 +110,8 @@ export async function linkPullRequest(deps: TicketDeps, loop: Loop, pr: PullRef,
 /**
  * The linked PR was closed without a merge: it is unlinked (ticket back in progress); if the ticket has another open PR of its
  * own (by the branch / title rules, the highest number), that one is linked instead. A failure of the GitHub read is only
- * logged: the ticket is then without a PR, and the reconcile links the remaining open PR on its next cycle.
+ * logged: the ticket is then without a PR, and the reconcile links the remaining open PR on its next cycle. The GitHub rate limit is
+ * the exception: it is thrown (the unlink is already written; for the webhook that is a failed delivery, the reconcile heals it).
  */
 export async function unlinkAndRebind(deps: TicketDeps, loop: Loop, ticket: TicketRun, closedNumber: number, observedAt: string, reread = false): Promise<boolean> {
   const unlinked = await deps.store.unlinkPr(ticket.id, closedNumber, observedAt, reread)
@@ -128,7 +130,9 @@ export async function unlinkAndRebind(deps: TicketDeps, loop: Loop, ticket: Tick
       await linkPullRequest(deps, current, snapshot, false)
     })
   } catch (error) {
-    console.error(`[tickets] rebind after closing pr #${closedNumber} failed: ${errorText(error)}`)
+    // The rate limit stops the whole round; any other failure of the rebind is only logged (the next reconcile retries).
+    if (error instanceof GithubRateLimitError) throw error
+    logError("rebind after closing pr failed", error)
   }
   return true
 }

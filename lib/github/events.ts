@@ -1,5 +1,6 @@
 import { handleTicketEvent, recordJoined } from "@/lib/tickets/handle-event"
 import type { TicketDeps } from "@/lib/tickets/deps"
+import { codeText } from "@/lib/tickets/errors"
 import { HANDLED_EVENTS, PayloadTooLargeError, isValidSignature, readBodyLimited } from "./webhook"
 
 export type StoredEvent = {
@@ -156,7 +157,7 @@ export async function handleWebhook(request: Request, deps: WebhookDeps): Promis
       // the claim is free again for GitHub's redelivery, and the reconcile of the screens is the safety net.
       deps.defer(() =>
         processClaimed().catch((error) => {
-          console.error(`[github-webhook] deferred failed event=${event} delivery=${deliveryId}`, error instanceof Error ? error.message.split("\n")[0] : "unknown")
+          console.error(`[github-webhook] deferred failed event=${event} delivery=${deliveryId} ${codeText(error)}`)
         }),
       )
       console.info(`[github-webhook] event=${event} action=${action ?? "-"} delivery=${deliveryId} deferred`)
@@ -168,7 +169,7 @@ export async function handleWebhook(request: Request, deps: WebhookDeps): Promis
     return json({ ok: true, handled })
   } catch (error) {
     // A 5xx shows the failed delivery in GitHub, where it can be redelivered.
-    console.error(`[github-webhook] failed event=${event} delivery=${deliveryId}`, error instanceof Error ? error.message : "unknown")
+    console.error(`[github-webhook] failed event=${event} delivery=${deliveryId} ${codeText(error)}`)
     return json({ error: "processing failed" }, 500)
   }
 }

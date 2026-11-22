@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest"
 import { handleCron, secretMatches } from "@/lib/tickets/cron"
+import { DbError, GithubRateLimitError, ReportInvalidError, errorCode, errorLine } from "@/lib/tickets/errors"
+import { reconcile } from "@/lib/tickets/reconcile"
+import { unlinkAndRebind } from "@/lib/tickets/link"
 import { reconcileAll } from "@/lib/tickets/reconcile-all"
 import { HEAD, openPull, world } from "./stubs/ticket-world"
 
@@ -50,13 +53,13 @@ describe("cron route handler", () => {
     info.mockRestore()
   })
 
-  it("a failed sweep is logged without details of the error beyond its first line, and does not throw", async () => {
+  it("a failed sweep is logged by code only (no message), and does not throw", async () => {
     const d = setup()
     const spy = vi.spyOn(console, "error").mockImplementation(() => undefined)
     const res = await handleCron(req(`Bearer ${SECRET}`), { secret: SECRET, sweep: async () => { throw new Error("db down\nsecret detail") }, defer: d.defer })
     expect(res.status).toBe(202)
     await expect(d.deferred[0]()).resolves.toBeUndefined()
-    expect(spy).toHaveBeenCalledWith("[cron] sweep failed: db down")
+    expect(spy).toHaveBeenCalledWith("[tickets] cron sweep failed unknown")
     spy.mockRestore()
   })
 
@@ -144,6 +147,70 @@ describe("reconcileAll: GitHub rate limit", () => {
     const w2 = await twoRuns()
     w2.rate.value = new Error("HTTP 403")
     expect((await reconcileAll(w2.deps)).checked).toBe(2)
+  })
+})
+
+describe("reconcileAll: the GitHub limit hit in the middle of a round", () => {
+  const limited = (status: number) => new GithubRateLimitError(status, 42)
+
+  it.each([403, 429])("%i stops the round: the runs after it are not touched, one log line, no message", async (status) => {
+    const w = await twoRuns()
+    vi.mocked(w.gh.listRecentPulls).mockRejectedValue(limited(status))
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    const res = await reconcileAll(w.deps)
+    expect(res).toEqual({ checked: 1, reconciled: 0, skipped: 0, failed: 1 })
+    expect(w.gh.listRecentPulls).toHaveBeenCalledTimes(1)
+    expect(err.mock.calls.map((c) => c.join(" "))).toEqual([`[tickets] sweep: a run failed github_rate_limited status=${status} retry_after=42`])
+    // the second run was not claimed: it is still the first in the queue
+    expect(await w.store.listActiveSprintRuns(5)).toHaveLength(2)
+    err.mockRestore()
+  })
+
+  it("the reconcile of one run throws the limit up (not swallowed by a step); other errors of a step are only logged by code", async () => {
+    const w = await twoRuns()
+    vi.mocked(w.gh.listBranches).mockRejectedValue(new GithubRateLimitError(403, null))
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    await expect(reconcile(w.deps, "u1")).rejects.toBeInstanceOf(GithubRateLimitError)
+    err.mockClear()
+    const w2 = await twoRuns()
+    vi.mocked(w2.gh.listBranches).mockRejectedValue(Object.assign(new Error("boom https://x/?token=abc"), { status: 502 }))
+    await expect(reconcile(w2.deps, "u1")).resolves.toMatchObject({ ran: true })
+    const lines = err.mock.calls.map((c) => c.join(" "))
+    expect(lines).toContain("[tickets] reconcile branches failed github_http status=502")
+    expect(lines.join("\n")).not.toMatch(/boom|token|https/)
+    err.mockRestore()
+  })
+})
+
+describe("unlinkAndRebind", () => {
+  it("passes the GitHub limit up (the unlink is already written); another read failure is only logged", async () => {
+    const w = await twoRuns()
+    const t = w.byCode("SLOT-101")
+    w.ticketRuns.get(t.id)!.pr_number = 5
+    const loop = { run: (await w.store.getSprintRun("sr1"))!, tickets: await w.store.listTicketRuns("sr1"), repo: { owner: "org", name: "slotly-octo" } } as never
+    vi.mocked(w.gh.listOpenPulls).mockRejectedValue(new GithubRateLimitError(403, 10))
+    await expect(unlinkAndRebind(w.deps, loop, t, 5, "2027-01-11T14:05:00Z")).rejects.toBeInstanceOf(GithubRateLimitError)
+    expect(w.byCode("SLOT-101").pr_number).toBeNull()
+
+    w.ticketRuns.get(t.id)!.pr_number = 6
+    vi.mocked(w.gh.listOpenPulls).mockRejectedValue(Object.assign(new Error("x"), { status: 502 }))
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    await expect(unlinkAndRebind(w.deps, loop, t, 6, "2027-01-11T14:06:00Z")).resolves.toBe(true)
+    expect(err.mock.calls.map((c) => c.join(" "))).toEqual(["[tickets] rebind after closing pr failed github_http status=502"])
+    err.mockRestore()
+  })
+})
+
+describe("log lines of errors", () => {
+  it("errorCode / errorLine give a controlled code and status, never the message", () => {
+    expect(errorCode(new GithubRateLimitError(429, 5))).toEqual({ code: "github_rate_limited", status: 429 })
+    expect(errorCode(Object.assign(new Error("x"), { status: 502 }))).toEqual({ code: "github_http", status: 502 })
+    expect(errorCode(new DbError("tickets select", "secret"))).toEqual({ code: "db_error" })
+    expect(errorCode(new ReportInvalidError("x"))).toEqual({ code: "report_invalid" })
+    expect(errorCode(new Error("x"))).toEqual({ code: "unknown" })
+    expect(errorCode("text")).toEqual({ code: "unknown" })
+    expect(errorLine("sweep", Object.assign(new Error("password=1"), { status: 500 }))).toBe("[tickets] sweep github_http status=500")
+    expect(errorLine("sweep", new DbError("t", "password=1"))).toBe("[tickets] sweep db_error")
   })
 })
 

@@ -1,5 +1,9 @@
 import type { InstallationClient } from "@/lib/github/server"
+import { toRateLimit } from "./errors"
 import { GRADED_EVENT, type GradeGithub, type GradeRunInfo, type PullInfo } from "./github"
+
+/** All this module needs from the installation client. */
+type Client = Pick<InstallationClient, "request">
 
 const GRADE_WORKFLOW_FILE = "grade.yml"
 const ARTIFACT_NAME = "grade-report"
@@ -38,17 +42,30 @@ const toPull = (p: PullData): PullInfo => ({
  * Real implementation on the installation client. Documentation of every call:
  *  - list pull requests: https://docs.github.com/en/rest/pulls/pulls#list-pull-requests
  *  - list pull requests with state=all (reconcile): same page, parameters state, sort, direction, per_page, page
- *  - list branches: https://docs.github.com/en/rest/branches/branches#list-branches
+ *  - list branches: https://docs.github.com/en/rest/branches/branches#list-branches (response fields used: name, commit.sha)
  *  - compare two commits: https://docs.github.com/en/rest/commits/commits#compare-two-commits
- *  - get a commit: https://docs.github.com/en/rest/commits/commits#get-a-commit (response field used: commit.committer.date)
  *  - get a pull request: https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request
  *    (response fields used: number, state, merged, merged_at, updated_at, title, head.ref, head.sha, head.repo.id, base.ref, base.repo.id)
  *  - list pull requests files: https://docs.github.com/en/rest/pulls/pulls#list-pull-requests-files
  *  - list workflow runs for a workflow: https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-workflow
  *  - list workflow run artifacts: https://docs.github.com/en/rest/actions/artifacts#list-workflow-run-artifacts
  *  - download an artifact: https://docs.github.com/en/rest/actions/artifacts#download-an-artifact
+ *  - rate limit (403 / 429 with x-ratelimit-remaining: 0 or retry-after, x-ratelimit-reset):
+ *    https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#exceeding-the-rate-limit
+ *    -> every request below that hits it throws GithubRateLimitError (see ./errors.ts).
  */
-export function createGradeGithub(getGh: () => Promise<InstallationClient>, fetchImpl: typeof fetch = fetch): GradeGithub {
+export function createGradeGithub(getClient: () => Promise<InstallationClient>, fetchImpl: typeof fetch = fetch): GradeGithub {
+  const getGh = async (): Promise<Client> => {
+    const client = await getClient()
+    const request = (async (...args: Parameters<Client["request"]>) => {
+      try {
+        return await client.request(...args)
+      } catch (e) {
+        throw toRateLimit(e) ?? e
+      }
+    }) as Client["request"]
+    return { request }
+  }
   return {
     // TODO: only the first page (100 open PRs) is read. A repository with more open PRs is not expected in the beta;
     // page through the list (or use the reconcile's listRecentPulls) before opening beyond it.
@@ -88,17 +105,18 @@ export function createGradeGithub(getGh: () => Promise<InstallationClient>, fetc
       return out
     },
 
-    async listBranchNames(repo, maxPages) {
+    async listBranches(repo, maxPages) {
       const gh = await getGh()
-      const names: string[] = []
+      const out: { name: string; sha: string }[] = []
       for (let page = 1; page <= Math.max(maxPages, 1); page++) {
         // https://docs.github.com/en/rest/branches/branches#list-branches (permission: Contents, read)
         const { data } = await gh.request("GET /repos/{owner}/{repo}/branches", { owner: repo.owner, repo: repo.name, per_page: 100, page })
-        const list = data as unknown as { name: string }[]
-        names.push(...list.map((b) => b.name))
+        // Fields used: name, commit.sha.
+        const list = data as unknown as { name: string; commit?: { sha?: string } | null }[]
+        for (const b of list) if (typeof b.commit?.sha === "string") out.push({ name: b.name, sha: b.commit.sha })
         if (list.length < 100) break
       }
-      return names
+      return out
     },
 
     async aheadBy(repo, base, head) {
@@ -114,20 +132,6 @@ export function createGradeGithub(getGh: () => Promise<InstallationClient>, fetc
         return typeof data.ahead_by === "number" ? data.ahead_by : 0
       } catch (e) {
         if (statusOf(e) === 404) return 0
-        throw e
-      }
-    },
-
-    async lastCommitAt(repo, ref) {
-      const gh = await getGh()
-      try {
-        // https://docs.github.com/en/rest/commits/commits#get-a-commit (permission: Contents, read); `ref` may be a branch name.
-        // Field used: commit.committer.date.
-        const { data } = await gh.request("GET /repos/{owner}/{repo}/commits/{ref}", { owner: repo.owner, repo: repo.name, ref })
-        const date = (data as unknown as { commit?: { committer?: { date?: string | null } | null } }).commit?.committer?.date
-        return typeof date === "string" ? date : null
-      } catch (e) {
-        if (statusOf(e) === 404 || statusOf(e) === 422) return null
         throw e
       }
     },
@@ -240,7 +244,7 @@ export function createGradeGithub(getGh: () => Promise<InstallationClient>, fetc
 }
 
 /** 302 -> Location. `redirect: "manual"` keeps the token away from the storage host and lets us read the header. */
-async function artifactLocation(gh: InstallationClient, repo: { owner: string; name: string }, artifactId: number): Promise<string | null> {
+async function artifactLocation(gh: Client, repo: { owner: string; name: string }, artifactId: number): Promise<string | null> {
   try {
     const res = await gh.request("GET /repos/{owner}/{repo}/actions/artifacts/{artifact_id}/{archive_format}", {
       owner: repo.owner,

@@ -6,6 +6,7 @@ import { createAdminClient } from "@/lib/supabase/admin"
 import { getInstallationClient, getOrg } from "@/lib/github/server"
 import { createSupabaseStartStore } from "@/lib/projects/store"
 import { startProject } from "@/lib/projects/start-project"
+import { errorLine } from "@/lib/tickets/errors"
 import { ensureTicketRuns } from "@/lib/tickets/start"
 import { createSupabaseTicketStore } from "@/lib/tickets/supabase-store"
 import { isTicketCode, recordRead } from "@/lib/tickets/read"
@@ -31,7 +32,7 @@ export async function startProjectAction(): Promise<StartProjectState> {
     if (!result.ok) return { status: "error" }
   } catch (error) {
     // Missing env or client setup; no secrets in the message.
-    console.error("start project: setup failed", error instanceof Error ? error.message : "unknown")
+    console.error(errorLine("start project: setup failed", error, "app"))
     return { status: "error" }
   }
   revalidatePath("/app")
@@ -52,7 +53,7 @@ export async function resendInviteAction(): Promise<StartProjectState> {
     })
     if (!result.ok) return { status: "error" }
   } catch (error) {
-    console.error("resend invite: setup failed", error instanceof Error ? error.message : "unknown")
+    console.error(errorLine("resend invite: setup failed", error, "app"))
     return { status: "error" }
   }
   revalidatePath("/app")
@@ -75,6 +76,6 @@ export async function markTicketReadAction(code: string): Promise<void> {
   try {
     await recordRead(user.id, code)
   } catch (error) {
-    console.error("mark ticket read failed:", error instanceof Error ? error.message.split("\n")[0] : "unknown")
+    console.error(errorLine("mark ticket read failed", error))
   }
 }

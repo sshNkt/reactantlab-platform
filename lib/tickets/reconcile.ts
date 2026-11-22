@@ -1,4 +1,5 @@
-import { errorText, nowOf, type TicketDeps } from "./deps"
+import { nowOf, type TicketDeps } from "./deps"
+import { GithubRateLimitError, logError } from "./errors"
 import { reconcileRunsFor } from "./grade"
 import { ticketCodeFromBranch } from "./branch"
 import { DEFAULT_BRANCH } from "./github"
@@ -52,7 +53,9 @@ const needsSettle = (tickets: TicketRun[], currentDay: number) =>
  *     (branch, title, the only open one); an open one is linked, a merged one is linked and the ticket is closed by the same
  *     handling as the webhook (older PRs first, so that a ticket merged first unlocks the next);
  *   - the finished grade runs of the head commit (the report of a run must name the PR), if not counted yet -> same handling as workflow_run.
- * GitHub errors are logged per step and never thrown: the page shows the stored state.
+ * GitHub errors are logged per step (code and status only) and do not stop the other steps: the page shows the stored state.
+ * Exception: `GithubRateLimitError` (403 / 429 with the limit used up) is thrown out of `reconcile`; the sweep stops on it and
+ * the screen just does not go on.
  */
 export async function reconcile(deps: TicketDeps, userId: string, options: ReconcileOptions = {}): Promise<ReconcileResult> {
   try {
@@ -80,7 +83,9 @@ export async function reconcile(deps: TicketDeps, userId: string, options: Recon
     await step("merged without passing", () => reconcileUnpassedMerges(deps, loop))
     return { ran: true }
   } catch (error) {
-    console.error(`[tickets] reconcile failed: ${errorText(error)}`)
+    // The GitHub rate limit is not a failure of this run: it goes up, so that the sweep stops and the screen does not go on.
+    if (error instanceof GithubRateLimitError) throw error
+    logError("reconcile failed", error)
     return { ran: false, failed: true }
   }
 }
@@ -89,7 +94,9 @@ async function step(name: string, fn: () => Promise<void>): Promise<void> {
   try {
     await fn()
   } catch (error) {
-    console.error(`[tickets] reconcile ${name} failed: ${errorText(error)}`)
+    // The rate limit is never swallowed: the next steps would only hit it again.
+    if (error instanceof GithubRateLimitError) throw error
+    logError(`reconcile ${name} failed`, error)
   }
 }
 
@@ -204,45 +211,39 @@ async function reconcileGrade(deps: TicketDeps, loop: Loop, ticket: TicketRun): 
 }
 
 /**
- * Steps Branch and Push for a ticket whose push event was lost, or whose branch was pushed before the ticket opened:
- * a branch `<prefix>-NNN-…` of an open / in progress ticket with commits that are not in main marks Branch and Push, like the push
- * webhook (same writes and feed line, once). A branch without commits of its own (just created from main) marks nothing.
- * A ticket that has both steps already is checked too: the ticket branch is the last branch with a push, so a branch with commits
- * whose last commit is newer than the recorded push (pushed_at, else branch_pushed_at) is recorded as a new push (setBranch + recordPush).
- * Documentation: list branches https://docs.github.com/en/rest/branches/branches#list-branches,
- * compare two commits https://docs.github.com/en/rest/commits/commits#compare-two-commits (ahead_by),
- * get a commit https://docs.github.com/en/rest/commits/commits#get-a-commit (commit.committer.date); Contents: read is enough.
+ * Steps Branch and Push for a ticket whose push event was lost, or whose branch was pushed before the ticket opened.
+ * Every ticket in work (open, in progress, in review) is checked. A branch `<prefix>-NNN-…` counts as pushed when its HEAD SHA is
+ * not the one recorded for that branch (`ticket_runs.branch_heads`, { "<branch>": "<sha>" }) - the state of the branch, not a date
+ * (a commit date is the user's clock, and an old commit pushed to a new branch has an old date). A branch that is not recorded
+ * yet is new. A changed branch with commits that are not in main is a push (like the push webhook: setBranch + recordPush, feed
+ * line once per branch); one without commits of its own (just created from main) marks nothing. Then the new head of every
+ * changed branch is recorded, with the push or without it (a branch without commits gets new commits = a new sha).
+ * Several changed branches at once: the ticket branch stays if it is among them, else the one that sorts last by name is taken
+ * (without a date nothing tells which is the newest; the rule is fixed so the answer does not depend on the order GitHub lists them).
+ * All of their heads are recorded together, so the next sweep finds nothing changed and the branch does not jump back and forth.
+ * The push is written BEFORE the head: if the sweep stops in between (rate limit, a crash), the change is found again, and
+ * recordBranchPush is repeatable (feed line by dedupe_key, push time only moves forward).
+ * Limit: tickets that had branches before branch_heads existed meet their branches once as "changed" (one extra push record).
+ * Documentation: list branches https://docs.github.com/en/rest/branches/branches#list-branches (name, commit.sha),
+ * compare two commits https://docs.github.com/en/rest/commits/commits#compare-two-commits (ahead_by); Contents: read is enough.
  */
 async function reconcileBranches(deps: TicketDeps, loop: Loop): Promise<void> {
-  const tickets = (await deps.store.listTicketRuns(loop.run.id)).filter((t) => t.status === "open" || t.status === "in_progress")
+  const tickets = (await deps.store.listTicketRuns(loop.run.id)).filter(needsCheck)
   if (tickets.length === 0) return
-  const names = (await deps.gh.listBranchNames(loop.repo, BRANCH_PAGES)).filter((n) => SAFE_BRANCH.test(n))
+  const branches = (await deps.gh.listBranches(loop.repo, BRANCH_PAGES)).filter((b) => SAFE_BRANCH.test(b.name))
   for (const ticket of tickets) {
-    const candidates = names.filter((n) => ticketCodeFromBranch(n, loop.run.ticket_prefix) === ticket.code).slice(0, BRANCHES_PER_TICKET)
-    const missingStep = ticket.branch_pushed_at === null || ticket.pushed_at === null
-    if (missingStep) {
-      for (const name of candidates) {
-        if ((await deps.gh.aheadBy(loop.repo, DEFAULT_BRANCH, name)) > 0) {
-          await recordBranchPush(deps, loop, ticket, name, true)
-          break
-        }
-      }
-      continue
+    const changed = branches
+      .filter((b) => ticketCodeFromBranch(b.name, loop.run.ticket_prefix) === ticket.code)
+      .slice(0, BRANCHES_PER_TICKET)
+      .filter((b) => ticket.branch_heads[b.name] !== b.sha)
+    if (changed.length === 0) continue
+    const pushed: string[] = []
+    for (const b of changed) {
+      if ((await deps.gh.aheadBy(loop.repo, DEFAULT_BRANCH, b.name)) > 0) pushed.push(b.name)
     }
-    // Both steps are filled: only a push that is newer than the recorded one counts. The last commit date is the user's machine
-    // time, so it is only compared with the recorded server time; a branch without a readable date is skipped, and so is a date in
-    // the future (wrong clock, GIT_COMMITTER_DATE): it would look "newer" on every sweep. Limit: the push webhook is the main source,
-    // this only catches a lost one, and a commit dated before the recorded push is not noticed.
-    const now = nowOf(deps).getTime()
-    const recorded = Date.parse(ticket.pushed_at ?? ticket.branch_pushed_at ?? "")
-    let newest: { name: string; at: number } | null = null
-    for (const name of candidates) {
-      if ((await deps.gh.aheadBy(loop.repo, DEFAULT_BRANCH, name)) <= 0) continue
-      const at = Date.parse((await deps.gh.lastCommitAt(loop.repo, name)) ?? "")
-      if (Number.isNaN(at) || at > now || !(at > recorded)) continue
-      if (!newest || at > newest.at) newest = { name, at }
-    }
-    if (newest) await recordBranchPush(deps, loop, ticket, newest.name, true)
+    const chosen = ticket.branch !== null && pushed.includes(ticket.branch) ? ticket.branch : [...pushed].sort().at(-1)
+    if (chosen !== undefined) await recordBranchPush(deps, loop, ticket, chosen, true)
+    for (const b of changed) await deps.store.recordBranchHead(ticket.id, b.name, b.sha)
   }
 }
 

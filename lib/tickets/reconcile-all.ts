@@ -1,4 +1,5 @@
-import { errorText, nowOf, type TicketDeps } from "./deps"
+import { nowOf, type TicketDeps } from "./deps"
+import { GithubRateLimitError, logError } from "./errors"
 import { reconcile } from "./reconcile"
 
 /** Sprint runs looked at by one sweep, at most. */
@@ -38,7 +39,9 @@ export async function reconcileAll(deps: TicketDeps, options: { limit?: number; 
       else counts.skipped += 1
     } catch (error) {
       counts.failed += 1
-      console.error(`[tickets] sweep: a run failed: ${errorText(error)}`)
+      logError("sweep: a run failed", error)
+      // GitHub refuses everything until the limit resets: the other runs are not touched (they stay first in the queue).
+      if (error instanceof GithubRateLimitError) break
     }
   }
   return counts

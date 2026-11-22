@@ -42,6 +42,11 @@ export type TicketStore = {
   recordBranch(ticketRunId: string, branch: string, at: string): Promise<boolean>
   /** The branch of the ticket becomes `branch` (the last branch a push with commits came to). */
   setBranch(ticketRunId: string, branch: string): Promise<void>
+  /**
+   * `ticket_record_branch_head`: `branch_heads = branch_heads || {branch: sha}` in one statement (concurrent writes of different
+   * branches both stay), only if the recorded sha of that branch differs. `sha` null = the branch was deleted: its key is removed. True = something changed.
+   */
+  recordBranchHead(ticketRunId: string, branch: string, sha: string | null): Promise<boolean>
   /** Last push with commits wins (older timestamps do not overwrite newer ones). */
   recordPush(ticketRunId: string, at: string): Promise<void>
   /** open -> in_progress. */

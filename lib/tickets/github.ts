@@ -46,12 +46,10 @@ export type GradeGithub = {
    * at most `maxPages` pages of 100. Used by the reconcile to find a PR whose events were lost.
    */
   listRecentPulls(repo: RepoRef, maxPages: number): Promise<PullInfo[]>
-  /** Names of the branches of the repository (first `maxPages` pages of 100). */
-  listBranchNames(repo: RepoRef, maxPages: number): Promise<string[]>
+  /** Branches of the repository with their head commit sha (`name`, `commit.sha`; first `maxPages` pages of 100). */
+  listBranches(repo: RepoRef, maxPages: number): Promise<{ name: string; sha: string }[]>
   /** Number of commits of `head` that are not in `base` (compare `base...head`); 0 if the branch does not exist. */
   aheadBy(repo: RepoRef, base: string, head: string): Promise<number>
-  /** Date of the last commit of a branch (`commit.committer.date`, ISO); null if the branch or the date is missing. */
-  lastCommitAt(repo: RepoRef, ref: string): Promise<string | null>
   /** REST core rate limit of the token (`resources.core`); null if it could not be read. Does not count against the limit. */
   rateLimit(): Promise<{ remaining: number; limit: number } | null>
   getPull(repo: RepoRef, number: number): Promise<PullInfo | null>

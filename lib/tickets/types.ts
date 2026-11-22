@@ -40,6 +40,8 @@ export type TicketRun = {
   branch: string | null
   /** Step Read: the ticket page was opened (set by the screen, not by GitHub events). */
   read_at: string | null
+  /** Last seen head sha per branch of the ticket: { "<branch>": "<sha>" } (see reconcileBranches). */
+  branch_heads: Record<string, string>
   branch_pushed_at: string | null
   pushed_at: string | null
   attempts: number

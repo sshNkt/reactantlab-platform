@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "node:crypto"
+import { errorLine } from "./errors"
 import type { SweepCounts } from "./reconcile-all"
 
 /** Bearer token of an Authorization header; null if the header is missing or is not `Bearer <token>`. */
@@ -37,7 +38,7 @@ export async function handleCron(
       const c = await deps.sweep()
       console.info(`[cron] sweep checked=${c.checked} reconciled=${c.reconciled} skipped=${c.skipped} failed=${c.failed}`)
     } catch (error) {
-      console.error(`[cron] sweep failed: ${error instanceof Error ? error.message.split("\n")[0] : "unknown"}`)
+      console.error(errorLine("cron sweep failed", error))
     }
   })
   return json(202, { accepted: true })

@@ -132,7 +132,7 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[]; now?: 
         const id = `tr${++seq}`
         ticketRuns.set(id, {
           id, user_id: r.user_id, sprint_run_id: r.sprint_run_id, ticket_id: r.ticket_id, code: t.code, position: t.position,
-          status: r.status, pr_number: null, head_sha: null, pr_branch: null, merged_head_sha: null, merged_pr_number: null, branch: null, read_at: null, branch_pushed_at: null, pushed_at: null, attempts: 0,
+          status: r.status, pr_number: null, head_sha: null, pr_branch: null, merged_head_sha: null, merged_pr_number: null, branch: null, branch_heads: {}, read_at: null, branch_pushed_at: null, pushed_at: null, attempts: 0,
           last_run_id: null, last_run_attempt: null, started_at: r.started_at, merged_at: null, tests_result: null,
         })
       }
@@ -142,6 +142,20 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[]; now?: 
       if (!t || t.branch_pushed_at !== null) return false
       t.branch = branch
       t.branch_pushed_at = at
+      return true
+    },
+    recordBranchHead: async (id, branch, sha) => {
+      const t = ticketRuns.get(id)
+      if (!t) return false
+      if (sha === null) {
+        if (!(branch in t.branch_heads)) return false
+        const { [branch]: _gone, ...rest } = t.branch_heads // `branch_heads - branch`
+        void _gone
+        t.branch_heads = rest
+        return true
+      }
+      if (t.branch_heads[branch] === sha) return false
+      t.branch_heads = { ...t.branch_heads, [branch]: sha } // one statement in the database: `branch_heads || {branch: sha}`
       return true
     },
     recordPush: async (id, at) => {
@@ -256,7 +270,7 @@ export function fakeGradeGithub(opts: FakeGithubOptions = {}) {
   const runs = new Map<string, GradeRunInfo[]>() // by head sha
   const artifacts = new Map<number, Uint8Array | null | Error>() // by run id
   const branches = new Map<string, number>() // branch name -> commits ahead of main
-  const branchDates = new Map<string, string>() // branch name -> last commit date
+  const branchShas = new Map<string, string>() // branch name -> head sha (default: a sha that belongs to the name)
   const rate: { value: { remaining: number; limit: number } | null | Error } = { value: { remaining: 5000, limit: 5000 } }
   const fail = { pulls: false }
   const seen = new Map<number, { sig: string; at: number }>()
@@ -279,12 +293,11 @@ export function fakeGradeGithub(opts: FakeGithubOptions = {}) {
       if (fail.pulls) throw new Error("boom")
       return [...pulls.values()].sort((a, b) => b.number - a.number).map(stamped)
     }),
-    listBranchNames: vi.fn(async () => {
+    listBranches: vi.fn(async () => {
       if (fail.pulls) throw new Error("boom")
-      return [...branches.keys()]
+      return [...branches.keys()].map((name) => ({ name, sha: branchShas.get(name) ?? `head-of-${name}` }))
     }),
     aheadBy: vi.fn(async (_repo, _base, head) => branches.get(head) ?? 0),
-    lastCommitAt: vi.fn(async (_repo, ref) => branchDates.get(ref) ?? null),
     rateLimit: vi.fn(async () => {
       if (rate.value instanceof Error) throw rate.value
       return rate.value
@@ -302,7 +315,7 @@ export function fakeGradeGithub(opts: FakeGithubOptions = {}) {
       return a ?? null
     }),
   }
-  return { gh, pulls, files, runs, artifacts, fail, branches, branchDates, rate }
+  return { gh, pulls, files, runs, artifacts, fail, branches, branchShas, rate }
 }
 
 export function world(opts: { runs?: Partial<SprintRunCtx>[]; files?: Record<number, string[]>; clock?: { now: number } } = {}) {

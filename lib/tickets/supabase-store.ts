@@ -1,5 +1,6 @@
 import "server-only"
 import { createAdminClient } from "@/lib/supabase/admin"
+import { DbError } from "./errors"
 import type { TicketStore } from "./store"
 import type { ApplyTestRunOutcome, LinkRefusal, MergeTicketOutcome, MergedRunOutcome, SprintRunCtx, TicketRun } from "./types"
 
@@ -42,7 +43,7 @@ function toRun(row: RunRow): SprintRunCtx {
 }
 
 const TICKET_RUN_COLUMNS =
-  "id, user_id, sprint_run_id, ticket_id, status, pr_number, head_sha, pr_branch, merged_head_sha, merged_pr_number, branch, read_at, branch_pushed_at, pushed_at, attempts, last_run_id, last_run_attempt, started_at, merged_at, tests_result, tickets!inner(code, position)"
+  "id, user_id, sprint_run_id, ticket_id, status, pr_number, head_sha, pr_branch, merged_head_sha, merged_pr_number, branch, read_at, branch_pushed_at, pushed_at, branch_heads, attempts, last_run_id, last_run_attempt, started_at, merged_at, tests_result, tickets!inner(code, position)"
 type TicketRunRow = Omit<TicketRun, "code" | "position" | "last_run_id"> & {
   last_run_id: number | string | null
   tickets: { code: string; position: number } | { code: string; position: number }[]
@@ -55,7 +56,7 @@ function toTicketRun(row: TicketRunRow): TicketRun {
 }
 
 function fail(what: string, error: { message: string }): never {
-  throw new Error(`${what}: ${error.message}`)
+  throw new DbError(what, error.message)
 }
 
 /** All writes go through the secret key; callers are server code (webhook, server actions, screens). */
@@ -136,6 +137,10 @@ export function createSupabaseTicketStore(db: Db = createAdminClient()): TicketS
     async setBranch(id, branch) {
       const { error } = await db.from("ticket_runs").update({ branch }).eq("id", id)
       if (error) fail("ticket_runs branch", error)
+    },
+    async recordBranchHead(id, branch, sha) {
+      const out = await rpc("ticket_record_branch_head", { p_ticket_run_id: id, p_branch: branch, p_sha: sha })
+      return out.changed === true
     },
     async recordPush(id, at) {
       const { error } = await db.from("ticket_runs").update({ pushed_at: at }).eq("id", id).or(`pushed_at.is.null,pushed_at.lt."${at}"`)

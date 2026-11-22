@@ -1,5 +1,6 @@
 import "server-only"
 import { createAdminClient } from "@/lib/supabase/admin"
+import { DbError } from "./errors"
 
 /** Same shape as `tickets.code`; anything else is rejected before it reaches a query. */
 export const TICKET_CODE = /^[A-Z]{2,10}-\d{1,6}$/
@@ -14,7 +15,7 @@ export async function recordRead(userId: string, code: string, at: Date = new Da
   if (!isTicketCode(code)) return false
   const db = createAdminClient()
   const { data: ticket, error } = await db.from("tickets").select("id").eq("code", code).maybeSingle()
-  if (error) throw new Error(`tickets select: ${error.message}`)
+  if (error) throw new DbError("tickets select", error.message)
   if (!ticket) return false
   const { data, error: updateError } = await db
     .from("ticket_runs")
@@ -24,6 +25,6 @@ export async function recordRead(userId: string, code: string, at: Date = new Da
     .is("read_at", null)
     .neq("status", "locked")
     .select("id")
-  if (updateError) throw new Error(`ticket_runs read: ${updateError.message}`)
+  if (updateError) throw new DbError("ticket_runs read", updateError.message)
   return (data?.length ?? 0) > 0
 }

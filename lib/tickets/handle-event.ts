@@ -33,16 +33,30 @@ export async function handleTicketEvent(deps: TicketDeps, event: string, action:
 
 /**
  * push: branch `<prefix>-NNN-…` of an unlocked ticket. First time -> step Branch (branch, branch_pushed_at) and the feed line;
- * a push with commits -> step Push (latest time); open -> in_progress. Deleted branches, other branches, locked/done tickets: ignored.
+ * a push with commits -> step Push (latest time); open -> in_progress. A deleted branch only drops its record in branch_heads. Other branches, locked/done tickets: ignored.
  */
 async function handlePush(deps: TicketDeps, loop: Loop, payload: Obj): Promise<void> {
   const ref = str(payload.ref)
-  if (!ref || payload.deleted === true) return
+  if (!ref) return
   const ticket = byCode(loop, ticketCodeFromBranch(ref, loop.run.ticket_prefix))
   if (!ticket || !(ticket.status === "open" || ticket.status === "in_progress" || ticket.status === "in_review")) return
 
-  await recordBranchPush(deps, loop, ticket, branchName(ref), Array.isArray(payload.commits) && payload.commits.length > 0)
+  const branch = branchName(ref)
+  if (payload.deleted === true) {
+    // The branch is gone: its record goes too (sha null), so that the same branch created again at the same commit is a push.
+    await deps.store.recordBranchHead(ticket.id, branch, null)
+    return
+  }
+  const hasCommits = Array.isArray(payload.commits) && payload.commits.length > 0
+  await recordBranchPush(deps, loop, ticket, branch, hasCommits)
+  // `after` = the head sha of the branch after the push (https://docs.github.com/en/webhooks/webhook-events-and-payloads#push).
+  // Written after the push, and only for a push with commits: the reconcile compares branches with this record, and a push that
+  // carries no commits must stay visible to it. A sha that is not a real one (all zeros = deleted branch) is not recorded.
+  const after = str(payload.after)
+  if (hasCommits && after !== null && REAL_SHA.test(after) && !/^0+$/.test(after)) await deps.store.recordBranchHead(ticket.id, branch, after)
 }
+
+const REAL_SHA = /^[0-9a-f]{40}([0-9a-f]{24})?$/
 
 /** pull_request actions that can change what we know about a PR; others (labeled, assigned, review requests, ready_for_review, ...) carry no state we use. */
 const PR_SIGNALS = ["opened", "reopened", "synchronize", "edited", "closed"]

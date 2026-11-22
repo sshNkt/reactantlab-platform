@@ -5,13 +5,14 @@ import { createAdminClient } from "@/lib/supabase/admin"
 import { getInstallationClient } from "@/lib/github/server"
 import { createGradeGithub } from "@/lib/tickets/github-api"
 import type { TicketDeps } from "@/lib/tickets/deps"
+import { DbError } from "@/lib/tickets/errors"
 import { reconcile } from "@/lib/tickets/reconcile"
 import { ensureTicketRuns } from "@/lib/tickets/start"
 import { createSupabaseTicketStore } from "@/lib/tickets/supabase-store"
 import type { SprintRunCtx, TicketRun } from "@/lib/tickets/types"
 import { aiTipOf, asTestsResult, parseCriteria, type TicketCriterion } from "./criteria-view"
 import type { ActivityRow } from "./feed"
-import { withTimeout } from "./with-timeout"
+import { guardedReconcile } from "./reconcile-guard"
 
 /** The screen waits for GitHub no longer than this; the reconcile itself keeps running after the response (`after`). */
 export const RECONCILE_WAIT_MS = 3000
@@ -56,13 +57,7 @@ function ticketDeps(): TicketDeps {
  * for more than RECONCILE_WAIT_MS; a slow run is kept alive with `after` and its result shows on the next load.
  */
 export async function reconcileForScreen(userId: string): Promise<void> {
-  try {
-    const pending = reconcile(ticketDeps(), userId)
-    after(() => pending)
-    await withTimeout(pending, RECONCILE_WAIT_MS, { ran: false })
-  } catch (error) {
-    console.error("[dashboard] reconcile failed:", error instanceof Error ? error.message.split("\n")[0] : "unknown")
-  }
+  await guardedReconcile(() => reconcile(ticketDeps(), userId), after, RECONCILE_WAIT_MS)
 }
 
 /** Active run (lowest sprint position); when none is active, the last completed one. Null before the project starts. */
@@ -77,7 +72,7 @@ async function findRun(userId: string): Promise<SprintRunCtx | null> {
     .eq("user_id", userId)
     .not("repo_id", "is", null)
     .not("completed_at", "is", null)
-  if (error) throw new Error(`sprint_runs select: ${error.message}`)
+  if (error) throw new DbError("sprint_runs select", error.message)
   let last: SprintRunCtx | null = null
   for (const row of data ?? []) {
     const run = await deps.store.getSprintRun(row.id as string)
@@ -104,7 +99,7 @@ export const loadSprintView = cache(async (userId: string): Promise<SprintView |
     .from("tickets")
     .select("id, title, type, description, acceptance_criteria, branch_name, ai_tip")
     .eq("sprint_id", run.sprint_id)
-  if (error) throw new Error(`tickets select: ${error.message}`)
+  if (error) throw new DbError("tickets select", error.message)
   const content = new Map((data ?? []).map((row) => [(row as ContentRow).id, row as ContentRow]))
   const tickets: TicketItem[] = runs.flatMap((t) => {
     const c = content.get(t.ticket_id)
@@ -134,7 +129,7 @@ export async function loadActivity(userId: string, limit: number): Promise<Activ
     .eq("user_id", userId)
     .order("created_at", { ascending: false })
     .limit(limit)
-  if (error) throw new Error(`activity select: ${error.message}`)
+  if (error) throw new DbError("activity select", error.message)
   return (data ?? []) as ActivityRow[]
 }
 

@@ -296,7 +296,7 @@ describe("the reconcile finds the branch of a ticket", () => {
     w.ticketRuns.get(w.byCode("SLOT-101").id)!.branch_pushed_at = "2027-01-11T14:01:00Z"
     w.ticketRuns.get(w.byCode("SLOT-101").id)!.pushed_at = "2027-01-11T14:02:00Z"
     await reconcile(w.deps, "u1")
-    expect(w.gh.listBranchNames).toHaveBeenCalled()
+    expect(w.gh.listBranches).toHaveBeenCalled()
     expect(w.gh.aheadBy).not.toHaveBeenCalled()
   })
 })
