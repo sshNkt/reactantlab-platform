@@ -85,7 +85,7 @@ describe("reconcile: repairs lost events", () => {
   it("a merged PR whose opened and closed events were lost is linked and closes the ticket like the webhook", async () => {
     const w = await inProgress()
     w.pulls.set(4, pull(4, { headRef: "slot-101-fix", state: "closed", merged: true, mergedAt: "2027-01-12T09:00:00Z" }))
-    greenRun(w, "SLOT-101", HEAD, 50)
+    greenRun(w, "SLOT-101", HEAD, 50, 4)
     await reconcile(w.deps, "u1")
     expect(w.byCode("SLOT-101")).toMatchObject({ status: "done", pr_number: 4, merged_at: "2027-01-12T09:00:00Z" })
     expect(w.byCode("SLOT-102").status).toBe("open")
@@ -101,8 +101,8 @@ describe("reconcile: repairs lost events", () => {
     const w = await inProgress()
     w.pulls.set(5, pull(5, { headRef: "slot-102-free", headSha: "h5", state: "closed", merged: true, mergedAt: "2027-01-12T10:00:00Z" }))
     w.pulls.set(4, pull(4, { headRef: "slot-101-fix", headSha: "h4", state: "closed", merged: true, mergedAt: "2027-01-12T09:00:00Z" }))
-    greenRun(w, "SLOT-101", "h4", 51)
-    greenRun(w, "SLOT-102", "h5", 52)
+    greenRun(w, "SLOT-101", "h4", 51, 4)
+    greenRun(w, "SLOT-102", "h5", 52, 5)
     await reconcile(w.deps, "u1")
     expect(w.byCode("SLOT-101").status).toBe("done")
     // the second PR was met while its ticket was still locked: it is picked up by the next reconcile
@@ -135,7 +135,7 @@ describe("reconcile: repairs lost events", () => {
     const w = await inProgress()
     w.files.set(1, ["tests/a.test.ts"])
     w.pulls.set(1, pull(1, { headRef: "slot-101-fix" }))
-    w.runs.set(HEAD, [{ id: 80, attempt: 1, event: "pull_request", headSha: HEAD, headBranch: "slot-101-fix", headRepoId: 900, conclusion: "failure", status: "completed", url: null, completedAt: "2027-01-11T15:00:00Z" }])
+    w.runs.set(HEAD, [{ id: 80, attempt: 1, event: "pull_request", headSha: HEAD, headRepoId: 900, conclusion: "failure", status: "completed", url: null, completedAt: "2027-01-11T15:00:00Z" }])
     await reconcile(w.deps, "u1")
     w.clock.now += 61_000
     await reconcile(w.deps, "u1")
@@ -154,9 +154,9 @@ describe("reconcile: repairs lost events", () => {
   it("a PR whose opened event was lost is linked by the three rules, and its finished run is counted", async () => {
     const w = await inProgress()
     w.pulls.set(1, pull(1, { headRef: "slot-101-fix" }))
-    w.runs.set(HEAD, [{ id: 50, attempt: 1, event: "pull_request", headSha: HEAD, headBranch: "slot-101-fix", headRepoId: 900, conclusion: "success", status: "completed", url: `https://github.com/${REPO}/actions/runs/50`, completedAt: "2027-01-11T15:00:00Z" }])
+    w.runs.set(HEAD, [{ id: 50, attempt: 1, event: "pull_request", headSha: HEAD, headRepoId: 900, conclusion: "success", status: "completed", url: `https://github.com/${REPO}/actions/runs/50`, completedAt: "2027-01-11T15:00:00Z" }])
     const ok = { ...fixture("passed.json"), ticket: "SLOT-101" }
-    w.artifacts.set(50, reportZip(withRun(ok, 50)))
+    w.artifacts.set(50, reportZip(withRun(ok, 50, 1, 1)))
     await reconcile(w.deps, "u1")
     expect(w.byCode("SLOT-101")).toMatchObject({ pr_number: 1, head_sha: HEAD, status: "in_review", attempts: 1 })
     expect(w.activity.map((a) => a.kind)).toEqual(expect.arrayContaining(["pr_opened", "tests_result"]))
@@ -167,10 +167,10 @@ describe("reconcile: repairs lost events", () => {
     await ev(w, "pull_request", "opened", pullPayload(1, "slot-101-fix", HEAD))
     w.pulls.set(1, pull(1))
     w.runs.set(HEAD, [
-      { id: 61, attempt: 1, event: "pull_request", headSha: HEAD, headBranch: "slot-101-fix", headRepoId: 900, conclusion: "cancelled", status: "completed", url: null, completedAt: null },
-      { id: 60, attempt: 1, event: "pull_request", headSha: HEAD, headBranch: "slot-101-fix", headRepoId: 900, conclusion: "failure", status: "completed", url: null, completedAt: "2027-01-11T15:00:00Z" },
+      { id: 61, attempt: 1, event: "pull_request", headSha: HEAD, headRepoId: 900, conclusion: "cancelled", status: "completed", url: null, completedAt: null },
+      { id: 60, attempt: 1, event: "pull_request", headSha: HEAD, headRepoId: 900, conclusion: "failure", status: "completed", url: null, completedAt: "2027-01-11T15:00:00Z" },
     ])
-    w.artifacts.set(60, reportZip(withRun({ ...fixture("failed.json"), ticket: "SLOT-101" }, 60)))
+    w.artifacts.set(60, reportZip(withRun({ ...fixture("failed.json"), ticket: "SLOT-101" }, 60, 1, 1)))
     await reconcile(w.deps, "u1")
     w.clock.now += 61_000
     await reconcile(w.deps, "u1")
@@ -182,8 +182,8 @@ describe("reconcile: repairs lost events", () => {
     const w = await inProgress()
     await ev(w, "pull_request", "opened", pullPayload(1, "slot-101-fix", HEAD))
     w.pulls.set(1, pull(1))
-    w.runs.set(HEAD, [{ id: 60, attempt: 1, headSha: HEAD, headBranch: "slot-101-fix", headRepoId: 900, conclusion: "failure", status: "completed", url: null, completedAt: "2027-01-11T15:00:00Z" }])
-    w.artifacts.set(60, reportZip(withRun({ ...fixture("failed.json"), ticket: "SLOT-101" }, 60)))
+    w.runs.set(HEAD, [{ id: 60, attempt: 1, headSha: HEAD, headRepoId: 900, conclusion: "failure", status: "completed", url: null, completedAt: "2027-01-11T15:00:00Z" }])
+    w.artifacts.set(60, reportZip(withRun({ ...fixture("failed.json"), ticket: "SLOT-101" }, 60, 1, 1)))
     await reconcile(w.deps, "u1")
     expect(w.byCode("SLOT-101")).toMatchObject({ attempts: 0, last_run_id: null })
   })
@@ -222,8 +222,8 @@ describe("reconcile: fork PRs", () => {
     const w = await inProgress()
     await ev(w, "pull_request", "opened", pullPayload(1, "slot-101-fix", HEAD))
     w.pulls.set(1, pull(1))
-    w.runs.set(HEAD, [{ id: 70, attempt: 1, event: "pull_request", headSha: HEAD, headBranch: "slot-101-fix", headRepoId: 555, conclusion: "success", status: "completed", url: null, completedAt: null }])
-    w.artifacts.set(70, reportZip(withRun({ ...fixture("failed.json"), ticket: "SLOT-101" }, 70)))
+    w.runs.set(HEAD, [{ id: 70, attempt: 1, event: "pull_request", headSha: HEAD, headRepoId: 555, conclusion: "success", status: "completed", url: null, completedAt: null }])
+    w.artifacts.set(70, reportZip(withRun({ ...fixture("failed.json"), ticket: "SLOT-101" }, 70, 1, 1)))
     await reconcile(w.deps, "u1")
     expect(w.byCode("SLOT-101").attempts).toBe(0)
   })
@@ -248,4 +248,87 @@ describe("reconcile: GitHub errors", () => {
     await expect(reconcile(w.deps, "u1")).resolves.toMatchObject({ ran: false })
     spy.mockRestore()
   })
+})
+
+describe("reconcile: a run counts only when the report names the PR", () => {
+  async function linked() {
+    const w = await inProgress()
+    w.pulls.set(1, pull(1, { headRef: "slot-101-fix" }))
+    await ev(w, "pull_request", "opened", pullPayload(1, "slot-101-fix", HEAD))
+    return w
+  }
+  const ok = () => ({ ...fixture("passed.json"), ticket: "SLOT-101" })
+  const two = (w: Awaited<ReturnType<typeof linked>>) => {
+    greenRun(w, "SLOT-101", HEAD, 50, 1)
+    const right = w.runs.get(HEAD)![0]
+    // run 60 (newer) of another PR with the same commit; run 50 of PR 1
+    w.runs.set(HEAD, [{ ...right, id: 60 }, right])
+    w.artifacts.set(60, reportZip(withRun(ok(), 60, 1, 9)))
+    w.artifacts.set(50, reportZip(withRun(ok(), 50, 1, 1)))
+  }
+
+  it("the newer run of another PR is skipped (logged, not marked) and the right run of the same commit is counted", async () => {
+    const w = await linked()
+    two(w)
+    const spy = vi.spyOn(console, "info").mockImplementation(() => {})
+    await reconcile(w.deps, "u1")
+    expect(w.byCode("SLOT-101")).toMatchObject({ attempts: 1, last_run_id: 50 })
+    expect(spy.mock.calls.map((c) => c[0])).toContain("[tickets] grade_run_pr_mismatch run 60/1")
+    spy.mockRestore()
+  })
+
+  it("only a run of another PR: nothing counted", async () => {
+    const w = await linked()
+    greenRun(w, "SLOT-101", HEAD, 60, 1)
+    w.artifacts.set(60, reportZip(withRun(ok(), 60, 1, 9)))
+    await reconcile(w.deps, "u1")
+    expect(w.byCode("SLOT-101")).toMatchObject({ attempts: 0, last_run_id: null })
+  })
+
+  it("base_ref other than main in the report is not counted", async () => {
+    const w = await linked()
+    greenRun(w, "SLOT-101", HEAD, 60, 1)
+    w.artifacts.set(60, reportZip(withRun(ok(), 60, 1, 1, { base_ref: "dev" })))
+    await reconcile(w.deps, "u1")
+    expect(w.byCode("SLOT-101").attempts).toBe(0)
+  })
+  it("a newer run without a report is skipped and the older valid run is counted (it does not take last_run_id)", async () => {
+    const w = await linked()
+    two(w)
+    w.runs.set(HEAD, [{ ...w.runs.get(HEAD)![1], id: 70 }, w.runs.get(HEAD)![1]])
+    w.artifacts.set(70, null)
+    await reconcile(w.deps, "u1")
+    expect(w.byCode("SLOT-101")).toMatchObject({ attempts: 1, last_run_id: 50 })
+  })
+
+  it("no valid report at all: no_report is recorded for the only ticket with this head", async () => {
+    const w = await linked()
+    greenRun(w, "SLOT-101", HEAD, 70, 1)
+    w.artifacts.set(70, null)
+    await reconcile(w.deps, "u1")
+    expect(w.byCode("SLOT-101").tests_result).toMatchObject({ status: "error", error_kind: "no_report" })
+  })
+
+  it("no_report is not recorded when two tickets in work have this head", async () => {
+    const w = await linked()
+    greenRun(w, "SLOT-101", HEAD, 70, 1)
+    w.artifacts.set(70, null)
+    const other = w.ticketRuns.get(w.byCode("SLOT-102").id)!
+    other.status = "open"
+    other.pr_number = 2
+    other.head_sha = HEAD
+    await reconcile(w.deps, "u1")
+    expect(w.byCode("SLOT-101")).toMatchObject({ tests_result: null, attempts: 0 })
+  })
+
+  it("a run without a report does not roll back a valid result of the same PR and head", async () => {
+    const w = await linked()
+    passReport(w, "SLOT-101", HEAD, 50, 1)
+    greenRun(w, "SLOT-101", HEAD, 90, 1)
+    w.artifacts.set(90, null)
+    await reconcile(w.deps, "u1")
+    expect(w.byCode("SLOT-101")).toMatchObject({ last_run_id: 50 })
+    expect(w.byCode("SLOT-101").tests_result).toMatchObject({ status: "passed" })
+  })
+
 })

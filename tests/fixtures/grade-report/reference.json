@@ -1,5 +1,5 @@
 {
-  "schema": "reactantlab.grade-report/1",
+  "schema": "reactantlab.grade-report/2",
   "ticket": "SLOT-203",
   "head_sha": "b7050ccf0296ec1f9c47fe2a5c5f57bd3dc3fdea",
   "tested_sha": "b7050ccf0296ec1f9c47fe2a5c5f57bd3dc3fdea",
@@ -7,6 +7,7 @@
     "id": 44156966800,
     "attempt": 1
   },
+  "pull_request": { "number": 5, "base_ref": "main", "base_sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", "head_sha": "b7050ccf0296ec1f9c47fe2a5c5f57bd3dc3fdea" },
   "suites": [
     "scaffold",
     "SLOT-101",

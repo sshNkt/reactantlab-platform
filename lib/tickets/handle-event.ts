@@ -2,12 +2,11 @@ import { branchName, ticketCodeFromBranch } from "./branch"
 import { GRADED_EVENT } from "./github"
 import type { TicketDeps } from "./deps"
 import { recordBranchPush } from "./push"
-import { GRADE_WORKFLOW_PATH, processGradeRun, processMergedGradeRun } from "./grade"
+import { GRADE_WORKFLOW_PATH, processGradeRunEvent } from "./grade"
 import { byCode, loadLoop, type Loop } from "./loop"
 import { withFreshPull } from "./observed"
 import { applyPullState } from "./sync-pull"
 import { int, obj, str, type Obj } from "./payload"
-import { WORKING_STATUSES } from "./types"
 
 /**
  * Entry point for the repository events of a user's sprint repository: push, pull_request, workflow_run.
@@ -82,31 +81,13 @@ async function handleWorkflowRun(deps: TicketDeps, loop: Loop, action: string | 
   const headSha = str(run.head_sha)
   if (id === null || !headSha) return
 
-  // A PR merged without passing tests is remembered by its head: a passing run for exactly that head closes the ticket.
-  const remembered = (await deps.store.listUnpassedMerges(loop.run.id)).find((m) => m.head_sha === headSha)
-  if (remembered && int(obj(run.head_repository).id) === loop.run.repo_id) {
-    await processMergedGradeRun(deps, loop, remembered, { id, attempt: int(run.run_attempt) ?? 1, headSha, url: str(run.html_url), completedAt: str(run.updated_at) })
-    return
-  }
-  const prNumbers = Array.isArray(run.pull_requests) ? run.pull_requests.map((p) => int(obj(p).number)).filter((n): n is number => n !== null) : []
   // The run must come from a branch of the user's repository, not from a fork.
   if (int(obj(run.head_repository).id) !== loop.run.repo_id) {
     console.info(`[tickets] workflow_run ${id}: head repository is not this repository, ignored`)
     return
   }
-  const ticket =
-    loop.tickets.find((t) => t.pr_number !== null && prNumbers.includes(t.pr_number)) ?? byCode(loop, ticketCodeFromBranch(str(run.head_branch), loop.run.ticket_prefix))
-  if (!ticket || !WORKING_STATUSES.includes(ticket.status)) {
-    console.info(`[tickets] workflow_run ${id}: no working ticket for this run`)
-    return
-  }
-  await processGradeRun(deps, loop, ticket, {
-    id,
-    attempt: int(run.run_attempt) ?? 1,
-    headSha,
-    url: str(run.html_url),
-    completedAt: str(run.updated_at),
-  })
+  // `workflow_run.pull_requests` is not used: the PR of the run is proven by the report (processGradeRunEvent).
+  await processGradeRunEvent(deps, loop, { id, attempt: int(run.run_attempt) ?? 1, headSha, url: str(run.html_url), completedAt: str(run.updated_at) })
 }
 
 /** `member` added (the invite was accepted): "You joined <repo>" once per user and repository. */

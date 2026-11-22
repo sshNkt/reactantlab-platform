@@ -190,7 +190,6 @@ export function createGradeGithub(getGh: () => Promise<InstallationClient>, fetc
         id: number
         run_attempt?: number
         head_sha: string
-        head_branch: string | null
         head_repository?: { id: number } | null
         event?: string
         status: string | null
@@ -202,7 +201,6 @@ export function createGradeGithub(getGh: () => Promise<InstallationClient>, fetc
         id: r.id,
         attempt: r.run_attempt ?? 1,
         headSha: r.head_sha,
-        headBranch: r.head_branch,
         headRepoId: r.head_repository?.id ?? null,
         event: r.event,
         conclusion: r.conclusion,

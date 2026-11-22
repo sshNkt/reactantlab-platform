@@ -1,10 +1,11 @@
 import { deriveStatus } from "@/lib/grading/derive-status"
-import { DEFAULT_BRANCH } from "./github"
+import { DEFAULT_BRANCH, GRADED_EVENT } from "./github"
 import { isoNow, type TicketDeps } from "./deps"
 import { isRunCounted } from "./counted"
 import { isOwnPull } from "./link"
 import { prUrl, type Loop } from "./loop"
 import { MAX_REPORT_BYTES, readReportFromZip, type ParsedReport } from "./report"
+import type { GradeRunInfo } from "./github"
 import { WORKING_STATUSES, type ActivityKind, type CriterionResult, type TestsResult, type TicketRun, type UnpassedMerge } from "./types"
 
 export const GRADE_WORKFLOW_PATH = ".github/workflows/grade.yml"
@@ -12,8 +13,51 @@ export const BLOCKED_PREFIXES = [".github/", "tests/"] as const
 /** Dependency files in the root: changing them can change what the tests run against (docs/contracts/grade-report.md). */
 export const BLOCKED_FILES = ["package.json", "package-lock.json"] as const
 
-/** A finished grade run, from the `workflow_run` event or from the list of workflow runs (reconcile). */
-export type GradeRun = { id: number; attempt: number; headSha: string; url: string | null; completedAt: string | null }
+/** Log codes (one line, with the run id/attempt only) for a run that is not counted. */
+export const GRADE_RUN_PR_MISMATCH = "grade_run_pr_mismatch"
+export const GRADE_RUN_NO_TICKET = "grade_run_no_ticket"
+
+/**
+ * A finished grade run, from the `workflow_run` event or from the list of workflow runs (reconcile). Choosing a run by its commit only
+ * selects a candidate: the link to a PR is proven by `pull_request` of its report (`workflow_run.pull_requests` is never used:
+ * GitHub says it lists open PRs with the same head, not necessarily the PRs that started the run).
+ * `report`: undefined = not downloaded yet (processGradeRun downloads it); null = no valid report.
+ */
+export type GradeRun = { id: number; attempt: number; headSha: string; url: string | null; completedAt: string | null; report?: ParsedReport | null }
+
+/** "counted" / "ignored"; "not_this_pr": the report of the run belongs to another PR (nothing is written, so a right run of the same commit still counts). */
+export type GradeOutcome = "counted" | "ignored" | "not_this_pr"
+
+const logRun = (code: string, run: GradeRun) => console.info(`[tickets] ${code} run ${run.id}/${run.attempt}`)
+
+/** Finished, not cancelled runs of grade.yml started by a pull request from this repository (candidates, newest first); `headSha` narrows them to one commit. */
+export function finishedGradeRuns(runs: GradeRunInfo[], repoId: number | null, headSha?: string): GradeRunInfo[] {
+  return runs.filter(
+    (r) => r.conclusion !== null && r.conclusion !== "cancelled" && r.event === GRADED_EVENT && r.headRepoId === repoId && (headSha === undefined || r.headSha === headSha),
+  )
+}
+
+const toGradeRun = (r: GradeRunInfo): GradeRun => ({ id: r.id, attempt: r.attempt, headSha: r.headSha, url: r.url, completedAt: r.completedAt })
+
+/** The report of the run (downloaded and validated); null if there is none, it is invalid, or it is not the report of this run and commit. */
+async function loadRunReport(deps: TicketDeps, loop: Loop, run: GradeRun): Promise<ParsedReport | null> {
+  if (run.report !== undefined) return run.report
+  const zip = await deps.gh.downloadGradeArtifact(loop.repo, run.id, MAX_REPORT_BYTES)
+  const report = zip ? readReportFromZip(zip) : null
+  // The report must describe exactly the run and the commit that were run.
+  if (!report || report.head_sha !== run.headSha || report.run.id !== run.id || report.run.attempt !== run.attempt) return null
+  return report
+}
+
+/** The only ticket in work whose PR head is this commit: without a report it is the only place a `no_report` may be written. */
+const soleTicketAtHead = (tickets: TicketRun[], headSha: string): TicketRun | null => {
+  const at = tickets.filter((t) => WORKING_STATUSES.includes(t.status) && t.pr_number !== null && t.head_sha === headSha)
+  return at.length === 1 ? at[0] : null
+}
+
+/** The report says the run was started by PR `prNumber` into main, for the commit of the run. */
+const reportIsForPr = (report: ParsedReport, prNumber: number, headSha: string) =>
+  report.pull_request.number === prNumber && report.pull_request.base_ref === DEFAULT_BRANCH && report.pull_request.head_sha === headSha && report.head_sha === headSha
 
 const isBlockedPath = (p: string) => BLOCKED_PREFIXES.some((prefix) => p.startsWith(prefix)) || (BLOCKED_FILES as readonly string[]).includes(p)
 
@@ -29,14 +73,9 @@ function summarize(report: ParsedReport | null): { passed: number; total: number
 
 type Verdict = Pick<TestsResult, "status" | "error_kind" | "block_reason"> & { report: ParsedReport | null }
 
-async function judge(deps: TicketDeps, loop: Loop, ticket: TicketRun, run: GradeRun, blocked: boolean): Promise<Verdict> {
+function judge(ticket: TicketRun, run: GradeRun, report: ParsedReport | null, blocked: boolean): Verdict {
   if (blocked) return { status: "error", error_kind: null, block_reason: "tests_or_ci_modified", report: null }
-  const zip = await deps.gh.downloadGradeArtifact(loop.repo, run.id, MAX_REPORT_BYTES)
-  const report = zip ? readReportFromZip(zip) : null
-  // The report must describe exactly the run and the commit that were run.
-  if (!report || report.head_sha !== run.headSha || report.run.id !== run.id || report.run.attempt !== run.attempt) {
-    return { status: "error", error_kind: "no_report", block_reason: null, report: null }
-  }
+  if (!report) return { status: "error", error_kind: "no_report", block_reason: null, report: null }
   // A report for another ticket (or none) does not grade this ticket, whatever it says (also its `error`):
   // the branch was not named <prefix>-NNN-….
   if (report.ticket !== ticket.code) return { status: "error", error_kind: "no_tests", block_reason: null, report: null }
@@ -44,7 +83,6 @@ async function judge(deps: TicketDeps, loop: Loop, ticket: TicketRun, run: Grade
   if (derived.status === "error") return { status: "error", error_kind: derived.kind, block_reason: null, report }
   return { status: derived.status, error_kind: null, block_reason: null, report }
 }
-
 
 function toResult(deps: TicketDeps, ticket: TicketRun, pr: number, run: GradeRun, verdict: Verdict, counts: ReturnType<typeof summarize>): TestsResult {
   return {
@@ -74,7 +112,7 @@ function activityFor(result: TestsResult): { kind: ActivityKind; params: Record<
 /**
  * Counts one finished grade run for the ticket (docs/contracts/grade-report.md): stale commit, already counted run and
  * non-working tickets are ignored; PR files are checked first (a PR that changes .github/ or tests/ is not graded and
- * its artifact is not even downloaded); the artifact is validated; the status is derived by the platform.
+ * its report is downloaded only to learn the PR, and is not used); the report is validated; the status is derived by the platform.
  * A blocked run is marked as handled (last_run_id/attempt) so the reconcile does not process it again, but it is not an
  * attempt: `attempts` does not grow. The feed line "Tests not counted" is written once per run id + attempt.
  *
@@ -83,11 +121,18 @@ function activityFor(result: TestsResult): { kind: ActivityKind; params: Record<
  * result for a head that is no longer current is not shown (`ticket_runs.head_sha` differs). Documented in the contract.
  * GitHub errors (not 404/410) are thrown: the webhook releases the claim and GitHub can redeliver; reconcile logs them.
  */
-export async function processGradeRun(deps: TicketDeps, loop: Loop, initial: TicketRun, run: GradeRun): Promise<"counted" | "ignored"> {
+export async function processGradeRun(deps: TicketDeps, loop: Loop, initial: TicketRun, run: GradeRun): Promise<GradeOutcome> {
   let ticket = initial
   const prNumber = initial.pr_number
   if (!WORKING_STATUSES.includes(ticket.status) || prNumber === null) return "ignored"
   if (isRunCounted({ id: ticket.last_run_id, attempt: ticket.last_run_attempt }, run)) return "ignored"
+
+  // The link to the PR is proven by the report. No valid report: the run is a candidate by its commit only and is counted as `no_report`.
+  const report = await loadRunReport(deps, loop, run)
+  if (report && !reportIsForPr(report, prNumber, run.headSha)) {
+    logRun(GRADE_RUN_PR_MISMATCH, run)
+    return "not_this_pr"
+  }
 
   // GitHub is the source of truth for the head: the run counts only if it ran on the commit the open PR has now.
   // The files below are read at the current head, so a run of an older commit could hide a changed workflow.
@@ -114,7 +159,11 @@ export async function processGradeRun(deps: TicketDeps, loop: Loop, initial: Tic
 
   const files = await deps.gh.listPullFilePaths(loop.repo, prNumber)
   const blocked = files.truncated || files.paths.some(isBlockedPath)
-  const verdict = await judge(deps, loop, ticket, run, blocked)
+  // A run without a report must not roll back a valid result of the same PR and head (a broken run of another PR with the same commit).
+  // A blocked PR is the exception: that verdict does not depend on the report.
+  const had = ticket.tests_result
+  if (!report && !blocked && had && had.pr_number === prNumber && had.head_sha === run.headSha && had.error_kind !== "no_report") return "ignored"
+  const verdict = judge(ticket, run, report, blocked)
   const counts = summarize(verdict.report)
 
   const result = toResult(deps, ticket, prNumber, run, verdict, counts)
@@ -146,7 +195,7 @@ export async function processGradeRun(deps: TicketDeps, loop: Loop, initial: Tic
  * valid for this run and ticket and its derived status is passed. Then one database call (`ticket_apply_merged_run`) counts the run
  * (attempts + 1, feed line) and closes the ticket (done, next ticket, day, "merged") in a single transaction.
  */
-export async function processMergedGradeRun(deps: TicketDeps, loop: Loop, merged: UnpassedMerge, run: GradeRun): Promise<"counted" | "ignored"> {
+export async function processMergedGradeRun(deps: TicketDeps, loop: Loop, merged: UnpassedMerge, run: GradeRun): Promise<GradeOutcome> {
   const { store } = deps
   if (run.headSha !== merged.head_sha) return "ignored"
   const ticket = (await store.listTicketRuns(loop.run.id)).find((t) => t.id === merged.ticket_run_id)
@@ -155,6 +204,14 @@ export async function processMergedGradeRun(deps: TicketDeps, loop: Loop, merged
   if (ticket.merged_head_sha !== merged.head_sha || ticket.merged_pr_number !== merged.pr) return "ignored"
   if (isRunCounted({ id: ticket.last_run_id, attempt: ticket.last_run_attempt }, run)) return "ignored"
 
+  // Only a pass proves anything here: the report must be valid and say that this run was started by the merged PR into main.
+  const report = await loadRunReport(deps, loop, run)
+  if (!report) return "ignored"
+  if (!reportIsForPr(report, merged.pr, merged.head_sha)) {
+    logRun(GRADE_RUN_PR_MISMATCH, run)
+    return "not_this_pr"
+  }
+
   const pr = await deps.gh.getPull(loop.repo, merged.pr)
   if (!pr || !pr.merged || pr.state !== "closed" || !isOwnPull(loop, pr) || pr.baseRef !== DEFAULT_BRANCH || pr.headSha !== run.headSha) {
     console.info(`[tickets] late grade run ${run.id} for ${ticket.code}: PR #${merged.pr} is not the merged PR of this head into ${DEFAULT_BRANCH}`)
@@ -162,7 +219,7 @@ export async function processMergedGradeRun(deps: TicketDeps, loop: Loop, merged
   }
   const files = await deps.gh.listPullFilePaths(loop.repo, merged.pr)
   const blocked = files.truncated || files.paths.some(isBlockedPath)
-  const verdict = await judge(deps, loop, ticket, run, blocked)
+  const verdict = judge(ticket, run, report, blocked)
   if (verdict.status !== "passed" || verdict.block_reason) return "ignored"
 
   const result = toResult(deps, ticket, merged.pr, run, verdict, summarize(verdict.report))
@@ -184,4 +241,63 @@ export async function processMergedGradeRun(deps: TicketDeps, loop: Loop, merged
     return "ignored"
   }
   return "counted"
+}
+
+/**
+ * workflow_run: the ticket is found by the PR number of the report, never by the branch or the commit.
+ * Candidates are tickets in work with a linked PR and PRs merged without passing (for the commit of the run); none -> grade_run_no_ticket.
+ * No valid report (nothing says which PR): counted as `no_report` only for the one ticket whose PR head is this commit.
+ * A report of a PR that is not linked to any ticket -> grade_run_pr_mismatch. Nothing is written for a run that is not counted.
+ */
+export async function processGradeRunEvent(deps: TicketDeps, loop: Loop, run: GradeRun): Promise<void> {
+  const linked = loop.tickets.filter((t) => WORKING_STATUSES.includes(t.status) && t.pr_number !== null)
+  const merges = (await deps.store.listUnpassedMerges(loop.run.id)).filter((m) => m.head_sha === run.headSha)
+  if (linked.length === 0 && merges.length === 0) return logRun(GRADE_RUN_NO_TICKET, run)
+
+  const report = await loadRunReport(deps, loop, run)
+  const loaded = { ...run, report }
+  if (!report) {
+    const sole = soleTicketAtHead(linked, run.headSha)
+    if (!sole) return logRun(GRADE_RUN_NO_TICKET, run)
+    await processGradeRun(deps, loop, sole, loaded)
+    return
+  }
+  const number = report.pull_request.number
+  const ticket = linked.find((t) => t.pr_number === number)
+  if (ticket) {
+    await processGradeRun(deps, loop, ticket, loaded)
+    return
+  }
+  const merged = merges.find((m) => m.pr === number)
+  if (merged) {
+    await processMergedGradeRun(deps, loop, merged, loaded)
+    return
+  }
+  logRun(GRADE_RUN_PR_MISMATCH, run)
+}
+
+/**
+ * Reconcile: the candidate runs of one commit (newest first) are looked through for a valid report of this PR. A run whose report
+ * belongs to another PR is skipped (logged, not counted, not marked); a run without a valid report is skipped too, so neither
+ * hides the right older run. The first run with a report of this PR is processed and ends the search. Only if there is none, and
+ * the ticket is the only one in work with this head, the newest run without a report is counted as `no_report` (not for a late pass).
+ * Runs already counted are skipped without a download.
+ */
+export async function reconcileRunsFor(deps: TicketDeps, loop: Loop, ticket: TicketRun, runs: GradeRunInfo[], headSha: string, merged?: UnpassedMerge): Promise<void> {
+  let blank: GradeRun | null = null
+  for (const candidate of finishedGradeRuns(runs, loop.run.repo_id, headSha)) {
+    const run = toGradeRun(candidate)
+    if (isRunCounted({ id: ticket.last_run_id, attempt: ticket.last_run_attempt }, run)) continue
+    const report = await loadRunReport(deps, loop, run)
+    if (!report) {
+      blank ??= run
+      continue
+    }
+    const loaded = { ...run, report }
+    const outcome = merged ? await processMergedGradeRun(deps, loop, merged, loaded) : await processGradeRun(deps, loop, ticket, loaded)
+    if (outcome !== "not_this_pr") return
+  }
+  if (!blank || merged) return
+  const sole = soleTicketAtHead(await deps.store.listTicketRuns(loop.run.id), headSha)
+  if (sole?.id === ticket.id) await processGradeRun(deps, loop, ticket, { ...blank, report: null })
 }

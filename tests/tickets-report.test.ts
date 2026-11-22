@@ -74,6 +74,14 @@ describe("parseGradeReport: the contract is strict", () => {
     ["error.message is above 200 characters", { status: "error", error: { kind: "build_failed", message: long }, criteria: [] }],
     ["a build error with criteria", { status: "error", error: { kind: "build_failed", message: "x" } }],
     ["criteria is an object", { criteria: {} }],
+    ["schema /1 (no link to a PR)", { schema: "reactantlab.grade-report/1" }],
+    ["pull_request is missing", { pull_request: undefined }],
+    ["pull_request.number is 0", { pull_request: { number: 0, base_ref: "main", base_sha: "b", head_sha: "77e6186a1b2c3d4e5f60718293a4b5c6d7e8f901" } }],
+    ["pull_request.base_ref is empty", { pull_request: { number: 1, base_ref: "", base_sha: "b", head_sha: "77e6186a1b2c3d4e5f60718293a4b5c6d7e8f901" } }],
+    ["pull_request.base_sha is above 64 characters", { pull_request: { number: 1, base_ref: "main", base_sha: "x".repeat(65), head_sha: "77e6186a1b2c3d4e5f60718293a4b5c6d7e8f901" } }],
+    ["pull_request.head_sha differs from head_sha", { pull_request: { number: 1, base_ref: "main", base_sha: "b", head_sha: "other" } }],
+    ["the suite in the id differs from the suite of the criterion", { criteria: [crit({ id: "scaffold/API/AC9" })] }],
+    ["the suite of a criterion is not in suites", { suites: ["scaffold"] }],
     ["more than 200 criteria", { criteria: Array.from({ length: 201 }, (_, i) => crit({ id: `SLOT-102/API/AC${i + 1}` })) }],
   ]
   it.each(wrong)("rejects: %s", (_name, over) => {
@@ -83,7 +91,7 @@ describe("parseGradeReport: the contract is strict", () => {
   it("accepts the maximum: 200 criteria, texts of exactly 200 characters", () => {
     const text = "x".repeat(200)
     const criteria = Array.from({ length: 200 }, (_, i) => crit({ id: `SLOT-102/API/AC${i + 1}`, expected: text, got: text }))
-    expect(parseGradeReport({ ...base(), criteria, suites: [text] })?.criteria).toHaveLength(200)
+    expect(parseGradeReport({ ...base(), criteria, suites: [text, "SLOT-102"] })?.criteria).toHaveLength(200)
     expect(parseGradeReport({ ...base(), status: "error", error: { kind: "internal", message: text }, criteria: [] })?.error?.message).toHaveLength(200)
   })
   it("accepts an ISO time with a fraction and an offset", () => {

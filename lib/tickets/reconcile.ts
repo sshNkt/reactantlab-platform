@@ -1,7 +1,7 @@
 import { errorText, nowOf, type TicketDeps } from "./deps"
-import { processGradeRun, processMergedGradeRun } from "./grade"
+import { reconcileRunsFor } from "./grade"
 import { ticketCodeFromBranch } from "./branch"
-import { DEFAULT_BRANCH, GRADED_EVENT } from "./github"
+import { DEFAULT_BRANCH } from "./github"
 import { isOwnPull, linkPullRequest, matchByName, unlinkAndRebind } from "./link"
 import { recordBranchPush } from "./push"
 import { loadLoop, type Loop } from "./loop"
@@ -51,7 +51,7 @@ const needsSettle = (tickets: TicketRun[], currentDay: number) =>
  *   - a ticket in work without a PR (a lost `opened`): PRs of any state, newest update first, are matched by the three rules
  *     (branch, title, the only open one); an open one is linked, a merged one is linked and the ticket is closed by the same
  *     handling as the webhook (older PRs first, so that a ticket merged first unlocks the next);
- *   - the last finished grade run of the head commit that is not counted yet -> same handling as workflow_run.
+ *   - the finished grade runs of the head commit (the report of a run must name the PR), if not counted yet -> same handling as workflow_run.
  * GitHub errors are logged per step and never thrown: the page shows the stored state.
  */
 export async function reconcile(deps: TicketDeps, userId: string, options: ReconcileOptions = {}): Promise<ReconcileResult> {
@@ -194,19 +194,13 @@ async function reconcileLinkedPull(deps: TicketDeps, loop: Loop, ticket: TicketR
   })
 }
 
-/** The newest finished, not cancelled grade run of the current head commit; counted only if it is not counted yet. */
+/**
+ * Finished grade runs of the current head commit are candidates (the commit only selects them); the report of a run proves the PR.
+ * A run whose report names another PR is skipped, the next one is tried (reconcileRunsFor). Counted only if not counted yet.
+ */
 async function reconcileGrade(deps: TicketDeps, loop: Loop, ticket: TicketRun): Promise<void> {
   if (!ticket.head_sha || ticket.pr_number === null) return
-  const runs = await deps.gh.listGradeRuns(loop.repo, ticket.head_sha)
-  const latest = runs.find((r) => r.conclusion !== null && r.conclusion !== "cancelled" && r.event === GRADED_EVENT && r.headRepoId === loop.run.repo_id)
-  if (!latest) return
-  await processGradeRun(deps, loop, ticket, {
-    id: latest.id,
-    attempt: latest.attempt,
-    headSha: latest.headSha,
-    url: latest.url,
-    completedAt: latest.completedAt,
-  })
+  await reconcileRunsFor(deps, loop, ticket, await deps.gh.listGradeRuns(loop.repo, ticket.head_sha), ticket.head_sha)
 }
 
 /**
@@ -264,10 +258,7 @@ async function reconcileUnpassedMerges(deps: TicketDeps, loop: Loop): Promise<vo
     const ticket = tickets.find((t) => t.id === merged.ticket_run_id)
     if (!ticket || !WORKING_STATUSES.includes(ticket.status)) continue
     await step(`late run ${ticket.code}`, async () => {
-      const runs = await deps.gh.listGradeRuns(loop.repo, merged.head_sha)
-      const latest = runs.find((r) => r.conclusion !== null && r.conclusion !== "cancelled" && r.event === GRADED_EVENT && r.headRepoId === loop.run.repo_id && r.headSha === merged.head_sha)
-      if (!latest) return
-      await processMergedGradeRun(deps, loop, merged, { id: latest.id, attempt: latest.attempt, headSha: latest.headSha, url: latest.url, completedAt: latest.completedAt })
+      await reconcileRunsFor(deps, loop, ticket, await deps.gh.listGradeRuns(loop.repo, merged.head_sha), merged.head_sha, merged)
     })
   }
 }

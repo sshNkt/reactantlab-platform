@@ -1,6 +1,7 @@
 import { strToU8, zipSync } from "fflate"
 import { describe, expect, it, vi } from "vitest"
 import { evMirrored as ev, HEAD, fixture, openPull, pullPayload, reportFor, reportZip, withRun, workflowPayload, world } from "./stubs/ticket-world"
+import { GRADE_RUN_NO_TICKET, GRADE_RUN_PR_MISMATCH } from "@/lib/tickets/grade"
 
 type World = ReturnType<typeof world>
 
@@ -126,7 +127,7 @@ describe("grade run: blocking", () => {
     // Not an attempt, but the run is marked as handled.
     expect(w.byCode("SLOT-102")).toMatchObject({ status: "in_progress", attempts: 0, last_run_id: 8, last_run_attempt: 1 })
     expect(w.activity.at(-1)?.kind).toBe("tests_blocked")
-    expect(w.gh.downloadGradeArtifact).not.toHaveBeenCalled()
+    // The report is downloaded to learn the PR number (the contract line "artifact is not downloaded" is outdated), but it is not used.
   })
 
   it.each(["package.json", "package-lock.json"])("a PR that changes %s in the root is not counted", async (path) => {
@@ -316,11 +317,64 @@ describe("grade run: which runs count", () => {
     expect(w.byCode("SLOT-102")).toMatchObject({ attempts: 0, tests_result: null, head_sha: "newsha" })
   })
 
-  it("the ticket is found by head_branch when the event lists no pull requests", async () => {
-    const w = await secondTicket()
-    w.artifacts.set(12, reportZip(withRun(fixture("failed.json"), 12)))
-    await run(w, 12, { pull_requests: [] })
-    expect(w.byCode("SLOT-102").attempts).toBe(1)
+  describe("the link between the run and the PR is proven by pull_request of the report", () => {
+    const logged = () => vi.spyOn(console, "info").mockImplementation(() => {})
+    const lines = (spy: ReturnType<typeof logged>) => spy.mock.calls.map((c) => c[0])
+    const untouched = (w: World) => expect(w.byCode("SLOT-102")).toMatchObject({ attempts: 0, tests_result: null, last_run_id: null })
+    const send = async (w: World, id: number, pr: number, over: Record<string, unknown> = {}, payload: Record<string, unknown> = {}) => {
+      w.artifacts.set(id, reportZip(withRun(fixture("failed.json"), id, 1, pr, over)))
+      await run(w, id, payload)
+    }
+
+    it("a report of another PR with the same commit counts for no ticket; the right report of the same commit still counts", async () => {
+      const w = await secondTicket()
+      const spy = logged()
+      await send(w, 12, 9, {}, { head_branch: "slot-102-free-slots" })
+      untouched(w)
+      expect(w.byCode("SLOT-101").attempts).toBe(0)
+      expect(lines(spy)).toContain(`[tickets] ${GRADE_RUN_PR_MISMATCH} run 12/1`)
+      await send(w, 13, 5)
+      expect(w.byCode("SLOT-102")).toMatchObject({ attempts: 1, last_run_id: 13 })
+      spy.mockRestore()
+    })
+
+    it("workflow_run.pull_requests is not evidence: an empty list does not refuse a right report, a wrong list does not help a wrong one", async () => {
+      const w = await secondTicket()
+      await send(w, 12, 9, {}, { pull_requests: [{ number: 5 }] })
+      untouched(w)
+      await send(w, 13, 5, {}, { pull_requests: [] })
+      expect(w.byCode("SLOT-102").attempts).toBe(1)
+    })
+
+    it("a report with base_ref other than main is not counted", async () => {
+      const w = await secondTicket()
+      await send(w, 12, 5, { base_ref: "dev" })
+      untouched(w)
+    })
+
+    it("a run with no ticket candidates is logged as grade_run_no_ticket", async () => {
+      const w = await secondTicket()
+      w.ticketRuns.get(w.byCode("SLOT-102").id)!.pr_number = null
+      const spy = logged()
+      await send(w, 12, 5)
+      expect(lines(spy)).toContain(`[tickets] ${GRADE_RUN_NO_TICKET} run 12/1`)
+      spy.mockRestore()
+    })
+
+    it("a run without a report does not roll back a valid result of the same PR and head", async () => {
+      const w = await secondTicket()
+      await send(w, 13, 5)
+      await run(w, 14)
+      expect(w.byCode("SLOT-102")).toMatchObject({ attempts: 1, last_run_id: 13 })
+      expect(result(w)).toMatchObject({ status: "failed" })
+    })
+
+    it("a report of schema /1 (no pull_request) is no_report", async () => {
+      const w = await secondTicket()
+      w.artifacts.set(12, reportZip({ ...withRun(fixture("failed.json"), 12), schema: "reactantlab.grade-report/1" }))
+      await run(w, 12)
+      expect(result(w)).toMatchObject({ status: "error", error_kind: "no_report" })
+    })
   })
 
   it("an old report stays after a new commit but is no longer current", async () => {

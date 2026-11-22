@@ -317,7 +317,12 @@ export const openPull = (number: number, over: Partial<PullInfo> = {}): PullInfo
   number, state: "open", merged: false, mergedAt: null, title: "Work", headRef: "slot-101-fix", headSha: HEAD, baseRef: "main", headRepoId: REPO_ID, baseRepoId: REPO_ID, updatedAt: AUTO_TIME, ...over,
 })
 /** The report of the fixture, as written by the run (id, attempt). */
-export const withRun = (report: Record<string, unknown>, id: number, attempt = 1) => ({ ...report, run: { id, attempt } })
+/** The report as the run `id` wrote it; `pr` is the PR that started the run (`pull_request` of the report, head = the head of the report). */
+export const withRun = (report: Record<string, unknown>, id: number, attempt = 1, pr = 5, over: Record<string, unknown> = {}) => ({
+  ...report,
+  run: { id, attempt },
+  pull_request: { number: pr, base_ref: "main", base_sha: "base0", head_sha: report.head_sha, ...over },
+})
 export const reportZip = (report: unknown, name = "grade-report.json") => zipSync({ [name]: strToU8(JSON.stringify(report)) })
 export const fixture = (name: string) => JSON.parse(readFileSync(join(process.cwd(), "tests/fixtures/grade-report", name), "utf8")) as Record<string, unknown>
 /** A fixture report adapted to the run under test. */
@@ -334,7 +339,7 @@ export const workflowPayload = (id: number, over: Record<string, unknown> = {}) 
   repository,
   workflow_run: {
     id, run_attempt: 1, event: "pull_request", head_repository: { id: REPO_ID }, path: ".github/workflows/grade.yml", conclusion: "failure", head_sha: HEAD, head_branch: "slot-102-free-slots",
-    pull_requests: [{ number: 5 }], html_url: `https://github.com/${REPO}/actions/runs/${id}`, updated_at: "2027-01-11T14:33:00Z", ...over,
+    pull_requests: [], html_url: `https://github.com/${REPO}/actions/runs/${id}`, updated_at: "2027-01-11T14:33:00Z", ...over,
   },
 })
 
@@ -350,11 +355,18 @@ export function passReport(w: { byCode: (code: string) => TicketRun; ticketRuns:
 }
 
 /** A finished, green grade run of `sha` for `ticket` at GitHub (run + artifact), as the reconcile or a late workflow_run sees it. */
-export function greenRun(w: { runs: Map<string, GradeRunInfo[]>; artifacts: Map<number, Uint8Array | null | Error> }, ticket: string, sha: string, runId: number) {
+export function greenRun(
+  w: { runs: Map<string, GradeRunInfo[]>; artifacts: Map<number, Uint8Array | null | Error>; byCode: (code: string) => TicketRun },
+  ticket: string,
+  sha: string,
+  runId: number,
+  pr?: number,
+) {
+  const t = w.byCode(ticket)
   const base = fixture("passed.json")
   const criteria = (base.criteria as Record<string, unknown>[]).map((c) => ({ ...c, id: String(c.id).replace("SLOT-101", ticket), suite: c.suite === "SLOT-101" ? ticket : c.suite }))
-  const report = { ...base, ticket, head_sha: sha, tested_sha: sha, suites: ["scaffold", ticket], criteria, run: { id: runId, attempt: 1 } }
-  w.runs.set(sha, [{ id: runId, attempt: 1, event: "pull_request", headSha: sha, headBranch: "x", headRepoId: REPO_ID, conclusion: "success", status: "completed", url: `https://github.com/${REPO}/actions/runs/${runId}`, completedAt: "2027-01-12T09:30:00Z" }])
+  const report = withRun({ ...base, ticket, head_sha: sha, tested_sha: sha, suites: ["scaffold", ticket], criteria }, runId, 1, pr ?? t.pr_number ?? t.merged_pr_number ?? 0)
+  w.runs.set(sha, [{ id: runId, attempt: 1, event: "pull_request", headSha: sha, headRepoId: REPO_ID, conclusion: "success", status: "completed", url: `https://github.com/${REPO}/actions/runs/${runId}`, completedAt: "2027-01-12T09:30:00Z" }])
   w.artifacts.set(runId, reportZip(report))
 }
 

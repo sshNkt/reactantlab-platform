@@ -24,7 +24,6 @@ export type GradeRunInfo = {
   id: number
   attempt: number
   headSha: string
-  headBranch: string | null
   headRepoId: number | null
   /** Event that started the run (`pull_request`, `push`, ...). Only `pull_request` runs are graded. */
   event?: string
