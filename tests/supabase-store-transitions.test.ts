@@ -96,3 +96,27 @@ describe("transition functions are called through rpc with the documented argume
     await expect(store({ opened: true }).settleSprint("sr1")).rejects.toThrow("unexpected outcome")
   })
 })
+
+describe("setBranch filter", () => {
+  /** Fake of the query builder: from().update().eq().or() records the filter string and resolves without error. */
+  function fakeQuery() {
+    const or = vi.fn(async () => ({ error: null }))
+    const eq = vi.fn(() => ({ or }))
+    const update = vi.fn(() => ({ eq }))
+    const from = vi.fn(() => ({ update }))
+    return { db: { from } as never, or, update }
+  }
+
+  it("a plain branch is quoted in the filter, the write happens only if the branch changes", async () => {
+    const { db, or, update } = fakeQuery()
+    await createSupabaseTicketStore(db).setBranch("r1", "slot-101-a")
+    expect(update).toHaveBeenCalledWith({ branch: "slot-101-a" })
+    expect(or).toHaveBeenCalledWith('branch.is.null,branch.neq."slot-101-a"')
+  })
+
+  it("a branch with a quote and a comma is escaped so it stays one value of the filter", async () => {
+    const { db, or } = fakeQuery()
+    await createSupabaseTicketStore(db).setBranch("r1", 'slot-101-a"b,c')
+    expect(or).toHaveBeenCalledWith('branch.is.null,branch.neq."slot-101-a\\"b,c"')
+  })
+})

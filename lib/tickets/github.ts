@@ -27,6 +27,10 @@ export type GradeRunInfo = {
   attempt: number
   headSha: string
   headRepoId: number | null
+  /** `head_branch` of the run (https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-workflow); null if GitHub did not return it. */
+  headBranch: string | null
+  /** `path` of the workflow file of the run (same page), e.g. ".github/workflows/grade.yml" (a ref suffix "@refs/..." is possible). */
+  path: string | null
   /** Event that started the run (`pull_request`, `push`, ...). Only `pull_request` runs are graded. */
   event?: string
   /** completed + conclusion; null while the run is not finished. */

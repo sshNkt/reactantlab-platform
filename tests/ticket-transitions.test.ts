@@ -121,7 +121,7 @@ describe("a late result cannot undo a newer binding", () => {
       await w.store.linkPr(w.byCode("SLOT-101").id, { pr: 2, headSha: "newsha", base: "main", prBranch: "slot-101-services-page-2", observedAt: "2027-01-12T10:00:00Z", mode: "newer" })
       return zip
     })
-    const out = await processMergedGradeRun(w.deps, loopOf(w), merges[0], { id: 70, attempt: 1, headSha: HEAD, url: null, completedAt: null })
+    const out = await processMergedGradeRun(w.deps, loopOf(w), merges[0], { id: 70, attempt: 1, headSha: HEAD, headBranch: "slot-101-services-page", path: ".github/workflows/grade.yml", event: "pull_request", headRepoId: 900, url: null, completedAt: null })
     expect(out).toBe("ignored")
     expect(w.byCode("SLOT-101")).toMatchObject({ status: "in_progress", pr_number: 2, head_sha: "newsha", merged_pr_number: null, merged_at: null, attempts: 0 })
     expect(merged(w, "merged")).toHaveLength(0)
@@ -131,7 +131,7 @@ describe("a late result cannot undo a newer binding", () => {
   it("the late pass of the merged PR still closes the ticket when nothing was linked meanwhile", async () => {
     const w = await mergedUnpassed()
     const merges = await w.store.listUnpassedMerges("sr1")
-    expect(await processMergedGradeRun(w.deps, loopOf(w), merges[0], { id: 70, attempt: 1, headSha: HEAD, url: null, completedAt: null })).toBe("counted")
+    expect(await processMergedGradeRun(w.deps, loopOf(w), merges[0], { id: 70, attempt: 1, headSha: HEAD, headBranch: "slot-101-services-page", path: ".github/workflows/grade.yml", event: "pull_request", headRepoId: 900, url: null, completedAt: null })).toBe("counted")
     expect(w.byCode("SLOT-101")).toMatchObject({ status: "done", pr_number: 1, merged_pr_number: null, attempts: 1 })
     expect(w.byCode("SLOT-101").tests_result).toMatchObject({ pr_number: 1, status: "passed" })
     expect(w.byCode("SLOT-102").status).toBe("open")
@@ -147,7 +147,7 @@ describe("a late result cannot undo a newer binding", () => {
       await w.store.linkPr(w.byCode("SLOT-101").id, { pr: 2, headSha: "newsha", base: "main", prBranch: "b2", observedAt: "2027-01-12T10:00:00Z", mode: "newer" })
       return zip
     })
-    const out = await processGradeRun(w.deps, { ...loopOf(w), tickets: await w.store.listTicketRuns("sr1") }, w.byCode("SLOT-101"), { id: 80, attempt: 1, headSha: HEAD, url: null, completedAt: null })
+    const out = await processGradeRun(w.deps, { ...loopOf(w), tickets: await w.store.listTicketRuns("sr1") }, w.byCode("SLOT-101"), { id: 80, attempt: 1, headSha: HEAD, headBranch: "slot-101-fix", path: ".github/workflows/grade.yml", event: "pull_request", headRepoId: 900, url: null, completedAt: null })
     expect(out).toBe("ignored")
     expect(w.byCode("SLOT-101")).toMatchObject({ pr_number: 2, head_sha: "newsha", tests_result: null, attempts: 0, last_run_id: null })
   })

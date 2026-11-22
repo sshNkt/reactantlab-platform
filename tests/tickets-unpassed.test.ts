@@ -143,7 +143,7 @@ describe("a passing run that arrives after the merge", () => {
 
   it("the workflow_run event closes the ticket (the PR is already closed: merged + same head is the rule)", async () => {
     const w = await mergedUnpassed()
-    await ev(w, "workflow_run", "completed", workflowPayload(70, { conclusion: "success", head_sha: HEAD, pull_requests: [] }))
+    await ev(w, "workflow_run", "completed", workflowPayload(70, { conclusion: "success", head_sha: HEAD, head_branch: "slot-101-services-page", pull_requests: [] }))
     expect(w.byCode("SLOT-101").status).toBe("done")
     expect(w.byCode("SLOT-102").status).toBe("open")
     expect(w.sprintRuns.get("sr1")!.current_day).toBe(2)
@@ -170,7 +170,7 @@ describe("a passing run that arrives after the merge", () => {
     const w = await mergedUnpassed()
     await ev(w, "pull_request", "opened", pullPayload(2, "slot-101-services-page-2", "newsha"))
     await reconcile(w.deps, "u1")
-    await ev(w, "workflow_run", "completed", workflowPayload(70, { conclusion: "success", head_sha: HEAD, pull_requests: [] }))
+    await ev(w, "workflow_run", "completed", workflowPayload(70, { conclusion: "success", head_sha: HEAD, head_branch: "slot-101-services-page", pull_requests: [] }))
     expect(w.byCode("SLOT-101")).toMatchObject({ status: "in_progress", pr_number: 2, head_sha: "newsha", merged_head_sha: null })
     expect(w.byCode("SLOT-102").status).toBe("locked")
     expect(w.activity.filter((x) => x.kind === "merged")).toHaveLength(0)
@@ -184,7 +184,7 @@ describe("a passing run that arrives after the merge", () => {
     t.merged_pr_number = null
     const { processMergedGradeRun } = await import("@/lib/tickets/grade")
     const loop = { run: w.sprintRuns.get("sr1")!, repo: { owner: "org", name: "slotly-octo" }, repoUrl: "", tickets: [] }
-    expect(await processMergedGradeRun(w.deps, loop, merges[0], { id: 70, attempt: 1, headSha: HEAD, url: null, completedAt: null })).toBe("ignored")
+    expect(await processMergedGradeRun(w.deps, loop, merges[0], { id: 70, attempt: 1, headSha: HEAD, headBranch: "slot-101-services-page", path: ".github/workflows/grade.yml", event: "pull_request", headRepoId: 900, url: null, completedAt: null })).toBe("ignored")
     expect(w.byCode("SLOT-101").status).toBe("in_progress")
   })
 
@@ -337,7 +337,7 @@ describe("second live run fixes", () => {
     expect(w.gh.downloadGradeArtifact).not.toHaveBeenCalled()
     // the pull_request run is the one that counts
     greenRun(w, "SLOT-101", HEAD, 61)
-    await ev(w, "workflow_run", "completed", workflowPayload(61, { head_sha: HEAD, pull_requests: [] }))
+    await ev(w, "workflow_run", "completed", workflowPayload(61, { head_sha: HEAD, head_branch: "slot-101-services-page", pull_requests: [] }))
     expect(w.byCode("SLOT-101").attempts).toBe(1)
   })
 

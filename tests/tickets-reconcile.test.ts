@@ -135,7 +135,7 @@ describe("reconcile: repairs lost events", () => {
     const w = await inProgress()
     w.files.set(1, ["tests/a.test.ts"])
     w.pulls.set(1, pull(1, { headRef: "slot-101-fix" }))
-    w.runs.set(HEAD, [{ id: 80, attempt: 1, event: "pull_request", headSha: HEAD, headRepoId: 900, conclusion: "failure", status: "completed", url: null, completedAt: "2027-01-11T15:00:00Z" }])
+    w.runs.set(HEAD, [{ id: 80, attempt: 1, event: "pull_request", headSha: HEAD, headRepoId: 900, headBranch: "slot-101-fix", path: ".github/workflows/grade.yml", conclusion: "failure", status: "completed", url: null, completedAt: "2027-01-11T15:00:00Z" }])
     await reconcile(w.deps, "u1")
     w.clock.now += 61_000
     await reconcile(w.deps, "u1")
@@ -154,7 +154,7 @@ describe("reconcile: repairs lost events", () => {
   it("a PR whose opened event was lost is linked by the three rules, and its finished run is counted", async () => {
     const w = await inProgress()
     w.pulls.set(1, pull(1, { headRef: "slot-101-fix" }))
-    w.runs.set(HEAD, [{ id: 50, attempt: 1, event: "pull_request", headSha: HEAD, headRepoId: 900, conclusion: "success", status: "completed", url: `https://github.com/${REPO}/actions/runs/50`, completedAt: "2027-01-11T15:00:00Z" }])
+    w.runs.set(HEAD, [{ id: 50, attempt: 1, event: "pull_request", headSha: HEAD, headRepoId: 900, headBranch: "slot-101-fix", path: ".github/workflows/grade.yml", conclusion: "success", status: "completed", url: `https://github.com/${REPO}/actions/runs/50`, completedAt: "2027-01-11T15:00:00Z" }])
     const ok = { ...fixture("passed.json"), ticket: "SLOT-101" }
     w.artifacts.set(50, reportZip(withRun(ok, 50, 1, 1)))
     await reconcile(w.deps, "u1")
@@ -167,8 +167,8 @@ describe("reconcile: repairs lost events", () => {
     await ev(w, "pull_request", "opened", pullPayload(1, "slot-101-fix", HEAD))
     w.pulls.set(1, pull(1))
     w.runs.set(HEAD, [
-      { id: 61, attempt: 1, event: "pull_request", headSha: HEAD, headRepoId: 900, conclusion: "cancelled", status: "completed", url: null, completedAt: null },
-      { id: 60, attempt: 1, event: "pull_request", headSha: HEAD, headRepoId: 900, conclusion: "failure", status: "completed", url: null, completedAt: "2027-01-11T15:00:00Z" },
+      { id: 61, attempt: 1, event: "pull_request", headSha: HEAD, headRepoId: 900, headBranch: "slot-101-fix", path: ".github/workflows/grade.yml", conclusion: "cancelled", status: "completed", url: null, completedAt: null },
+      { id: 60, attempt: 1, event: "pull_request", headSha: HEAD, headRepoId: 900, headBranch: "slot-101-fix", path: ".github/workflows/grade.yml", conclusion: "failure", status: "completed", url: null, completedAt: "2027-01-11T15:00:00Z" },
     ])
     w.artifacts.set(60, reportZip(withRun({ ...fixture("failed.json"), ticket: "SLOT-101" }, 60, 1, 1)))
     await reconcile(w.deps, "u1")
@@ -182,7 +182,7 @@ describe("reconcile: repairs lost events", () => {
     const w = await inProgress()
     await ev(w, "pull_request", "opened", pullPayload(1, "slot-101-fix", HEAD))
     w.pulls.set(1, pull(1))
-    w.runs.set(HEAD, [{ id: 60, attempt: 1, headSha: HEAD, headRepoId: 900, conclusion: "failure", status: "completed", url: null, completedAt: "2027-01-11T15:00:00Z" }])
+    w.runs.set(HEAD, [{ id: 60, attempt: 1, headSha: HEAD, headRepoId: 900, headBranch: "slot-101-fix", path: ".github/workflows/grade.yml", conclusion: "failure", status: "completed", url: null, completedAt: "2027-01-11T15:00:00Z" }])
     w.artifacts.set(60, reportZip(withRun({ ...fixture("failed.json"), ticket: "SLOT-101" }, 60, 1, 1)))
     await reconcile(w.deps, "u1")
     expect(w.byCode("SLOT-101")).toMatchObject({ attempts: 0, last_run_id: null })
@@ -222,7 +222,7 @@ describe("reconcile: fork PRs", () => {
     const w = await inProgress()
     await ev(w, "pull_request", "opened", pullPayload(1, "slot-101-fix", HEAD))
     w.pulls.set(1, pull(1))
-    w.runs.set(HEAD, [{ id: 70, attempt: 1, event: "pull_request", headSha: HEAD, headRepoId: 555, conclusion: "success", status: "completed", url: null, completedAt: null }])
+    w.runs.set(HEAD, [{ id: 70, attempt: 1, event: "pull_request", headSha: HEAD, headRepoId: 555, headBranch: "slot-101-fix", path: ".github/workflows/grade.yml", conclusion: "success", status: "completed", url: null, completedAt: null }])
     w.artifacts.set(70, reportZip(withRun({ ...fixture("failed.json"), ticket: "SLOT-101" }, 70, 1, 1)))
     await reconcile(w.deps, "u1")
     expect(w.byCode("SLOT-101").attempts).toBe(0)

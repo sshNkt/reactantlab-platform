@@ -195,6 +195,8 @@ export function createGradeGithub(getClient: () => Promise<InstallationClient>, 
         run_attempt?: number
         head_sha: string
         head_repository?: { id: number } | null
+        head_branch?: string | null
+        path?: string | null
         event?: string
         status: string | null
         conclusion: string | null
@@ -206,6 +208,8 @@ export function createGradeGithub(getClient: () => Promise<InstallationClient>, 
         attempt: r.run_attempt ?? 1,
         headSha: r.head_sha,
         headRepoId: r.head_repository?.id ?? null,
+        headBranch: r.head_branch ?? null,
+        path: r.path ?? null,
         event: r.event,
         conclusion: r.conclusion,
         status: r.status ?? "",

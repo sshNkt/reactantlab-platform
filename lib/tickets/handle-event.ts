@@ -1,8 +1,8 @@
-import { branchName, ticketCodeFromBranch } from "./branch"
 import { GRADED_EVENT } from "./github"
+import { branchName, ticketCodeFromBranch } from "./branch"
 import type { TicketDeps } from "./deps"
 import { recordBranchPush } from "./push"
-import { GRADE_WORKFLOW_PATH, processGradeRunEvent } from "./grade"
+import { isGradeWorkflowPath, processGradeRunEvent } from "./grade"
 import { byCode, loadLoop, type Loop } from "./loop"
 import { withFreshPull } from "./observed"
 import { applyPullState } from "./sync-pull"
@@ -82,26 +82,19 @@ async function handlePullRequestEvent(deps: TicketDeps, loop: Loop, action: stri
 
 async function handleWorkflowRun(deps: TicketDeps, loop: Loop, action: string | null, run: Obj): Promise<void> {
   if (action !== "completed") return
-  // `path` may carry a ref suffix (".github/workflows/grade.yml@refs/heads/main"); only the file is compared.
-  const path = str(run.path)?.split("@")[0]
-  if (path !== GRADE_WORKFLOW_PATH) return
+  // Other workflows are not ours: silent. The origin of a grade run (event, repository) is checked once, by runIsTrusted.
+  if (!isGradeWorkflowPath(str(run.path))) return
+  // Push runs of grade.yml are a normal event, not an untrusted one: silent (the template restores tests from the base only on pull_request).
+  if (str(run.event) !== GRADED_EVENT) return
   if (run.conclusion === "cancelled") return
-  // Push runs are not graded (the template restores tests from the base only on pull_request).
-  if (str(run.event) !== GRADED_EVENT) {
-    console.info(`[tickets] workflow_run ${int(run.id) ?? "?"}: event is not ${GRADED_EVENT}, ignored`)
-    return
-  }
   const id = int(run.id)
   const headSha = str(run.head_sha)
+  const headRepoId = int(obj(run.head_repository).id)
   if (id === null || !headSha) return
 
-  // The run must come from a branch of the user's repository, not from a fork.
-  if (int(obj(run.head_repository).id) !== loop.run.repo_id) {
-    console.info(`[tickets] workflow_run ${id}: head repository is not this repository, ignored`)
-    return
-  }
   // `workflow_run.pull_requests` is not used: the PR of the run is proven by the report (processGradeRunEvent).
-  await processGradeRunEvent(deps, loop, { id, attempt: int(run.run_attempt) ?? 1, headSha, url: str(run.html_url), completedAt: str(run.updated_at) })
+  // head_branch: https://docs.github.com/en/webhooks/webhook-events-and-payloads#workflow_run (checked against the PR in grade.ts).
+  await processGradeRunEvent(deps, loop, { id, attempt: int(run.run_attempt) ?? 1, headSha, headBranch: str(run.head_branch), path: str(run.path), event: str(run.event), headRepoId, url: str(run.html_url), completedAt: str(run.updated_at) })
 }
 
 /** `member` added (the invite was accepted): "You joined <repo>" once per user and repository. */
