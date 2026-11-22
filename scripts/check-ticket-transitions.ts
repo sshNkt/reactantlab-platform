@@ -319,6 +319,69 @@ try {
       `late=${JSON.stringify(late.data)}, pr=${row.pr_number}, observed=${JSON.stringify(row.pr_observed)}`,
     );
   }
+  // o) ticket_record_branch_head: record, repeat, second branch, delete, parallel writes, bad input, anon
+  {
+    const SHA1 = "a".repeat(40);
+    const SHA2 = "b".repeat(40);
+    const SHA3 = "c".repeat(40);
+    const s = await scenario(["in_progress", "locked", "locked"]);
+    const id = s.ids[0];
+    const rec = (branch: string, sha: string | null) => db.rpc("ticket_record_branch_head", { p_ticket_run_id: id, p_branch: branch, p_sha: sha });
+    const heads = async () => (await ticket(id)).branch_heads as Record<string, string>;
+    const changed = (r: { data: unknown; error: unknown }) => (r.error ? "error" : (r.data as { changed?: boolean }).changed);
+
+    const first = await rec("slot-101-a", SHA1);
+    const afterFirst = await heads();
+    const repeat = await rec("slot-101-a", SHA1);
+    report(
+      changed(first) === true && changed(repeat) === false && JSON.stringify(afterFirst) === JSON.stringify({ "slot-101-a": SHA1 }),
+      "o1) record a branch head: changed, then the same sha is not a change",
+      `first=${JSON.stringify(first.data)}, repeat=${JSON.stringify(repeat.data)}, heads=${JSON.stringify(afterFirst)}`,
+    );
+
+    await rec("slot-101-b", SHA1);
+    const newSha = await rec("slot-101-a", SHA2);
+    const afterNew = await heads();
+    report(
+      changed(newSha) === true && afterNew["slot-101-a"] === SHA2 && afterNew["slot-101-b"] === SHA1 && Object.keys(afterNew).length === 2,
+      "o2) a new sha changes only its branch",
+      `new=${JSON.stringify(newSha.data)}, heads=${JSON.stringify(afterNew)}`,
+    );
+
+    const del = await rec("slot-101-a", null);
+    const afterDel = await heads();
+    const delAgain = await rec("slot-101-a", null);
+    report(
+      changed(del) === true && changed(delAgain) === false && JSON.stringify(afterDel) === JSON.stringify({ "slot-101-b": SHA1 }),
+      "o3) null sha deletes the key, the other branch stays, a repeat delete is not a change",
+      `del=${JSON.stringify(del.data)}, again=${JSON.stringify(delAgain.data)}, heads=${JSON.stringify(afterDel)}`,
+    );
+
+    const [pa, pb] = await Promise.all([rec("slot-101-p1", SHA2), rec("slot-101-p2", SHA3)]);
+    const afterPar = await heads();
+    report(
+      changed(pa) === true && changed(pb) === true && afterPar["slot-101-p1"] === SHA2 && afterPar["slot-101-p2"] === SHA3 && afterPar["slot-101-b"] === SHA1,
+      "o4) parallel writes of two branches of one ticket: both are in the map",
+      `heads=${JSON.stringify(afterPar)}`,
+    );
+
+    const before = JSON.stringify(await heads());
+    const bad = await Promise.all([rec("", SHA1), rec("x".repeat(256), SHA1), rec("slot-101-x", "zz".repeat(20)), rec("slot-101-x", "abc123")]);
+    const after = JSON.stringify(await heads());
+    report(
+      bad.every((r) => r.error !== null && r.error.message.includes("bad input")) && before === after,
+      "o5) bad input (empty/long branch, non-hex/short sha) is refused, the row is unchanged",
+      `errors=${bad.map((r) => r.error?.message ?? "none").join(" | ")}, unchanged=${before === after}`,
+    );
+
+    const anonCall = await anon.rpc("ticket_record_branch_head", { p_ticket_run_id: id, p_branch: "slot-101-anon", p_sha: SHA1 });
+    const afterAnon = await heads();
+    report(
+      anonCall.error?.code === "42501" && afterAnon["slot-101-anon"] === undefined,
+      "o6) anon key is refused",
+      `error=${anonCall.error?.code ?? "none"}, unchanged=${afterAnon["slot-101-anon"] === undefined}`,
+    );
+  }
   // (m, the backfill that removes pr_number from old reports, is not checked here: the dev database holds real reports with a
   // number written by the functions, so "no report has a number" would fail for the right reason, and a test row cannot be made
   // to look like pre-migration data without writing the number back by hand.)
