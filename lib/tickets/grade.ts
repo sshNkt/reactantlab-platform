@@ -119,7 +119,7 @@ const isBlockedPath = (p: string) => BLOCKED_PREFIXES.some((prefix) => p.startsW
  * scaffold and earlier tickets (the tests of every ticket up to the current one run). `criteria` keeps all of them, and the status
  * is derived (deriveStatus) from all of them as before.
  */
-export function summarize(report: ParsedReport | null, ticketCode: string): { passed: number; total: number; criteria: CriterionResult[] } {
+function summarize(report: ParsedReport | null, ticketCode: string): { passed: number; total: number; criteria: CriterionResult[] } {
   const criteria = report?.criteria ?? []
   const ran = criteria.filter((c) => c.suite === ticketCode && c.status !== "skipped")
   return {

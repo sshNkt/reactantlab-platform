@@ -24,4 +24,9 @@ describe("review_notes stays on the server", () => {
     const bad = ["app", "components", "lib"].flatMap(walk).filter((f) => /from\("tickets"\)\s*\.select\(\s*(["'`]\*["'`])?\s*\)/.test(readFileSync(f, "utf8")))
     expect(bad).toEqual([])
   })
+
+  it("no select of another table embeds all columns of tickets", () => {
+    const bad = ["app", "components", "lib"].flatMap(walk).filter((f) => /tickets(?:!\w+)?\(\s*\*/.test(readFileSync(f, "utf8")))
+    expect(bad).toEqual([])
+  })
 })
