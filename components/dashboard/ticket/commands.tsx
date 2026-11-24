@@ -3,7 +3,7 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/
 import { dashboardCopy } from "@/lib/copy"
 import { CommandLine } from "@/components/dashboard/shared/command-line"
 
-type Props = { commands: ReadonlyArray<{ id: string; command: string }>; codespaceHref: string }
+type Props = { commands: ReadonlyArray<{ id: string; command: string }>; codespaceHref: string | null }
 
 /** Collapsed list of git commands with copy buttons, plus the Codespace link. */
 export function Commands({ commands, codespaceHref }: Props) {
@@ -15,6 +15,7 @@ export function Commands({ commands, codespaceHref }: Props) {
           {commands.map(({ id, command }) => (
             <CommandLine key={id} command={command} />
           ))}
+          {codespaceHref ? (
           <a
             href={codespaceHref}
             target="_blank"
@@ -24,6 +25,7 @@ export function Commands({ commands, codespaceHref }: Props) {
             {dashboardCopy.ticket.codespace}
             <ExternalLink aria-hidden="true" strokeWidth={1.5} className="size-4" />
           </a>
+          ) : null}
         </AccordionContent>
       </AccordionItem>
     </Accordion>

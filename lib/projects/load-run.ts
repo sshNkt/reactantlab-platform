@@ -5,6 +5,8 @@ import { createAdminClient } from "@/lib/supabase/admin"
 import { getInstallationClient } from "@/lib/github/server"
 import { createSupabaseStartStore } from "@/lib/projects/store"
 import { reconcileInvite } from "@/lib/projects/reconcile"
+import { recordJoined } from "@/lib/tickets/handle-event"
+import { createSupabaseTicketStore } from "@/lib/tickets/supabase-store"
 import type { RunView } from "@/lib/projects/start-project"
 
 /**
@@ -36,6 +38,8 @@ export const loadRun = cache(async (userId: string, githubId: number, login: str
     getGh: () => getInstallationClient(),
     setStatus: (status) => store.setInviteStatus(userId, current.repo_id, status),
     markChecked: (at) => store.touchInviteChecked(userId, current.repo_id, at),
+    // Same dedupe key as the `member` webhook: "You joined <repo>" is written once, whichever path sees the accepted invite first.
+    onAccepted: () => recordJoined({ store: createSupabaseTicketStore() }, { id: current.id, user_id: userId }, current.repo),
   })
   return { ...current, invite_status }
 })

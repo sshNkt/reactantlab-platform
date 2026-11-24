@@ -11,6 +11,8 @@ export type ReconcileDeps = {
   getGh: () => Promise<InstallationClient>
   setStatus: (status: InviteStatus) => Promise<void>
   markChecked: (at: string) => Promise<void>
+  /** Called once the invite is found accepted, before the status is stored ("You joined <repo>", idempotent). A failure keeps the invite pending, so the next check retries. */
+  onAccepted?: () => Promise<void>
   now?: () => number
   timeoutMs?: number
 }
@@ -56,7 +58,10 @@ export async function reconcileInvite(
     else if (state === "none" && !within(run.invited_at, EXPIRED_GRACE_MS, now)) next = "expired"
 
     if (next === "pending") await deps.markChecked(new Date(now).toISOString())
-    else await deps.setStatus(next)
+    else {
+      if (next === "accepted") await deps.onAccepted?.()
+      await deps.setStatus(next)
+    }
     return next
   } catch (error) {
     console.error(`invite reconcile failed: ${safeError(error)}`)

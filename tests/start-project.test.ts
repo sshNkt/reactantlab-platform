@@ -340,3 +340,20 @@ describe("getInviteState", () => {
     expect(paginate).toHaveBeenCalledWith("GET /repos/{owner}/{repo}/invitations", expect.objectContaining({ per_page: 100 }))
   })
 })
+
+describe("startProject: ticket runs", () => {
+  it("prepares the ticket runs after the setup, again for an already finished run, and survives their failure", async () => {
+    const { store } = fakeStore()
+    const ensure = vi.fn(async () => undefined)
+    await startProject("u1", base(store, fakeGh().gh, { ensureTicketRuns: ensure }))
+    await startProject("u1", base(store, fakeGh().gh, { ensureTicketRuns: ensure }))
+    expect(ensure).toHaveBeenCalledTimes(2)
+    expect(ensure).toHaveBeenCalledWith("run-1")
+
+    const failing = fakeStore()
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    const result = await startProject("u1", base(failing.store, fakeGh().gh, { ensureTicketRuns: async () => Promise.reject(new Error("db down")) }))
+    expect(result).toMatchObject({ ok: true })
+    spy.mockRestore()
+  })
+})

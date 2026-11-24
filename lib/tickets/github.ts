@@ -1,0 +1,82 @@
+import type { ExpectedRevision } from "./types"
+
+export type RepoRef = { owner: string; name: string }
+
+export type PullInfo = {
+  number: number
+  state: "open" | "closed"
+  merged: boolean
+  mergedAt: string | null
+  title: string
+  headRef: string
+  headSha: string
+  /** Base branch of the PR (`base.ref`); only a PR into `main` is linked to a ticket. */
+  baseRef: string
+  /** Id of the repository the head branch lives in; null if it was deleted. Differs from the base repository for fork PRs. */
+  headRepoId: number | null
+  /** Id of the base repository (`base.repo.id`); null if GitHub did not return it (then the PR is not treated as own). With `headRepoId` it tells a fork PR from an own one. */
+  baseRepoId: number | null
+  /** `updated_at` of the PR: orders snapshots of one PR (https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request). Resolution: one second. */
+  updatedAt: string
+  /** Set by `withFreshPull` on a snapshot read again after a same-time conflict (see `LinkPrInput.expectedRevision`). Never comes from GitHub. */
+  expectedRevision?: ExpectedRevision
+}
+
+export type GradeRunInfo = {
+  id: number
+  attempt: number
+  headSha: string
+  headRepoId: number | null
+  /** `head_branch` of the run (https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-workflow); null if GitHub did not return it. */
+  headBranch: string | null
+  /** `path` of the workflow file of the run (same page), e.g. ".github/workflows/grade.yml" (a ref suffix "@refs/..." is possible). */
+  path: string | null
+  /** Event that started the run (`pull_request`, `push`, ...). Only `pull_request` runs are graded. */
+  event?: string
+  /** completed + conclusion; null while the run is not finished. */
+  conclusion: string | null
+  status: string
+  url: string | null
+  completedAt: string | null
+}
+
+/**
+ * What the ticket loop needs from GitHub. The real implementation is ./github-api.ts (installation token);
+ * tests use a stub. Every method names its documentation page there.
+ */
+export type GradeGithub = {
+  /** Open pull requests whose head is in the same repository (fork PRs are left out), at most `limit`. */
+  listOpenPulls(repo: RepoRef, limit: number): Promise<PullInfo[]>
+  /**
+   * Pull requests of any state (open, closed, merged) whose head is in the same repository, newest update first,
+   * at most `maxPages` pages of 100. Used by the reconcile to find a PR whose events were lost.
+   */
+  listRecentPulls(repo: RepoRef, maxPages: number): Promise<PullInfo[]>
+  /** Branches of the repository with their head commit sha (`name`, `commit.sha`; first `maxPages` pages of 100). */
+  listBranches(repo: RepoRef, maxPages: number): Promise<{ name: string; sha: string }[]>
+  /** Number of commits of `head` that are not in `base` (compare `base...head`); 0 if the branch does not exist. */
+  aheadBy(repo: RepoRef, base: string, head: string): Promise<number>
+  /** REST core rate limit of the token (`resources.core`); null if it could not be read. Does not count against the limit. */
+  rateLimit(): Promise<{ remaining: number; limit: number } | null>
+  getPull(repo: RepoRef, number: number): Promise<PullInfo | null>
+  /** Paths of all changed files of a PR (for renames: both the new and the previous path). */
+  listPullFilePaths(repo: RepoRef, number: number): Promise<{ paths: string[]; truncated: boolean }>
+  /** Newest-first completed runs of grade.yml for a commit. */
+  listGradeRuns(repo: RepoRef, headSha: string): Promise<GradeRunInfo[]>
+  /** Zip bytes of the `grade-report` artifact of a run; null if there is none, it expired, or it is above the size cap. */
+  downloadGradeArtifact(repo: RepoRef, runId: number, maxBytes: number): Promise<Uint8Array | null>
+}
+
+export function splitRepoName(full: string | null | undefined): RepoRef | null {
+  const [owner, name, ...rest] = (full ?? "").split("/")
+  return owner && name && rest.length === 0 ? { owner, name } : null
+}
+
+/** The branch the template repository is created with and student work is compared against (protected, see tests/protect-main). */
+export const DEFAULT_BRANCH = "main"
+
+/**
+ * Only runs started by a pull request are graded: on `push` the template does not restore the tests from the base branch,
+ * so a push run could grade tests the student changed.
+ */
+export const GRADED_EVENT = "pull_request"

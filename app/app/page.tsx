@@ -1,27 +1,61 @@
 import { dashboardCopy } from "@/lib/copy"
 import { getDashboardSession } from "@/lib/dashboard/session"
+import { feedEvents, FEED_LIMIT } from "@/lib/dashboard/feed"
+import { currentTicket, loadActivity, loadSprintView, reconcileForScreen } from "@/lib/dashboard/load-sprint"
+import { currentReport, testsStateOf, uiStatusOf } from "@/lib/dashboard/ticket-view"
+import type { SprintProgress } from "@/lib/dashboard/next-step"
 import { loadRun } from "@/lib/projects/load-run"
 import { repoUrlOf } from "@/lib/projects/repo-url"
-import { mockEvents, mockSprint, mockTickets } from "@/lib/mock"
 import { PageTitle } from "@/components/dashboard/shared/page-title"
 import { ActivityFeed } from "@/components/dashboard/home/activity-feed"
 import { NextStepCard } from "@/components/dashboard/home/next-step-card"
 import { ProjectCard } from "@/components/dashboard/home/project-card"
 
+/** Signed-in screen, read per request (session, database): blocking is intended, so no instant-navigation validation (Next docs: authentication-with-cache-components, "Migrating an existing app"). */
+export const instant = false
+
 export default async function HomePage() {
   const session = await getDashboardSession()
   const run = await loadRun(session.userId, session.githubId, session.login)
   const joined = run?.invite_status === "accepted"
+  if (joined) await reconcileForScreen(session.userId)
+  const view = joined ? await loadSprintView(session.userId) : null
+  const activity = await loadActivity(session.userId, FEED_LIMIT * 2)
+
+  let progress: SprintProgress | null = null
+  if (view) {
+    const current = currentTicket(view.tickets)
+    const report = current ? currentReport(current) : null
+    progress = {
+      sprintPosition: view.run.sprint_position,
+      sprintDone: view.run.completed_at !== null,
+      ticket: current
+        ? {
+            code: current.code,
+            tests: testsStateOf(current),
+            passed: report?.passed ?? 0,
+            total: report?.total ?? 0,
+            blocked: report?.block_reason != null,
+            // No review exists until RL-09; the condition becomes "a reviews row / review_result for the current head".
+            hasReview: false,
+          }
+        : null,
+    }
+  }
+
   return (
     <div className="flex max-w-ticket flex-col gap-6">
       <PageTitle>{dashboardCopy.nav.home}</PageTitle>
-      <NextStepCard accessStatus={session.accessStatus} run={run} />
-      {/* Sprint card and feed are mock data until sprint progress and events are real. */}
-      {joined && run ? (
-        <ProjectCard sprint={mockSprint} tickets={mockTickets} repo={run.repo} repoUrl={repoUrlOf(run)} />
+      <NextStepCard accessStatus={session.accessStatus} run={run} progress={progress} />
+      {view && run ? (
+        <ProjectCard
+          sprint={{ position: view.run.sprint_position, day: view.run.current_day }}
+          tickets={view.tickets.map((t) => ({ code: t.code, status: uiStatusOf(t.status) }))}
+          repo={run.repo}
+          repoUrl={repoUrlOf(run)}
+        />
       ) : null}
-      <ActivityFeed events={joined ? mockEvents(session.login) : []} />
+      <ActivityFeed events={feedEvents(activity)} now={new Date()} />
     </div>
   )
 }
-

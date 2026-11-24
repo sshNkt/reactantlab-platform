@@ -1,0 +1,62 @@
+{
+  "schema": "reactantlab.grade-report/2",
+  "ticket": "SLOT-102",
+  "head_sha": "77e6186a1b2c3d4e5f60718293a4b5c6d7e8f901",
+  "tested_sha": "191186e0a1b2c3d4e5f60718293a4b5c6d7e8f02",
+  "run": {
+    "id": 44156966659,
+    "attempt": 1
+  },
+  "pull_request": { "number": 5, "base_ref": "main", "base_sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", "head_sha": "77e6186a1b2c3d4e5f60718293a4b5c6d7e8f901" },
+  "suites": [
+    "scaffold",
+    "SLOT-101",
+    "SLOT-102"
+  ],
+  "status": "failed",
+  "error": null,
+  "started_at": "2027-01-11T14:32:05Z",
+  "duration_ms": 23410,
+  "criteria": [
+    {
+      "id": "SLOT-102/API/AC1",
+      "suite": "SLOT-102",
+      "kind": "api",
+      "title": "AC1: returns a list of bookings",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 300
+    },
+    {
+      "id": "SLOT-102/API/AC2",
+      "suite": "SLOT-102",
+      "kind": "api",
+      "title": "AC2: empty list for a new service",
+      "status": "failed",
+      "expected": "200 []",
+      "got": "500",
+      "duration_ms": 412
+    },
+    {
+      "id": "SLOT-102/API/AC3",
+      "suite": "SLOT-102",
+      "kind": "api",
+      "title": "AC3: rejects an unknown service",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 150
+    },
+    {
+      "id": "SLOT-102/UI/AC1",
+      "suite": "SLOT-102",
+      "kind": "ui",
+      "title": "AC1: bookings page shows the list",
+      "status": "passed",
+      "expected": null,
+      "got": null,
+      "duration_ms": 900
+    }
+  ]
+}

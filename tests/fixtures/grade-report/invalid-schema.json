@@ -1,0 +1,17 @@
+{
+  "schema": "reactantlab.grade-report/3",
+  "ticket": "SLOT-101",
+  "head_sha": "77e6186a1b2c3d4e5f60718293a4b5c6d7e8f901",
+  "tested_sha": "191186e0a1b2c3d4e5f60718293a4b5c6d7e8f02",
+  "run": { "id": 44156966600, "attempt": 1 },
+  "suites": ["scaffold", "SLOT-101"],
+  "status": "passed",
+  "error": null,
+  "started_at": "2027-01-11T14:30:00Z",
+  "duration_ms": 18200,
+  "criteria": [
+    { "id": "scaffold/API/AC1", "suite": "scaffold", "kind": "api", "title": "AC1: health endpoint responds", "status": "passed", "expected": null, "got": null, "duration_ms": 120 },
+    { "id": "SLOT-101/API/AC1", "suite": "SLOT-101", "kind": "api", "title": "AC1: creates a service", "status": "passed", "expected": null, "got": null, "duration_ms": 210 },
+    { "id": "SLOT-101/API/AC2", "suite": "SLOT-101", "kind": "api", "title": "AC2: lists services", "status": "passed", "expected": null, "got": null, "duration_ms": 180 }
+  ]
+}

@@ -42,3 +42,16 @@ describe("migration review fixes", () => {
     expect(sql).toMatch(/add column invite_checked_at timestamptz/)
   })
 })
+
+describe("claim_github_event migration", () => {
+  const claim = readFileSync(join(process.cwd(), "supabase/migrations/20261117150000_github_events_claim.sql"), "utf8")
+  it("adds claimed_at and an atomic insert-or-take-over", () => {
+    expect(claim).toMatch(/add column claimed_at timestamptz/)
+    expect(claim).toMatch(/on conflict \(delivery_id\) do nothing/)
+    expect(claim).toMatch(/now\(\) - make_interval/)
+  })
+  it("grants execute to service_role only", () => {
+    expect(claim).toMatch(/grant execute on function public\.claim_github_event[^;]*to service_role/)
+    expect(claim).toMatch(/revoke all on function public\.claim_github_event[^;]*from public, anon, authenticated/)
+  })
+})

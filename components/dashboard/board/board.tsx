@@ -1,19 +1,19 @@
 import Link from "next/link"
 import { Lock } from "lucide-react"
 import { dashboardCopy } from "@/lib/copy"
-import type { MockTicket, TicketStatus } from "@/lib/mock"
+import { COLUMN_ORDER, type BoardCard, type BoardColumn } from "@/lib/dashboard/ticket-view"
 import { TestsBadge } from "@/components/dashboard/shared/tests-badge"
 
 const { board } = dashboardCopy
 
-const COLUMNS: ReadonlyArray<{ status: TicketStatus; label: string }> = [
-  { status: "todo", label: board.columns.todo },
-  { status: "in-progress", label: board.columns.inProgress },
-  { status: "in-review", label: board.columns.inReview },
-  { status: "done", label: board.columns.done },
-]
+const LABELS: Record<BoardColumn, string> = {
+  todo: board.columns.todo,
+  "in-progress": board.columns.inProgress,
+  "in-review": board.columns.inReview,
+  done: board.columns.done,
+}
 
-function CardBody({ ticket }: { ticket: MockTicket }) {
+function CardBody({ ticket }: { ticket: BoardCard }) {
   return (
     <>
       <span className="font-mono text-mono-sm text-ink-muted">{ticket.code}</span>
@@ -22,7 +22,7 @@ function CardBody({ ticket }: { ticket: MockTicket }) {
         <span className="rounded-sm border border-border px-2 py-1 text-caption text-ink-muted">
           {board.types[ticket.type]}
         </span>
-        {ticket.tests ? <TestsBadge state={ticket.tests} /> : null}
+        {ticket.tests ? <TestsBadge state={ticket.tests} hard={ticket.testsHard} /> : null}
       </span>
       {ticket.opensAfter ? (
         <span className="flex items-center gap-1 text-caption text-ink-muted">
@@ -36,16 +36,16 @@ function CardBody({ ticket }: { ticket: MockTicket }) {
 
 const cardClass = "flex flex-col gap-2 rounded-md border border-border bg-surface p-3"
 
-/** Four columns; no drag and drop. Locked tickets are not links. */
-export function Board({ tickets }: { tickets: ReadonlyArray<MockTicket> }) {
+/** Four columns; no drag and drop. A card opens its ticket page; locked tickets are not links (as in P4). */
+export function Board({ tickets }: { tickets: ReadonlyArray<BoardCard> }) {
   return (
     <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-      {COLUMNS.map(({ status, label }) => {
-        const items = tickets.filter((ticket) => ticket.status === status)
+      {COLUMN_ORDER.map((column) => {
+        const items = tickets.filter((ticket) => ticket.column === column)
         return (
-          <section key={status} aria-labelledby={`col-${status}`} className="flex flex-col gap-2">
-            <h2 id={`col-${status}`} className="text-caption text-ink-muted">
-              {label}
+          <section key={column} aria-labelledby={`col-${column}`} className="flex flex-col gap-2">
+            <h2 id={`col-${column}`} className="text-caption text-ink-muted">
+              {LABELS[column]}
             </h2>
             <ul className="flex min-h-16 flex-col gap-2 rounded-md border border-dashed border-border p-2">
               {items.length === 0 ? <li className="text-body-sm text-ink-muted">{board.empty}</li> : null}
@@ -57,7 +57,7 @@ export function Board({ tickets }: { tickets: ReadonlyArray<MockTicket> }) {
                     </div>
                   ) : (
                     <Link
-                      href="/app/ticket"
+                      href={`/app/ticket?ticket=${ticket.code}`}
                       className={`${cardClass} transition-colors duration-150 hover:bg-surface-raised motion-reduce:transition-none`}
                     >
                       <CardBody ticket={ticket} />

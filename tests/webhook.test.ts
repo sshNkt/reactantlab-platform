@@ -1,35 +1,28 @@
 import { createHmac } from "node:crypto"
 import { describe, expect, it, vi } from "vitest"
 import { handleWebhook, type EventStore } from "@/lib/github/events"
+import { claimRows } from "./stubs/claim-rows"
 import { MAX_BODY_BYTES } from "@/lib/github/webhook"
 
 const SECRET = "test-secret"
 const sign = (body: string) => "sha256=" + createHmac("sha256", SECRET).update(body).digest("hex")
 
 function memoryStore() {
-  const events = new Map<string, { processed: boolean }>()
+  const { rows: events, clock, methods } = claimRows()
   // two runs of one user on the same repository (sprint 2 reuses the repo)
   const runs = [
     { id: "run-1", user_id: "u1", invite_status: "pending", repo_id: 900 },
     { id: "run-2", user_id: "u1", invite_status: "pending", repo_id: 900 },
   ]
   const store: EventStore = {
-    insertEvent: async (e) => {
-      const prev = events.get(e.delivery_id)
-      if (prev) return { duplicate: true, processed: prev.processed }
-      events.set(e.delivery_id, { processed: false })
-      return { duplicate: false }
-    },
-    markProcessed: async (id) => {
-      events.get(id)!.processed = true
-    },
+    ...methods,
     findRunsByRepoId: async (id) => runs.filter((r) => r.repo_id === id),
     getGithubId: async () => 42,
     markInviteAccepted: vi.fn(async (userId: string, repoId: number) => {
       runs.filter((r) => r.user_id === userId && r.repo_id === repoId).forEach((r) => (r.invite_status = "accepted"))
     }),
   }
-  return { store, events, runs }
+  return { store, events, runs, clock }
 }
 
 function post(body: string | ReadableStream, headers: Record<string, string>) {
@@ -54,7 +47,7 @@ describe("webhook receiver", () => {
     const { store, events } = memoryStore()
     const res = await handleWebhook(post(memberAdded, headers(memberAdded)), { secret: SECRET, store: () => store })
     expect(res.status).toBe(200)
-    expect(events.get("d1")).toEqual({ processed: true })
+    expect(events.get("d1")).toMatchObject({ processed: true })
   })
 
   it("rejects an invalid signature", async () => {
@@ -128,7 +121,7 @@ describe("webhook receiver", () => {
 
   it("strips U+0000 from the stored payload but verifies the signature on the original bytes", async () => {
     const { store } = memoryStore()
-    const insert = vi.spyOn(store, "insertEvent")
+    const insert = vi.spyOn(store, "claimEvent")
     const body = JSON.stringify({ action: "opened", pull_request: { body: "a\u0000b" }, repository: { id: 900 }, "k\u0000": 1 })
     expect(body).toContain("\\u0000")
     const res = await handleWebhook(post(body, headers(body, "d3", "pull_request")), { secret: SECRET, store: () => store })

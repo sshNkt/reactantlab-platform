@@ -1,0 +1,139 @@
+import "server-only"
+import { cache } from "react"
+import { after } from "next/server"
+import { createAdminClient } from "@/lib/supabase/admin"
+import { getInstallationClient } from "@/lib/github/server"
+import { createGradeGithub } from "@/lib/tickets/github-api"
+import type { TicketDeps } from "@/lib/tickets/deps"
+import { DbError } from "@/lib/tickets/errors"
+import { reconcile } from "@/lib/tickets/reconcile"
+import { ensureTicketRuns } from "@/lib/tickets/start"
+import { createSupabaseTicketStore } from "@/lib/tickets/supabase-store"
+import type { SprintRunCtx, TicketRun } from "@/lib/tickets/types"
+import { aiTipOf, asTestsResult, parseCriteria, type TicketCriterion } from "./criteria-view"
+import type { ActivityRow } from "./feed"
+import { guardedReconcile } from "./reconcile-guard"
+
+/** The screen waits for GitHub no longer than this; the reconcile itself keeps running after the response (`after`). */
+export const RECONCILE_WAIT_MS = 3000
+
+/** A ticket run with the ticket's content (the content tables have no RLS policies: read with the secret key, scoped by the user). */
+export type TicketItem = TicketRun & {
+  title: string
+  type: string
+  description: string
+  criteria: TicketCriterion[]
+  /** `tickets.branch_name`, e.g. slot-102-free-slots. */
+  branchName: string
+  /** `tickets.ai_tip`: the tip text, or null when empty. */
+  aiTip: string | null
+  /** Number of the PR that was merged without passing tests (the ticket is still open for work), or null. */
+  mergedUnpassedPr: number | null
+}
+
+export type SprintView = { run: SprintRunCtx; tickets: TicketItem[] }
+
+type ContentRow = {
+  id: string
+  title: string | null
+  type: string
+  description: string
+  acceptance_criteria: unknown
+  branch_name: string
+  ai_tip: string | null
+}
+
+/** Server code only; every query is scoped by the verified session user id. */
+function ticketDeps(): TicketDeps {
+  return {
+    store: createSupabaseTicketStore(),
+    // The installation client is created on first use: a reconcile that skips GitHub mints no token.
+    gh: createGradeGithub(() => getInstallationClient()),
+  }
+}
+
+/**
+ * Reconcile with GitHub (60 s throttle inside) before the screen reads its data. Never throws and never blocks the page
+ * for more than RECONCILE_WAIT_MS; a slow run is kept alive with `after` and its result shows on the next load.
+ */
+export async function reconcileForScreen(userId: string): Promise<void> {
+  await guardedReconcile(() => reconcile(ticketDeps(), userId), after, RECONCILE_WAIT_MS)
+}
+
+/** Active run (lowest sprint position); when none is active, the last completed one. Null before the project starts. */
+async function findRun(userId: string): Promise<SprintRunCtx | null> {
+  const deps = ticketDeps()
+  const active = await deps.store.findActiveSprintRunForUser(userId)
+  if (active) return active
+  const db = createAdminClient()
+  const { data, error } = await db
+    .from("sprint_runs")
+    .select("id")
+    .eq("user_id", userId)
+    .not("repo_id", "is", null)
+    .not("completed_at", "is", null)
+  if (error) throw new DbError("sprint_runs select", error.message)
+  let last: SprintRunCtx | null = null
+  for (const row of data ?? []) {
+    const run = await deps.store.getSprintRun(row.id as string)
+    if (run && (!last || run.sprint_position > last.sprint_position)) last = run
+  }
+  return last
+}
+
+/**
+ * The user's current sprint with its tickets. Run before this: `reconcileForScreen`. A run without ticket runs
+ * (created before P6) gets them here. Throws on a database error (the error boundary shows it).
+ */
+export const loadSprintView = cache(async (userId: string): Promise<SprintView | null> => {
+  const run = await findRun(userId)
+  if (!run) return null
+  const deps = ticketDeps()
+  let runs = await deps.store.listTicketRuns(run.id)
+  if (runs.length === 0) {
+    await ensureTicketRuns(deps, run.id)
+    runs = await deps.store.listTicketRuns(run.id)
+  }
+  const db = createAdminClient()
+  const { data, error } = await db
+    .from("tickets")
+    .select("id, title, type, description, acceptance_criteria, branch_name, ai_tip")
+    .eq("sprint_id", run.sprint_id)
+  if (error) throw new DbError("tickets select", error.message)
+  const content = new Map((data ?? []).map((row) => [(row as ContentRow).id, row as ContentRow]))
+  const tickets: TicketItem[] = runs.flatMap((t) => {
+    const c = content.get(t.ticket_id)
+    if (!c) return []
+    return [
+      {
+        ...t,
+        tests_result: asTestsResult(t.tests_result),
+        title: c.title ?? t.code,
+        type: c.type,
+        description: c.description,
+        criteria: parseCriteria(c.acceptance_criteria),
+        branchName: c.branch_name,
+        aiTip: aiTipOf(c.ai_tip),
+        mergedUnpassedPr: t.merged_pr_number,
+      },
+    ]
+  })
+  return { run, tickets }
+})
+
+/** The user's last events, newest first. */
+export async function loadActivity(userId: string, limit: number): Promise<ActivityRow[]> {
+  const { data, error } = await createAdminClient()
+    .from("activity")
+    .select("id, kind, params, url, created_at")
+    .eq("user_id", userId)
+    .order("created_at", { ascending: false })
+    .limit(limit)
+  if (error) throw new DbError("activity select", error.message)
+  return (data ?? []) as ActivityRow[]
+}
+
+/** The ticket being worked on: the first that is not done; the last one if all are done. */
+export function currentTicket(tickets: ReadonlyArray<TicketItem>): TicketItem | null {
+  return tickets.find((t) => t.status !== "done") ?? tickets[tickets.length - 1] ?? null
+}

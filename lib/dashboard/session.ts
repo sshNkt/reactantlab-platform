@@ -1,6 +1,7 @@
 import "server-only"
 import { cache } from "react"
 import { redirect } from "next/navigation"
+import { connection } from "next/server"
 import { createClient } from "@/lib/supabase/server"
 
 export type DashboardSession = {
@@ -17,6 +18,9 @@ export type DashboardSession = {
  * Re-checks the session: the proxy is only an optimistic check.
  */
 export const getDashboardSession = cache(async (): Promise<DashboardSession> => {
+  // Request time before anything reads the clock: supabase-js checks token expiry with Date.now(), which Next flags
+  // ("blocking-prerender-current-time") when it runs during the prefetch prerender.
+  await connection()
   const supabase = await createClient()
   const {
     data: { user },
