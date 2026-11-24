@@ -114,9 +114,14 @@ const reportIsForPr = (report: ParsedReport, prNumber: number, headSha: string) 
 
 const isBlockedPath = (p: string) => BLOCKED_PREFIXES.some((prefix) => p.startsWith(prefix)) || (BLOCKED_FILES as readonly string[]).includes(p)
 
-function summarize(report: ParsedReport | null): { passed: number; total: number; criteria: CriterionResult[] } {
+/**
+ * `passed`/`total` count only the criteria of the ticket's own suite (`suite === ticketCode`): the report of a run also holds
+ * scaffold and earlier tickets (the tests of every ticket up to the current one run). `criteria` keeps all of them, and the status
+ * is derived (deriveStatus) from all of them as before.
+ */
+function summarize(report: ParsedReport | null, ticketCode: string): { passed: number; total: number; criteria: CriterionResult[] } {
   const criteria = report?.criteria ?? []
-  const ran = criteria.filter((c) => c.status !== "skipped")
+  const ran = criteria.filter((c) => c.suite === ticketCode && c.status !== "skipped")
   return {
     passed: ran.filter((c) => c.status === "passed").length,
     total: ran.length,
@@ -237,7 +242,7 @@ export async function processGradeRun(deps: TicketDeps, loop: Loop, initial: Tic
   // Only a stored blocked result got here (the check above): if the PR is not blocked now, a run without a report still must not replace it.
   if (!report && !blocked && had && had.pr_number === prNumber && had.head_sha === run.headSha && had.error_kind !== "no_report") return "ignored"
   const verdict = judge(ticket, run, report, blocked)
-  const counts = summarize(verdict.report)
+  const counts = summarize(verdict.report, ticket.code)
 
   const result = toResult(deps, ticket, prNumber, run, verdict, counts)
   const nextStatus = result.status === "passed" && !result.block_reason ? "in_review" : "in_progress"
@@ -303,7 +308,7 @@ export async function processMergedGradeRun(deps: TicketDeps, loop: Loop, merged
   const verdict = judge(ticket, run, report, blocked)
   if (verdict.status !== "passed" || verdict.block_reason) return "ignored"
 
-  const result = toResult(deps, ticket, merged.pr, run, verdict, summarize(verdict.report))
+  const result = toResult(deps, ticket, merged.pr, run, verdict, summarize(verdict.report, ticket.code))
   // One transaction in the database: the conditions (still this merged PR and head remembered, no new PR linked, the run is newer)
   // are checked at the moment of the write; the result is counted, the ticket is closed and the sprint settled together.
   const outcome = await store.applyMergedRun(ticket.id, {

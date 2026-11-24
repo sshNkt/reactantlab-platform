@@ -40,6 +40,18 @@ describe("grade run: results", () => {
     expect(result(w)).toMatchObject({ passed: 2, total: 3 })
   })
 
+  it("passed/total count only the criteria of the ticket's own suite (RL-26); criteria keep all suites", async () => {
+    const w = await secondTicket()
+    const own = fixture("failed.json").criteria as Record<string, unknown>[]
+    const other = (suite: string, n: number) => ({ id: `${suite}/API/AC${n}`, suite, kind: "api", title: `AC${n}: other`, status: "passed", expected: null, got: null })
+    const criteria = [other("scaffold", 1), other("scaffold", 2), other("SLOT-101", 1), ...own]
+    w.artifacts.set(1, reportZip(withRun(reportFor("failed.json", { criteria }), 1)))
+    await run(w, 1)
+    expect(result(w)).toMatchObject({ status: "failed", passed: 3, total: 4 })
+    expect(result(w).criteria).toHaveLength(7)
+    expect(w.activity.find((a) => a.kind === "tests_result")?.params).toEqual({ ticket: "SLOT-102", passed: 3, total: 4 })
+  })
+
   it("green report: passed and the ticket goes to review", async () => {
     const w = await secondTicket()
     const criteria = (fixture("failed.json").criteria as Record<string, unknown>[]).map((c) => ({ ...c, status: "passed", expected: null, got: null }))

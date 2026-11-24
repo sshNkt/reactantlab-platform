@@ -1,6 +1,7 @@
 import { CircleCheck, CircleDashed, CircleMinus, CircleX, TriangleAlert } from "lucide-react"
 import { dashboardCopy } from "@/lib/copy"
 import type { CriterionRow, CriterionState, Notice } from "@/lib/dashboard/criteria-view"
+import { InlineText } from "@/components/dashboard/shared/inline-text"
 import { LinkButton } from "@/components/dashboard/shared/link-button"
 import { TestSummary } from "./test-summary"
 import { cn } from "@/lib/utils"
@@ -21,13 +22,15 @@ type Props = {
   summary: { passed: number; total: number; completedAt: string; attempt: number } | null
   notice: Notice | null
   logsHref: string | null
+  /** `https://github.com/<owner>/<repo>` of the student: docs links lead to files there; null: shown as code. */
+  repoUrl: string | null
 }
 
 /** Description, acceptance criteria with test results, summary line (or a notice) and logs link. */
-export function Criteria({ description, criteria, summary, notice, logsHref }: Props) {
+export function Criteria({ description, criteria, summary, notice, logsHref, repoUrl }: Props) {
   return (
     <section aria-labelledby="criteria-title" className="flex flex-col gap-4">
-      <p className="text-body text-ink">{description}</p>
+      <p className="text-body text-ink"><InlineText text={description} repoUrl={repoUrl} /></p>
       <div className="flex flex-col gap-3 rounded-md border border-border bg-surface p-4">
         <h2 id="criteria-title" className="text-caption text-ink-muted">
           {ticket.criteria}
@@ -57,7 +60,7 @@ export function Criteria({ description, criteria, summary, notice, logsHref }: P
                 <Icon aria-hidden="true" strokeWidth={1.5} className={cn("mt-1 size-4 shrink-0", tone)} />
                 <div className="flex min-w-0 flex-col">
                   <span className={cn("text-body text-ink", criterion.text === criterion.id && "font-mono text-mono-sm")}>
-                    {criterion.text}
+                    {criterion.text === criterion.id ? criterion.text : <InlineText text={criterion.text} repoUrl={repoUrl} />}
                     <span className={cn("ml-2 text-caption", tone)}>{word}</span>
                   </span>
                   {criterion.state === "failed" && criterion.detail ? (

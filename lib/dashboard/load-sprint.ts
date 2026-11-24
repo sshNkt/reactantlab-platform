@@ -13,6 +13,7 @@ import type { SprintRunCtx, TicketRun } from "@/lib/tickets/types"
 import { aiTipOf, asTestsResult, parseCriteria, type TicketCriterion } from "./criteria-view"
 import type { ActivityRow } from "./feed"
 import { guardedReconcile } from "./reconcile-guard"
+import { TICKET_CONTENT_COLUMNS } from "./ticket-columns"
 
 /** The screen waits for GitHub no longer than this; the reconcile itself keeps running after the response (`after`). */
 export const RECONCILE_WAIT_MS = 3000
@@ -97,7 +98,7 @@ export const loadSprintView = cache(async (userId: string): Promise<SprintView |
   const db = createAdminClient()
   const { data, error } = await db
     .from("tickets")
-    .select("id, title, type, description, acceptance_criteria, branch_name, ai_tip")
+    .select(TICKET_CONTENT_COLUMNS)
     .eq("sprint_id", run.sprint_id)
   if (error) throw new DbError("tickets select", error.message)
   const content = new Map((data ?? []).map((row) => [(row as ContentRow).id, row as ContentRow]))

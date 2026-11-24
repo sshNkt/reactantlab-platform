@@ -79,7 +79,7 @@ export type TestsResult = {
   status: "passed" | "failed" | "error"
   error_kind: DerivedErrorKind | null
   block_reason: "tests_or_ci_modified" | null
-  /** Over criteria that ran (not skipped), all suites. */
+  /** Only criteria of the ticket's own suite (suite === ticket), not skipped. */
   passed: number
   total: number
   head_sha: string

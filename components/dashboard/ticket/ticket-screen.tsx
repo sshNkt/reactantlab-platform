@@ -62,6 +62,7 @@ export function TicketScreen({ ticket, opensAfter, repo, ticketPrefix }: Props) 
           summary={summary}
           notice={notice}
           logsHref={logsHref}
+          repoUrl={repoUrl}
         />
         {ticket.pr_number !== null ? (
           <>
@@ -80,7 +81,7 @@ export function TicketScreen({ ticket, opensAfter, repo, ticketPrefix }: Props) 
       {/* A locked ticket is read-only: no AI tip or commands. The chat with Kai is hidden until it exists (RL-10, RL-11). */}
       {locked ? null : (
         <aside className="flex w-full flex-col gap-4 lg:sticky lg:top-20 lg:w-80 lg:shrink-0 lg:self-start">
-          {ticket.aiTip ? <AiTip text={ticket.aiTip} /> : null}
+          {ticket.aiTip ? <AiTip text={ticket.aiTip} repoUrl={repoUrl} /> : null}
           <Commands commands={commands} codespaceHref={repoUrl} />
         </aside>
       )}
