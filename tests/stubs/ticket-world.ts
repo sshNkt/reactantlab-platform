@@ -377,7 +377,7 @@ export function world(opts: { runs?: Partial<SprintRunCtx>[]; files?: Record<num
 }
 
 export const openPull = (number: number, over: Partial<PullInfo> = {}): PullInfo => ({
-  number, state: "open", merged: false, mergedAt: null, title: "Work", headRef: "slot-101-fix", headSha: HEAD, baseRef: "main", headRepoId: REPO_ID, baseRepoId: REPO_ID, updatedAt: AUTO_TIME, ...over,
+  number, state: "open", merged: false, mergedAt: null, title: "Work", headRef: "slot-101-fix", headSha: HEAD, baseRef: "main", headRepoId: REPO_ID, baseRepoId: REPO_ID, createdAt: "2027-01-11T15:00:00Z", updatedAt: AUTO_TIME, ...over,
 })
 /** The report of the fixture, as written by the run (id, attempt). */
 /** The report as the run `id` wrote it; `pr` is the PR that started the run (`pull_request` of the report, head = the head of the report). */
@@ -466,6 +466,7 @@ export async function evMirrored(w: { deps: TicketDeps; pulls: Map<number, PullI
         baseRef: String(asObj(pr.base).ref ?? ""),
         headRepoId: typeof asObj(head.repo).id === "number" ? (asObj(head.repo).id as number) : null,
         baseRepoId: typeof asObj(asObj(pr.base).repo).id === "number" ? (asObj(asObj(pr.base).repo).id as number) : REPO_ID,
+        createdAt: "2027-01-11T15:00:00Z",
         updatedAt: typeof pr.updated_at === "string" ? pr.updated_at : AUTO_TIME,
       }
       mirrored.add(info)

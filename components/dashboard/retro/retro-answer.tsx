@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef } from "react"
+import { useCallback, useEffect, useRef } from "react"
 import { dashboardCopy } from "@/lib/copy"
 import { shouldFocusAfterAnswer } from "@/lib/retro/focus"
 import type { FeedbackState } from "@/lib/retro/load"
@@ -21,17 +21,17 @@ export function RetroAnswer({ sprintRunId, feedback, children }: { sprintRunId: 
     after.current?.focus()
   }, [feedback])
 
+  // Stable callbacks: the form reacts to a new action state only, a re-render must not reset the mark.
+  const onSubmitted = useCallback(() => {
+    submittedHere.current = true
+  }, [])
+  const onFailed = useCallback(() => {
+    submittedHere.current = false
+  }, [])
+
   if (feedback === "none") {
     return (
-      <FeedbackForm
-        sprintRunId={sprintRunId}
-        onSubmitted={() => {
-          submittedHere.current = true
-        }}
-        onFailed={() => {
-          submittedHere.current = false
-        }}
-      />
+      <FeedbackForm sprintRunId={sprintRunId} onSubmitted={onSubmitted} onFailed={onFailed} />
     )
   }
   return (

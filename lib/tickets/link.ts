@@ -6,7 +6,7 @@ import { ticketCodeFromBranch, ticketCodeFromTitle } from "./branch"
 import { expectedRevisionFor, SameTimeConflictError, withFreshPull } from "./observed"
 import { WORKING_STATUSES, type ExpectedRevision, type TicketRun } from "./types"
 
-export type PullRef = { number: number; title: string; headRef: string; headSha: string; baseRef: string; headRepoId: number | null; baseRepoId: number | null; /** `updated_at` of the PR snapshot. */ updatedAt: string; /** Revision of the row at the same-time conflict this snapshot was re-read after. */ expectedRevision?: ExpectedRevision }
+export type PullRef = { number: number; title: string; headRef: string; headSha: string; baseRef: string; headRepoId: number | null; baseRepoId: number | null; /** `created_at` of the PR (null: unknown); only the only-open rule reads it. */ createdAt: string | null; /** `updated_at` of the PR snapshot. */ updatedAt: string; /** Revision of the row at the same-time conflict this snapshot was re-read after. */ expectedRevision?: ExpectedRevision }
 
 /** Only PRs whose head branch is in the user's own repository count; PRs from forks of the public repository never do. */
 export const isOwnPull = (loop: Loop, pr: { headRepoId: number | null; baseRepoId: number | null }) =>
@@ -23,24 +23,48 @@ const isWorking = (t: TicketRun) => WORKING_STATUSES.includes(t.status)
 type Reason = "branch" | "title" | "only-open"
 type Match = { ticket: TicketRun; reason: Reason } | { ticket: null; reason: null }
 
-/** Branch `<prefix>-NNN-…`, then `<PREFIX>-NNN` in the title. A code that is not a ticket of this sprint does not match. */
-export function matchByName(loop: Loop, pr: PullRef): Match {
-  const byBranch = byCode(loop, ticketCodeFromBranch(pr.headRef, loop.run.ticket_prefix))
-  if (byBranch) return { ticket: byBranch, reason: "branch" }
-  const byTitle = byCode(loop, ticketCodeFromTitle(pr.title, loop.run.ticket_prefix))
-  if (byTitle) return { ticket: byTitle, reason: "title" }
-  return { ticket: null, reason: null }
+/**
+ * By the branch `<prefix>-NNN-…`; the title (`<PREFIX>-NNN`) is read only when the branch carries no code of the project at all
+ * (CI picks the tests by the branch, so a branch with another code must not be bound by its title). A code that is not a ticket
+ * of this sprint does not match.
+ */
+export function matchByName(loop: Loop, pr: Pick<PullRef, "title" | "headRef">): Match {
+  const prefix = loop.run.ticket_prefix
+  const branchCode = ticketCodeFromBranch(pr.headRef, prefix)
+  if (branchCode !== null) {
+    const byBranch = byCode(loop, branchCode)
+    return byBranch ? { ticket: byBranch, reason: "branch" } : { ticket: null, reason: null }
+  }
+  const byTitle = byCode(loop, ticketCodeFromTitle(pr.title, prefix))
+  return byTitle ? { ticket: byTitle, reason: "title" } : { ticket: null, reason: null }
 }
 
 /**
- * The PR names a ticket (branch `<prefix>-NNN-…` or `<PREFIX>-NNN` in the title) that is not a ticket of this sprint run, e.g. a PR of
+ * The PR names a ticket (the code of the branch, else of the title) that is not a ticket of this sprint run, e.g. a PR of
  * the finished sprint 1 while sprint 2 is active in the same repository. Such a PR is nobody's here: it is neither linked nor taken
  * for the "only open PR" of a ticket in work, and it does not count among the open PRs of the only-open rule.
  */
 export function namesOtherSprintTicket(loop: Loop, pr: Pick<PullRef, "title" | "headRef">): boolean {
-  if (matchByName(loop, pr as PullRef).ticket) return false
+  if (matchByName(loop, pr).ticket) return false
   const prefix = loop.run.ticket_prefix
-  return ticketCodeFromBranch(pr.headRef, prefix) !== null || ticketCodeFromTitle(pr.title, prefix) !== null
+  return (ticketCodeFromBranch(pr.headRef, prefix) ?? ticketCodeFromTitle(pr.title, prefix)) !== null
+}
+
+/**
+ * Start of the current sprint run: the earliest `started_at` of its tickets (the first ticket opens when the run is set up; `sprint_runs.created_at`
+ * is not part of the loop context). Null when no ticket has started.
+ */
+function sprintStart(loop: Loop): number | null {
+  const times = loop.tickets.map((t) => (t.started_at ? Date.parse(t.started_at) : NaN)).filter(Number.isFinite)
+  return times.length > 0 ? Math.min(...times) : null
+}
+
+/** Only-open rule: a PR counts if it was created at or after the start of this sprint run. An unknown or invalid `created_at` does not count. */
+function createdInThisSprint(loop: Loop, pr: Pick<PullRef, "createdAt">): boolean {
+  const start = sprintStart(loop)
+  if (start === null) return true
+  const created = pr.createdAt ? Date.parse(pr.createdAt) : NaN
+  return Number.isFinite(created) && created >= start
 }
 
 /**
@@ -56,7 +80,7 @@ async function findTicket(deps: TicketDeps, loop: Loop, pr: PullRef): Promise<{ 
   if (namesOtherSprintTicket(loop, pr)) return null
   const candidates = loop.tickets.filter((t) => isWorking(t) && t.pr_number === null)
   if (candidates.length !== 1) return null
-  const open = (await deps.gh.listOpenPulls(loop.repo, 100)).filter((p) => isOwnPull(loop, p) && !namesOtherSprintTicket(loop, p))
+  const open = (await deps.gh.listOpenPulls(loop.repo, 100)).filter((p) => isOwnPull(loop, p) && !namesOtherSprintTicket(loop, p) && createdInThisSprint(loop, p))
   return open.length === 1 && open[0].number === pr.number ? { ticket: candidates[0], reason: "only-open" } : null
 }
 
