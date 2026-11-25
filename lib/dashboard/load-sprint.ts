@@ -122,6 +122,13 @@ export const loadSprintView = cache(async (userId: string): Promise<SprintView |
   return { run, tickets }
 })
 
+/** Name and goal of a sprint (`sprints.title`, `sprints.goal`); the content tables have no RLS policies, so this reads with the secret key. */
+export const loadSprintMeta = cache(async (sprintId: string): Promise<{ title: string; goal: string }> => {
+  const { data, error } = await createAdminClient().from("sprints").select("title, goal").eq("id", sprintId).single()
+  if (error) throw new DbError("sprints select", error.message)
+  return { title: data.title as string, goal: data.goal as string }
+})
+
 /** The user's last events, newest first. */
 export async function loadActivity(userId: string, limit: number): Promise<ActivityRow[]> {
   const { data, error } = await createAdminClient()

@@ -1,4 +1,4 @@
-// Domain types of the dashboard screens that are not backed by real data yet (standup, retro, memory, Ana's review).
+// Domain types of the dashboard screens that are not backed by real data yet (standup, memory, Ana's review).
 export type PersonaKey = "ana" | "kai" | "noor"
 
 export type RubricKey = "edgeCases" | "structure" | "readability" | "robustness" | "fitsCodebase"
@@ -21,10 +21,9 @@ export type MemoryNote = { id: string; persona: PersonaKey; kind: NoteKind; text
 export type RetroView = {
   sprint: number
   name: string
+  /** `sprint_runs.completed_at` (ISO). */
   date: string
   days: number
-  tiles: { closed: number; tries: number; questions: number }
+  tiles: { closed: number; tries: number }
   timeline: ReadonlyArray<{ day: number; ticket: string; tries: number }>
-  remarks?: ReadonlyArray<StandupLine>
-  workOnNext: string
 }

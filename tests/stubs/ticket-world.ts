@@ -33,7 +33,7 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[]; now?: 
     s3: [12, 13].map((n, i) => ({ id: `a${n}`, code: `ACME-${n}`, position: i + 1 })),
     s2: [201, 202].map((n, i) => ({ id: `t${n}`, code: `SLOT-${n}`, position: i + 1 })),
   }
-  const defaults: SprintRunCtx = { id: "sr1", user_id: "u1", sprint_id: "s1", sprint_position: 1, repo: REPO, repo_id: REPO_ID, ticket_prefix: "SLOT", current_day: 1, completed_at: null }
+  const defaults: SprintRunCtx = { id: "sr1", user_id: "u1", sprint_id: "s1", sprint_position: 1, repo: REPO, repo_id: REPO_ID, ticket_prefix: "SLOT", current_day: 1, completed_at: null, created_at: "2027-01-11T14:00:00Z" }
   for (const r of opts.runs ?? [{}]) sprintRuns.set((r.id ?? defaults.id), { ...defaults, ...r })
   let seq = 0
   /** pr_observed of the ticket runs: per ticket run, per PR number (see 20261119150000_ticket_observed_state.sql). */
@@ -377,7 +377,7 @@ export function world(opts: { runs?: Partial<SprintRunCtx>[]; files?: Record<num
 }
 
 export const openPull = (number: number, over: Partial<PullInfo> = {}): PullInfo => ({
-  number, state: "open", merged: false, mergedAt: null, title: "Work", headRef: "slot-101-fix", headSha: HEAD, baseRef: "main", headRepoId: REPO_ID, baseRepoId: REPO_ID, updatedAt: AUTO_TIME, ...over,
+  number, state: "open", merged: false, mergedAt: null, title: "Work", headRef: "slot-101-fix", headSha: HEAD, baseRef: "main", headRepoId: REPO_ID, baseRepoId: REPO_ID, createdAt: "2027-01-11T15:00:00Z", updatedAt: AUTO_TIME, ...over,
 })
 /** The report of the fixture, as written by the run (id, attempt). */
 /** The report as the run `id` wrote it; `pr` is the PR that started the run (`pull_request` of the report, head = the head of the report). */
@@ -466,6 +466,7 @@ export async function evMirrored(w: { deps: TicketDeps; pulls: Map<number, PullI
         baseRef: String(asObj(pr.base).ref ?? ""),
         headRepoId: typeof asObj(head.repo).id === "number" ? (asObj(head.repo).id as number) : null,
         baseRepoId: typeof asObj(asObj(pr.base).repo).id === "number" ? (asObj(asObj(pr.base).repo).id as number) : REPO_ID,
+        createdAt: "2027-01-11T15:00:00Z",
         updatedAt: typeof pr.updated_at === "string" ? pr.updated_at : AUTO_TIME,
       }
       mirrored.add(info)

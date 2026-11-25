@@ -17,6 +17,8 @@ export type SprintRunCtx = {
   ticket_prefix: string
   current_day: number
   completed_at: string | null
+  /** `sprint_runs.created_at`: when this run started (the "only open PR" rule ignores PRs created before it). */
+  created_at: string
 }
 
 export type SprintTicket = { id: string; code: string; position: number }

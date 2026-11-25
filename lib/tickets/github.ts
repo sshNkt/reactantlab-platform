@@ -16,6 +16,8 @@ export type PullInfo = {
   headRepoId: number | null
   /** Id of the base repository (`base.repo.id`); null if GitHub did not return it (then the PR is not treated as own). With `headRepoId` it tells a fork PR from an own one. */
   baseRepoId: number | null
+  /** `created_at` of the PR (https://docs.github.com/en/rest/pulls/pulls#list-pull-requests); null if GitHub did not return a valid one. Used only by the "only open PR" rule. */
+  createdAt: string | null
   /** `updated_at` of the PR: orders snapshots of one PR (https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request). Resolution: one second. */
   updatedAt: string
   /** Set by `withFreshPull` on a snapshot read again after a same-time conflict (see `LinkPrInput.expectedRevision`). Never comes from GitHub. */
