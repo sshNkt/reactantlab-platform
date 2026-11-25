@@ -9,7 +9,6 @@ type Db = ReturnType<typeof createAdminClient>
 /** Writes go through the secret key; callers are server actions. */
 export function createSupabaseRetroStore(db: Db = createAdminClient()): FeedbackStore & {
   startNext(userId: string): Promise<StartNextOutcome>
-  hasFeedback(userId: string): Promise<boolean>
 } {
   return {
     async getRun(sprintRunId) {
@@ -21,22 +20,6 @@ export function createSupabaseRetroStore(db: Db = createAdminClient()): Feedback
       // https://supabase.com/docs/reference/javascript/upsert: ignoreDuplicates keeps the first answer for the run.
       const { error } = await db.from("retro_feedback").upsert(row, { onConflict: "sprint_run_id", ignoreDuplicates: true })
       if (error) throw new DbError("retro_feedback insert", error.message)
-    },
-    async hasFeedback(userId) {
-      const { data, error } = await db
-        .from("sprint_runs")
-        .select("id, sprints!inner(position)")
-        .eq("user_id", userId)
-        .not("repo_id", "is", null)
-        .not("completed_at", "is", null)
-      if (error) throw new DbError("sprint_runs select", error.message)
-      const position = (r: { sprints: { position: number } | { position: number }[] }) => (Array.isArray(r.sprints) ? r.sprints[0] : r.sprints).position
-      const rows = (data ?? []) as unknown as { id: string; sprints: { position: number } | { position: number }[] }[]
-      const last = [...rows].sort((a, b) => position(b) - position(a))[0]
-      if (!last) return false
-      const { data: row, error: fbError } = await db.from("retro_feedback").select("id").eq("sprint_run_id", last.id).maybeSingle()
-      if (fbError) throw new DbError("retro_feedback select", fbError.message)
-      return row !== null
     },
     async startNext(userId) {
       // https://supabase.com/docs/reference/javascript/rpc

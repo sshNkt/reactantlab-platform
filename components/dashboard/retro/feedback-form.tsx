@@ -4,7 +4,6 @@ import { useActionState, useEffect, useState } from "react"
 import { Loader2, TriangleAlert } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { dashboardCopy } from "@/lib/copy"
-import { clearAnswerSubmitted, markAnswerSubmitted } from "./answer-focus"
 import { AI_SHARE_CODES, MAX_ANSWER_LENGTH } from "@/lib/retro/feedback"
 import { retroFeedbackAction, type RetroActionState } from "@/app/app/retro/actions"
 
@@ -28,17 +27,19 @@ function TextQuestion({ name, label }: { name: string; label: string }) {
  * Optional feedback. Skip saves an empty mark, Send needs at least one answer (checked here for the button and again on the server).
  * After a successful save the page re-renders without the form (revalidatePath in the action).
  */
-export function FeedbackForm({ sprintRunId }: { sprintRunId: string }) {
+type Props = { sprintRunId: string; onSubmitted?: () => void; onFailed?: () => void }
+
+export function FeedbackForm({ sprintRunId, onSubmitted, onFailed }: Props) {
   const [state, formAction, isPending] = useActionState(retroFeedbackAction, initialState)
   const [filled, setFilled] = useState(false)
   useEffect(() => {
-    if (state.status === "error") clearAnswerSubmitted()
-  }, [state.status])
+    if (state.status === "error") onFailed?.()
+  }, [state, onFailed])
 
   return (
     <form
       action={formAction}
-      onSubmit={markAnswerSubmitted}
+      onSubmit={() => onSubmitted?.()}
       onChange={(event) => {
         const data = new FormData(event.currentTarget)
         setFilled(["useful", "stuck", "learned"].some((n) => String(data.get(n) ?? "").trim() !== "") || data.get("aiShare") !== null)

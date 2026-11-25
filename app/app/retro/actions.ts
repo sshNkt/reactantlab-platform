@@ -54,7 +54,7 @@ export async function startNextSprintAction(): Promise<RetroActionState> {
     const store = createSupabaseRetroStore()
     const ticketStore = createSupabaseTicketStore()
     const result = await startNextSprint(
-      { hasFeedback: (id) => store.hasFeedback(id), startNext: (id) => store.startNext(id), ensureTicketRuns: (runId) => ensureTicketRuns({ store: ticketStore }, runId) },
+      { startNext: (id) => store.startNext(id), ensureTicketRuns: (runId) => ensureTicketRuns({ store: ticketStore }, runId) },
       userId,
     )
     if (!result.ok) return { status: "error" }

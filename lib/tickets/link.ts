@@ -33,6 +33,17 @@ export function matchByName(loop: Loop, pr: PullRef): Match {
 }
 
 /**
+ * The PR names a ticket (branch `<prefix>-NNN-…` or `<PREFIX>-NNN` in the title) that is not a ticket of this sprint run, e.g. a PR of
+ * the finished sprint 1 while sprint 2 is active in the same repository. Such a PR is nobody's here: it is neither linked nor taken
+ * for the "only open PR" of a ticket in work, and it does not count among the open PRs of the only-open rule.
+ */
+export function namesOtherSprintTicket(loop: Loop, pr: Pick<PullRef, "title" | "headRef">): boolean {
+  if (matchByName(loop, pr as PullRef).ticket) return false
+  const prefix = loop.run.ticket_prefix
+  return ticketCodeFromBranch(pr.headRef, prefix) !== null || ticketCodeFromTitle(pr.title, prefix) !== null
+}
+
+/**
  * Which ticket a PR belongs to, and why: the ticket that already has this PR (reason null); (1) branch; (2) title;
  * (3) the only ticket in work without a PR, if this is also the only open PR of the repository (asked from GitHub).
  */
@@ -41,9 +52,11 @@ async function findTicket(deps: TicketDeps, loop: Loop, pr: PullRef): Promise<{ 
   if (linked) return { ticket: linked, reason: null }
   const named = matchByName(loop, pr)
   if (named.ticket) return { ticket: named.ticket, reason: named.reason }
+  // An explicit code of another sprint's ticket: never fall back to only-open.
+  if (namesOtherSprintTicket(loop, pr)) return null
   const candidates = loop.tickets.filter((t) => isWorking(t) && t.pr_number === null)
   if (candidates.length !== 1) return null
-  const open = (await deps.gh.listOpenPulls(loop.repo, 100)).filter((p) => isOwnPull(loop, p))
+  const open = (await deps.gh.listOpenPulls(loop.repo, 100)).filter((p) => isOwnPull(loop, p) && !namesOtherSprintTicket(loop, p))
   return open.length === 1 && open[0].number === pr.number ? { ticket: candidates[0], reason: "only-open" } : null
 }
 

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import { AI_SHARE_CODES, MAX_ANSWER_LENGTH, parseFeedback, saveRetroFeedback, type FeedbackStore } from "@/lib/retro/feedback"
 import { parseStartNextOutcome, startNextSprint, type StartNextOutcome } from "@/lib/retro/start-sprint"
+import { shouldFocusAfterAnswer } from "@/lib/retro/focus"
 import { dashboardCopy } from "@/lib/copy"
 
 const RUN = "11111111-1111-4111-8111-111111111111"
@@ -91,7 +92,6 @@ describe("startNextSprint", () => {
   it("calls the function, then ensureTicketRuns for the new run", async () => {
     const order: string[] = []
     const deps = {
-      hasFeedback: vi.fn(async () => true),
       startNext: vi.fn(async (): Promise<StartNextOutcome> => (order.push("rpc"), { ok: true, created: true, sprintRunId: "run-2" })),
       ensureTicketRuns: vi.fn(async () => void order.push("ensure")),
     }
@@ -102,22 +102,21 @@ describe("startNextSprint", () => {
   })
   it("a double click finds the same run and repeats only the idempotent steps", async () => {
     const deps = {
-      hasFeedback: vi.fn(async () => true),
       startNext: vi.fn(async (): Promise<StartNextOutcome> => ({ ok: true, created: false, sprintRunId: "run-2" })),
       ensureTicketRuns: vi.fn(async () => undefined),
     }
     expect(await startNextSprint(deps, "u1")).toEqual({ ok: true, sprintRunId: "run-2" })
     expect(await startNextSprint(deps, "u1")).toEqual({ ok: true, sprintRunId: "run-2" })
   })
-  it("refuses without a retro answer and does not call the database function", async () => {
-    const deps = { hasFeedback: vi.fn(async () => false), startNext: vi.fn(), ensureTicketRuns: vi.fn() }
+  it("without a retro answer the database function says no_feedback and nothing else happens", async () => {
+    const deps = { startNext: vi.fn(async (): Promise<StartNextOutcome> => ({ ok: false, reason: "no_feedback" })), ensureTicketRuns: vi.fn() }
     expect(await startNextSprint(deps, "u1")).toEqual({ ok: false })
-    expect(deps.startNext).not.toHaveBeenCalled()
+    expect(deps.startNext).toHaveBeenCalledWith("u1")
     expect(deps.ensureTicketRuns).not.toHaveBeenCalled()
   })
   it("does nothing more when the function refuses", async () => {
     for (const reason of ["no_run", "not_completed", "last_sprint", "no_feedback"] as const) {
-      const deps = { hasFeedback: vi.fn(async () => true), startNext: vi.fn(async (): Promise<StartNextOutcome> => ({ ok: false, reason })), ensureTicketRuns: vi.fn(async () => undefined) }
+      const deps = { startNext: vi.fn(async (): Promise<StartNextOutcome> => ({ ok: false, reason })), ensureTicketRuns: vi.fn(async () => undefined) }
       expect(await startNextSprint(deps, "u1")).toEqual({ ok: false })
       expect(deps.ensureTicketRuns).not.toHaveBeenCalled()
     }
@@ -133,5 +132,17 @@ describe("parseStartNextOutcome", () => {
     for (const bad of [null, [], "x", {}, { ok: true }, { ok: true, created: true }, { ok: false, reason: "other" }]) {
       expect(() => parseStartNextOutcome(bad)).toThrow()
     }
+  })
+})
+
+describe("focus after the answer", () => {
+  it("moves after Send and after Skip when the answer was submitted on this page", () => {
+    expect(shouldFocusAfterAnswer(true, "sent")).toBe(true)
+    expect(shouldFocusAfterAnswer(true, "skipped")).toBe(true)
+  })
+  it("does not move on a plain load with the answer already stored, nor while the form is still shown", () => {
+    expect(shouldFocusAfterAnswer(false, "sent")).toBe(false)
+    expect(shouldFocusAfterAnswer(false, "skipped")).toBe(false)
+    expect(shouldFocusAfterAnswer(true, "none")).toBe(false)
   })
 })
