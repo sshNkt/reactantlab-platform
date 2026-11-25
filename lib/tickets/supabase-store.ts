@@ -10,7 +10,7 @@ const UNIQUE_VIOLATION = "23505"
 
 type Db = ReturnType<typeof createAdminClient>
 
-const RUN_COLUMNS = "id, user_id, sprint_id, repo, repo_id, current_day, completed_at, sprints!inner(position, projects!inner(ticket_prefix))"
+const RUN_COLUMNS = "id, user_id, sprint_id, repo, repo_id, current_day, completed_at, created_at, sprints!inner(position, projects!inner(ticket_prefix))"
 type SprintJoin = { position: number; projects: { ticket_prefix: string } | { ticket_prefix: string }[] }
 type RunRow = {
   id: string
@@ -20,6 +20,7 @@ type RunRow = {
   repo_id: number | string | null
   current_day: number
   completed_at: string | null
+  created_at: string
   sprints: SprintJoin | SprintJoin[]
 }
 
@@ -39,6 +40,7 @@ function toRun(row: RunRow): SprintRunCtx {
     ticket_prefix: prefix,
     current_day: row.current_day,
     completed_at: row.completed_at,
+    created_at: row.created_at,
   }
 }
 

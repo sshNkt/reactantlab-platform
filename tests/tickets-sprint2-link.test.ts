@@ -4,11 +4,11 @@ import { ensureTicketRuns } from "@/lib/tickets/start"
 import { HEAD, openPull, pullPayload, world, ev } from "./stubs/ticket-world"
 
 /** One repository, two sprint runs: sprint 1 finished, sprint 2 active (SLOT-201 open, SLOT-202 locked). */
-async function sprint2World() {
+async function sprint2World(sprint2CreatedAt: string = "2027-01-11T15:00:00Z") {
   const w = world({
     runs: [
       { id: "sr1", sprint_id: "s1", sprint_position: 1, completed_at: "2027-01-14T09:00:00Z" },
-      { id: "sr2", sprint_id: "s2", sprint_position: 2, completed_at: null },
+      { id: "sr2", sprint_id: "s2", sprint_position: 2, completed_at: null, created_at: sprint2CreatedAt },
     ],
   })
   await ensureTicketRuns(w.deps, "sr1")
@@ -183,5 +183,98 @@ describe("only-open counts the PRs created in this sprint run", () => {
       await viaWebhook(w, 8)
       expect(t201(w).pr_number).toBeNull()
     }
+  })
+})
+
+describe("a PR that is linked already", () => {
+  /** SLOT-201 linked to PR 8 (a new PR without a code, only-open). */
+  async function linked() {
+    const w = await sprint2World()
+    w.pulls.set(8, openPull(8, { headRef: "my-work", title: "Work", headSha: HEAD, createdAt: AFTER_SPRINT2 }))
+    await viaWebhook(w, 8)
+    expect(t201(w).pr_number).toBe(8)
+    return w
+  }
+  const rename = (w: Awaited<ReturnType<typeof sprint2World>>, over: { title?: string; headRef?: string }) =>
+    w.pulls.set(8, { ...w.pulls.get(8)!, ...over, updatedAt: "auto" })
+
+  for (const via of ["webhook", "reconcile"] as const) {
+    const run = async (w: Awaited<ReturnType<typeof sprint2World>>) => {
+      if (via === "webhook") {
+        const pr = w.pulls.get(8)!
+        await ev(w, "pull_request", "edited", pullPayload(8, pr.headRef, pr.headSha, pr.title))
+      } else await viaReconcile(w)
+    }
+
+    it(`${via}: renamed to the code of the finished sprint, the link is removed`, async () => {
+      const w = await linked()
+      rename(w, { title: "SLOT-103 retry" })
+      await run(w)
+      expect(t201(w)).toMatchObject({ pr_number: null, status: "in_progress" })
+    })
+
+    it(`${via}: a branch with the code of the finished sprint removes the link as well`, async () => {
+      const w = await linked()
+      rename(w, { headRef: "slot-103-x" })
+      await run(w)
+      expect(t201(w).pr_number).toBeNull()
+    })
+
+    it(`${via}: renamed to another ticket of this sprint, it stays linked as before`, async () => {
+      const w = await linked()
+      rename(w, { title: "SLOT-202 something" })
+      await run(w)
+      expect(t201(w).pr_number).toBe(8)
+    })
+
+    it(`${via}: a merged PR of a done ticket is not touched`, async () => {
+      const w = await linked()
+      const row = w.ticketRuns.get(t201(w).id)!
+      row.status = "done"
+      rename(w, { title: "SLOT-103 retry" })
+      await run(w)
+      expect(t201(w)).toMatchObject({ pr_number: 8, status: "done" })
+    })
+  }
+})
+
+describe("only-open and the start of the run", () => {
+  it("works from the run start even if no ticket has started_at (old PR out, new PR in, a code still links)", async () => {
+    const w = await sprint2World()
+    for (const t of w.ticketRuns.values()) if (t.sprint_run_id === "sr2") t.started_at = null
+    w.pulls.set(7, openPull(7, { headRef: "feature", title: "Fix", headSha: "old", createdAt: BEFORE_SPRINT2 }))
+    await viaWebhook(w, 7)
+    expect(t201(w).pr_number).toBeNull()
+    w.pulls.set(9, openPull(9, { headRef: "slot-201-x", title: "List", headSha: HEAD, createdAt: AFTER_SPRINT2 }))
+    await viaWebhook(w, 9)
+    expect(t201(w).pr_number).toBe(9)
+  })
+
+  it("without a known start of the run only-open is skipped, a code still links", async () => {
+    for (const createdAt of ["", "not-a-date"]) {
+      const w = await sprint2World(createdAt)
+      w.pulls.set(8, openPull(8, { headRef: "my-work", title: "Work", headSha: HEAD, createdAt: AFTER_SPRINT2 }))
+      await viaWebhook(w, 8)
+      await viaReconcile(w)
+      expect(t201(w).pr_number).toBeNull()
+      w.pulls.set(9, openPull(9, { headRef: "slot-201-x", title: "List", headSha: HEAD, createdAt: AFTER_SPRINT2 }))
+      await viaWebhook(w, 9)
+      expect(t201(w).pr_number).toBe(9)
+    }
+  })
+
+  it("boundary: created in the very second of the start passes (milliseconds are rounded down), a second earlier does not", async () => {
+    const start = "2027-01-11T15:00:00.700Z"
+    const same = await sprint2World(start)
+    same.pulls.delete(7)
+    same.pulls.set(8, openPull(8, { headRef: "my-work", title: "Work", headSha: HEAD, createdAt: "2027-01-11T15:00:00Z" }))
+    await viaWebhook(same, 8)
+    expect(t201(same).pr_number).toBe(8)
+
+    const earlier = await sprint2World(start)
+    earlier.pulls.delete(7)
+    earlier.pulls.set(8, openPull(8, { headRef: "my-work", title: "Work", headSha: HEAD, createdAt: "2027-01-11T14:59:59Z" }))
+    await viaWebhook(earlier, 8)
+    expect(t201(earlier).pr_number).toBeNull()
   })
 })

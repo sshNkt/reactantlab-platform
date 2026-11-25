@@ -51,18 +51,16 @@ export function namesOtherSprintTicket(loop: Loop, pr: Pick<PullRef, "title" | "
 }
 
 /**
- * Start of the current sprint run: the earliest `started_at` of its tickets (the first ticket opens when the run is set up; `sprint_runs.created_at`
- * is not part of the loop context). Null when no ticket has started.
+ * Start of the current sprint run (`sprint_runs.created_at`), rounded down to the second: GitHub's `created_at` has second resolution,
+ * so a PR opened in the very second of the start must pass. Null when the start is missing or invalid (then only-open is skipped).
  */
 function sprintStart(loop: Loop): number | null {
-  const times = loop.tickets.map((t) => (t.started_at ? Date.parse(t.started_at) : NaN)).filter(Number.isFinite)
-  return times.length > 0 ? Math.min(...times) : null
+  const start = loop.run.created_at ? Date.parse(loop.run.created_at) : NaN
+  return Number.isFinite(start) ? Math.floor(start / 1000) * 1000 : null
 }
 
 /** Only-open rule: a PR counts if it was created at or after the start of this sprint run. An unknown or invalid `created_at` does not count. */
-function createdInThisSprint(loop: Loop, pr: Pick<PullRef, "createdAt">): boolean {
-  const start = sprintStart(loop)
-  if (start === null) return true
+function createdInThisSprint(start: number, pr: Pick<PullRef, "createdAt">): boolean {
   const created = pr.createdAt ? Date.parse(pr.createdAt) : NaN
   return Number.isFinite(created) && created >= start
 }
@@ -80,7 +78,10 @@ async function findTicket(deps: TicketDeps, loop: Loop, pr: PullRef): Promise<{ 
   if (namesOtherSprintTicket(loop, pr)) return null
   const candidates = loop.tickets.filter((t) => isWorking(t) && t.pr_number === null)
   if (candidates.length !== 1) return null
-  const open = (await deps.gh.listOpenPulls(loop.repo, 100)).filter((p) => isOwnPull(loop, p) && !namesOtherSprintTicket(loop, p) && createdInThisSprint(loop, p))
+  // Without a known start of the run no PR can be judged "new": only-open is skipped (a code in the branch or title still links).
+  const start = sprintStart(loop)
+  if (start === null) return null
+  const open = (await deps.gh.listOpenPulls(loop.repo, 100)).filter((p) => isOwnPull(loop, p) && !namesOtherSprintTicket(loop, p) && createdInThisSprint(start, p))
   return open.length === 1 && open[0].number === pr.number ? { ticket: candidates[0], reason: "only-open" } : null
 }
 
@@ -96,6 +97,16 @@ export async function linkPullRequest(deps: TicketDeps, loop: Loop, pr: PullRef,
   const { store } = deps
   if (!isOwnPull(loop, pr)) {
     console.info(`[tickets] pr #${pr.number}: head is not in this repository, ignored`)
+    return null
+  }
+  // A PR that is linked already, but now names a ticket that is not of this sprint run (renamed, or linked before the rule existed):
+  // the link is removed by the same path as for a closed PR or a changed base (`ticket_unlink_pr`, the ticket goes back to in progress,
+  // another open PR of the ticket is bound instead, no feed row). A done ticket is left alone: its merged PR stays its record.
+  const linkedTicket = loop.tickets.find((t) => t.pr_number === pr.number)
+  if (linkedTicket && linkedTicket.status !== "done" && namesOtherSprintTicket(loop, pr)) {
+    if (await unlinkAndRebind(deps, loop, linkedTicket, pr.number, pr.updatedAt, pr.expectedRevision)) {
+      console.info(`[tickets] pr #${pr.number}: names a ticket of another sprint: unlinked from ${linkedTicket.code}`)
+    }
     return null
   }
   const found = await findTicket(deps, loop, pr)
