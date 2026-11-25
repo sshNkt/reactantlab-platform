@@ -1,9 +1,10 @@
 "use client"
 
-import { useActionState, useState } from "react"
+import { useActionState, useEffect, useState } from "react"
 import { Loader2, TriangleAlert } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { dashboardCopy } from "@/lib/copy"
+import { clearAnswerSubmitted, markAnswerSubmitted } from "./answer-focus"
 import { AI_SHARE_CODES, MAX_ANSWER_LENGTH } from "@/lib/retro/feedback"
 import { retroFeedbackAction, type RetroActionState } from "@/app/app/retro/actions"
 
@@ -30,10 +31,14 @@ function TextQuestion({ name, label }: { name: string; label: string }) {
 export function FeedbackForm({ sprintRunId }: { sprintRunId: string }) {
   const [state, formAction, isPending] = useActionState(retroFeedbackAction, initialState)
   const [filled, setFilled] = useState(false)
+  useEffect(() => {
+    if (state.status === "error") clearAnswerSubmitted()
+  }, [state.status])
 
   return (
     <form
       action={formAction}
+      onSubmit={markAnswerSubmitted}
       onChange={(event) => {
         const data = new FormData(event.currentTarget)
         setFilled(["useful", "stuck", "learned"].some((n) => String(data.get(n) ?? "").trim() !== "") || data.get("aiShare") !== null)

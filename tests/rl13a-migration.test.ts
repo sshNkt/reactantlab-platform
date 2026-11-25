@@ -23,6 +23,10 @@ describe("RL-13a migration", () => {
     expect(sql).toMatch(/sprint_run_id uuid not null unique references public\.sprint_runs\(id\) on delete cascade/)
     expect(sql).toMatch(/char_length\(useful\) <= 2000/)
   })
+  it("start_next_sprint refuses until the finished sprint has a retro answer", () => {
+    expect(sql).toMatch(/from public\.retro_feedback where sprint_run_id = v_run\.id/)
+    expect(sql).toContain("'no_feedback'")
+  })
   it("start_next_sprint is empty-search_path, idempotent and for service_role only", () => {
     expect(sql).toMatch(/create function public\.start_next_sprint\(p_user_id uuid\) returns jsonb/)
     expect(sql).toMatch(/set search_path = ''/)

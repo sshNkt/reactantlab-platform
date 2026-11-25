@@ -430,6 +430,7 @@ export const dashboardCopy = {
     merged: "merged",
     tries: (count: number) => (count === 1 ? "1 try" : `${count} tries`),
     duration: (days: number) => (days === 1 ? "1 day" : `${days} days`),
+    // `tiles.questions` and `workOnNext` are not shown until RL-13b.
     tiles: { closed: "Tickets closed", tries: "Total tries", questions: "Questions to Kai" },
     workOnNext: "Work on next",
     questions: {
@@ -443,8 +444,7 @@ export const dashboardCopy = {
     send: "Send",
     startSprint2: "Start Sprint 2",
     thanks: "Thanks — this goes straight to the people building ReactantLab.",
-    // Not in the ТЗ: a generic failure line (same wording style as appCopy.startError); owner to confirm.
-    error: "Something went wrong. Try again.",
+    error: "Something went wrong. Try again in a minute.",
   },
   project: {
     tabs: [

@@ -13,7 +13,7 @@ export function StartSprintButton() {
   const [state, formAction, isPending] = useActionState(startNextSprintAction, initialState)
   return (
     <form action={formAction} className="flex flex-col gap-3">
-      <Button type="submit" disabled={isPending} aria-disabled={isPending} className="self-start">
+      <Button type="submit" disabled={isPending} className="self-start">
         {isPending ? <Loader2 aria-hidden="true" className="animate-spin motion-reduce:animate-none" /> : null}
         {dashboardCopy.retro.startSprint2}
       </Button>

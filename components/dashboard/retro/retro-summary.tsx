@@ -4,6 +4,7 @@ import type { RetroView } from "@/lib/dashboard/types"
 import type { FeedbackState } from "@/lib/retro/load"
 import type { RetroAction } from "@/lib/retro/view"
 import { LinkButton } from "@/components/dashboard/shared/link-button"
+import { AnswerFocus } from "./answer-focus"
 import { FeedbackForm } from "./feedback-form"
 import { StartSprintButton } from "./start-sprint-button"
 
@@ -42,17 +43,26 @@ export function RetroSummary({ data, sprintRunId, feedback, action }: Props) {
           </li>
         ))}
       </ol>
-      {feedback === "none" ? <FeedbackForm sprintRunId={sprintRunId} /> : null}
-      {feedback === "sent" ? <p className="text-body text-ink">{retro.thanks}</p> : null}
-      <div>
-        {action.kind === "start-sprint" ? (
-          <StartSprintButton />
-        ) : action.repoUrl ? (
-          <LinkButton href={action.repoUrl} external>
-            {nextStep.viewWork}
-          </LinkButton>
-        ) : null}
-      </div>
+      {feedback === "none" ? (
+        <FeedbackForm sprintRunId={sprintRunId} />
+      ) : (
+        <AnswerFocus>
+          {feedback === "sent" ? (
+            <p role="status" className="text-body text-ink">
+              {retro.thanks}
+            </p>
+          ) : null}
+          <div>
+            {action.kind === "start-sprint" ? (
+              <StartSprintButton />
+            ) : action.repoUrl ? (
+              <LinkButton href={action.repoUrl} external>
+                {nextStep.viewWork}
+              </LinkButton>
+            ) : null}
+          </div>
+        </AnswerFocus>
+      )}
     </div>
   )
 }

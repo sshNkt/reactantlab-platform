@@ -45,7 +45,8 @@ grant select, insert on table public.retro_feedback to service_role;
 -- Same style as the ticket_* functions: security invoker (runs with the rights of service_role), empty search_path, input check before
 -- any lock, execute only for service_role, answer is a jsonb object:
 --   {ok: true, created: boolean, sprint_run_id}   created = false: the next sprint run already existed (a repeat call is a no-op).
---   {ok: false, reason}   reason: no_run (the user has no run with a repository) | not_completed (no finished sprint) | last_sprint.
+--   {ok: false, reason}   reason: no_run (the user has no run with a repository) | not_completed (no finished sprint) | last_sprint |
+--   no_feedback (the finished sprint has no retro_feedback row yet: the student must Send or Skip first, owner decision 25.11.2026).
 -- The base is the LAST FINISHED run of the user (highest sprint position with completed_at set), so a repeat call after the next run
 -- was created still finds it. Locks: the user's runs (FOR NO KEY UPDATE, in id order), so two clicks are serialised.
 -- The new run copies repo, repo_id, invite_status and invited_at; current_day = 1. The trigger sprint_runs_repo_owner passes: same user.
@@ -83,6 +84,9 @@ begin
   select id into v_next_id from public.sprints where project_id = v_project_id and position = v_position + 1;
   if v_next_id is null then
     return jsonb_build_object('ok', false, 'reason', 'last_sprint');
+  end if;
+  if not exists (select 1 from public.retro_feedback where sprint_run_id = v_run.id) then
+    return jsonb_build_object('ok', false, 'reason', 'no_feedback');
   end if;
 
   insert into public.sprint_runs (user_id, sprint_id, repo, repo_id, invite_status, invited_at, current_day)

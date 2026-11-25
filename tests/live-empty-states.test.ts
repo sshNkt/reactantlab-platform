@@ -34,23 +34,43 @@ describe("empty states of the live walkthrough", () => {
   it("standup: plain header without a run", () => {
     expect(html(createElement(StandupScreen, { position: null, today: null, earlier: [] }))).not.toContain("Day")
   })
-  it("retro: message while the sprint is open, summary when finished, no placeholder line", () => {
+  const retroData = (feedback: "none" | "sent" | "skipped", action: { kind: "start-sprint" } | { kind: "view-work"; repoUrl: string | null }) => ({
+    finished: true as const,
+    sprintRunId: "11111111-1111-4111-8111-111111111111",
+    feedback,
+    action,
+    view: { sprint: 1, name: "First booking, end to end", date: "2027-01-13T10:00:00Z", days: 2, tiles: { closed: 3, tries: 4 }, timeline: [{ day: 1, ticket: "SLOT-101", tries: 1 }] },
+  })
+  const retro = (data: Parameters<typeof retroData>) => html(createElement(RetroScreen, { data: retroData(...data) }))
+  it("retro: message while the sprint is open", () => {
     expect(html(createElement(RetroScreen, { data: { finished: false } }))).toContain("Retro opens when every ticket in the sprint is merged.")
-    const done = html(
-      createElement(RetroScreen, {
-        data: {
-          finished: true,
-          sprintRunId: "11111111-1111-4111-8111-111111111111",
-          feedback: "skipped",
-          action: { kind: "start-sprint" },
-          view: { sprint: 1, name: "First booking, end to end", date: "2027-01-13T10:00:00Z", days: 2, tiles: { closed: 3, tries: 4 }, timeline: [{ day: 1, ticket: "SLOT-101", tries: 1 }] },
-        },
-      }),
-    )
-    expect(done).toContain("Sprint 1 · First booking, end to end — shipped")
-    expect(done).toContain("Start Sprint 2")
-    expect(done).not.toContain("Retro opens")
-    expect(done).not.toContain("Sprint complete")
+  })
+  it("retro: summary and the form, but no Start Sprint 2 / View your work before an answer", () => {
+    const out = retro(["none", { kind: "start-sprint" }])
+    expect(out).toContain("Sprint 1 · First booking, end to end — shipped")
+    expect(out).toContain("Send")
+    expect(out).not.toContain("Start Sprint 2")
+    expect(out).not.toContain("Sprint complete")
+    const last = retro(["none", { kind: "view-work", repoUrl: "https://github.com/o/r" }])
+    expect(last).not.toContain("View your work")
+  })
+  it("retro: after Skip the form is gone and the button shows, with no thanks line", () => {
+    const out = retro(["skipped", { kind: "start-sprint" }])
+    expect(out).toContain("Start Sprint 2")
+    expect(out).not.toContain("Send")
+    expect(out).not.toContain("Thanks")
+  })
+  it("retro: after Send the thanks line (role status) and the button show", () => {
+    const out = retro(["sent", { kind: "start-sprint" }])
+    expect(out).toContain("Thanks — this goes straight to the people building ReactantLab.")
+    expect(out).toContain('role="status"')
+    expect(out).toContain("Start Sprint 2")
+  })
+  it("retro: View your work after the last sprint opens the repository in a new tab, once answered", () => {
+    const out = retro(["skipped", { kind: "view-work", repoUrl: "https://github.com/o/r" }])
+    expect(out).toContain("View your work")
+    expect(out).toContain('href="https://github.com/o/r"')
+    expect(out).toContain('rel="noopener noreferrer"')
   })
   it("team: empty memory, no explainer, no Ask Kai", () => {
     const out = html(createElement(TeamScreen, { notes: [] }))
