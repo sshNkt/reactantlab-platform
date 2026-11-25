@@ -34,11 +34,23 @@ describe("empty states of the live walkthrough", () => {
   it("standup: plain header without a run", () => {
     expect(html(createElement(StandupScreen, { position: null, today: null, earlier: [] }))).not.toContain("Day")
   })
-  it("retro: message while the sprint is open, completion note when finished", () => {
-    expect(html(createElement(RetroScreen, { finished: false }))).toContain("Retro opens when every ticket in the sprint is merged.")
-    const done = html(createElement(RetroScreen, { finished: true }))
-    expect(done).toContain("Sprint complete. Your retro will appear here soon.")
+  it("retro: message while the sprint is open, summary when finished, no placeholder line", () => {
+    expect(html(createElement(RetroScreen, { data: { finished: false } }))).toContain("Retro opens when every ticket in the sprint is merged.")
+    const done = html(
+      createElement(RetroScreen, {
+        data: {
+          finished: true,
+          sprintRunId: "11111111-1111-4111-8111-111111111111",
+          feedback: "skipped",
+          action: { kind: "start-sprint" },
+          view: { sprint: 1, name: "First booking, end to end", date: "2027-01-13T10:00:00Z", days: 2, tiles: { closed: 3, tries: 4 }, timeline: [{ day: 1, ticket: "SLOT-101", tries: 1 }] },
+        },
+      }),
+    )
+    expect(done).toContain("Sprint 1 · First booking, end to end — shipped")
+    expect(done).toContain("Start Sprint 2")
     expect(done).not.toContain("Retro opens")
+    expect(done).not.toContain("Sprint complete")
   })
   it("team: empty memory, no explainer, no Ask Kai", () => {
     const out = html(createElement(TeamScreen, { notes: [] }))

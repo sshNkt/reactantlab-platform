@@ -1,21 +1,24 @@
 import { dashboardCopy } from "@/lib/copy"
 import { formatLongDate } from "@/lib/dashboard/format-date"
 import type { RetroView } from "@/lib/dashboard/types"
-import { PersonaLine } from "@/components/dashboard/shared/persona-line"
-import { Button } from "@/components/ui/button"
+import type { FeedbackState } from "@/lib/retro/load"
+import type { RetroAction } from "@/lib/retro/view"
+import { LinkButton } from "@/components/dashboard/shared/link-button"
 import { FeedbackForm } from "./feedback-form"
+import { StartSprintButton } from "./start-sprint-button"
 
-const { retro } = dashboardCopy
+const { retro, nextStep } = dashboardCopy
 
-/** Finished retro. Not rendered until retros are real (RL-13). */
-export function RetroSummary({ data }: { data: RetroView }) {
+type Props = { data: RetroView; sprintRunId: string; feedback: FeedbackState; action: RetroAction }
+
+/** Finished retro: summary, two tiles, timeline, the optional feedback form, then Start Sprint 2 / View your work. */
+export function RetroSummary({ data, sprintRunId, feedback, action }: Props) {
   const tiles = [
     { label: retro.tiles.closed, value: data.tiles.closed },
     { label: retro.tiles.tries, value: data.tiles.tries },
-    { label: retro.tiles.questions, value: data.tiles.questions },
   ]
   return (
-    <div className="flex max-w-ticket flex-col gap-8">
+    <div className="flex flex-col gap-8">
       <header className="flex flex-col gap-1">
         <h2 className="text-h2 text-ink">
           {retro.sprint} {data.sprint} · {data.name} — {retro.shipped}
@@ -24,7 +27,7 @@ export function RetroSummary({ data }: { data: RetroView }) {
           <time dateTime={data.date}>{formatLongDate(data.date)}</time> · {retro.duration(data.days)}
         </p>
       </header>
-      <ul className="grid gap-3 sm:grid-cols-3">
+      <ul className="grid gap-3 sm:grid-cols-2">
         {tiles.map((tile) => (
           <li key={tile.label} className="flex flex-col gap-1 rounded-md border border-border bg-surface p-4">
             <span className="text-h1 text-ink">{tile.value}</span>
@@ -39,27 +42,16 @@ export function RetroSummary({ data }: { data: RetroView }) {
           </li>
         ))}
       </ol>
-      {data.remarks && data.remarks.length > 0 ? (
-        <ul className="flex flex-col gap-4">
-          {data.remarks.map((line) => (
-            <li key={line.persona}>
-              <PersonaLine persona={line.persona} text={line.text} />
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      <section aria-labelledby="work-next-title" className="flex flex-col gap-1 rounded-md border border-border bg-surface p-4">
-        <h2 id="work-next-title" className="text-caption text-ink-muted">
-          {retro.workOnNext}
-        </h2>
-        <p className="text-body text-ink">{data.workOnNext}</p>
-      </section>
-      <FeedbackForm />
+      {feedback === "none" ? <FeedbackForm sprintRunId={sprintRunId} /> : null}
+      {feedback === "sent" ? <p className="text-body text-ink">{retro.thanks}</p> : null}
       <div>
-        {/* Not wired up yet: sprint 2 does not exist yet. */}
-        <Button type="button" disabled>
-          {retro.startSprint2}
-        </Button>
+        {action.kind === "start-sprint" ? (
+          <StartSprintButton />
+        ) : action.repoUrl ? (
+          <LinkButton href={action.repoUrl} external>
+            {nextStep.viewWork}
+          </LinkButton>
+        ) : null}
       </div>
     </div>
   )

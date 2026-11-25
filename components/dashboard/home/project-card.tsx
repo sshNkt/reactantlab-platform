@@ -8,8 +8,8 @@ const { home } = dashboardCopy
 const linkClass = "rounded-sm text-primary underline-offset-4 hover:underline"
 
 type Props = {
-  /** Sprint number and current day (`sprint_runs.current_day`). */
-  sprint: { position: number; day: number }
+  /** Sprint number, name and goal (`sprints`) and current day (`sprint_runs.current_day`). */
+  sprint: { position: number; title: string; goal: string; day: number }
   tickets: ReadonlyArray<{ code: string; status: UiStatus }>
   repo: string
   repoUrl: string | null
@@ -35,13 +35,12 @@ export function ProjectCard({ sprint, tickets, repo, repoUrl }: Props) {
           )}
         </p>
       </div>
-      {/* Sprint name and goal exist only as approved copy for sprint 1; later sprints show them once their texts are approved. */}
-      {sprint.position === 1 ? (
-        <div className="flex flex-col gap-1">
-          <p className="text-body text-ink">{home.sprint}</p>
-          <p className="text-body-sm text-ink-muted">{home.goal}</p>
-        </div>
-      ) : null}
+      <div className="flex flex-col gap-1">
+        <p className="text-body text-ink">
+          {home.sprint} {sprint.position} · {sprint.title}
+        </p>
+        <p className="text-body-sm text-ink-muted">{sprint.goal}</p>
+      </div>
       <ul className="grid gap-2 sm:grid-cols-3">
         {tickets.map((ticket) => (
           <li key={ticket.code} className="flex flex-col gap-1 rounded-md border border-border bg-bg p-3">

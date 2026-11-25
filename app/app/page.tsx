@@ -1,7 +1,7 @@
 import { dashboardCopy } from "@/lib/copy"
 import { getDashboardSession } from "@/lib/dashboard/session"
 import { feedEvents, FEED_LIMIT } from "@/lib/dashboard/feed"
-import { currentTicket, loadActivity, loadSprintView, reconcileForScreen } from "@/lib/dashboard/load-sprint"
+import { currentTicket, loadActivity, loadSprintMeta, loadSprintView, reconcileForScreen } from "@/lib/dashboard/load-sprint"
 import { currentReport, testsStateOf, uiStatusOf } from "@/lib/dashboard/ticket-view"
 import type { SprintProgress } from "@/lib/dashboard/next-step"
 import { loadRun } from "@/lib/projects/load-run"
@@ -21,6 +21,8 @@ export default async function HomePage() {
   if (joined) await reconcileForScreen(session.userId)
   const view = joined ? await loadSprintView(session.userId) : null
   const activity = await loadActivity(session.userId, FEED_LIMIT * 2)
+
+  const meta = view ? await loadSprintMeta(view.run.sprint_id) : null
 
   let progress: SprintProgress | null = null
   if (view) {
@@ -47,9 +49,9 @@ export default async function HomePage() {
     <div className="flex max-w-ticket flex-col gap-6">
       <PageTitle>{dashboardCopy.nav.home}</PageTitle>
       <NextStepCard accessStatus={session.accessStatus} run={run} progress={progress} />
-      {view && run ? (
+      {view && run && meta ? (
         <ProjectCard
-          sprint={{ position: view.run.sprint_position, day: view.run.current_day }}
+          sprint={{ position: view.run.sprint_position, title: meta.title, goal: meta.goal, day: view.run.current_day }}
           tickets={view.tickets.map((t) => ({ code: t.code, status: uiStatusOf(t.status) }))}
           repo={run.repo}
           repoUrl={repoUrlOf(run)}
