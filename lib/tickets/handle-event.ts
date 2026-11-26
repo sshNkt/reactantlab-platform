@@ -8,6 +8,7 @@ import { isOurApp } from "./kai-author"
 import { ensureKaiPulls } from "./kai-pr"
 import { withFreshPull } from "./observed"
 import { applyPullState } from "./sync-pull"
+import { ensureStandupsSafe } from "./standups"
 import { int, obj, str, type Obj } from "./payload"
 
 /**
@@ -33,6 +34,8 @@ export async function handleTicketEvent(deps: TicketDeps, event: string, action:
   else await handleWorkflowRun(deps, loop, action, obj(payload.workflow_run))
   // A merge (or a late green run) may have opened a code_review ticket: Kai opens his PR there (idempotent, a no-op without one to open).
   await ensureKaiPulls(deps, loop)
+  // A merge opened the next ticket: its standup (idempotent). A failure must not fail the event.
+  await ensureStandupsSafe(deps, loop.run.id)
 }
 
 /**

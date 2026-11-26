@@ -29,7 +29,7 @@ describe("grade run: results", () => {
       run: { id: 44156966659, attempt: 1, url: expect.stringContaining("/actions/runs/44156966659"), completed_at: "2027-01-11T14:33:00Z" },
     })
     expect(result(w).criteria.find((c) => c.id === "SLOT-102/API/AC2")).toMatchObject({ status: "failed", expected: "200 []", got: "500" })
-    expect(w.activity.find((a) => a.kind === "tests_result")?.params).toEqual({ ticket: "SLOT-102", passed: 3, total: 4 })
+    expect(w.activity.find((a) => a.kind === "tests_result")?.params).toEqual({ ticket: "SLOT-102", passed: 3, total: 4, status: "failed" })
   })
 
   it("skipped criteria are not counted", async () => {
@@ -49,7 +49,7 @@ describe("grade run: results", () => {
     await run(w, 1)
     expect(result(w)).toMatchObject({ status: "failed", passed: 3, total: 4 })
     expect(result(w).criteria).toHaveLength(7)
-    expect(w.activity.find((a) => a.kind === "tests_result")?.params).toEqual({ ticket: "SLOT-102", passed: 3, total: 4 })
+    expect(w.activity.find((a) => a.kind === "tests_result")?.params).toEqual({ ticket: "SLOT-102", passed: 3, total: 4, status: "failed" })
   })
 
   it("green report: passed and the ticket goes to review", async () => {

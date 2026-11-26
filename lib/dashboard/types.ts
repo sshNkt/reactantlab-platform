@@ -13,7 +13,7 @@ export type ReviewView = {
 }
 
 export type StandupLine = { persona: PersonaKey; text: string }
-export type StandupView = { day: number; sprint: number; date: string; lines: ReadonlyArray<StandupLine> }
+export type StandupView = { id: string; day: number; sprint: number; date: string; lines: ReadonlyArray<StandupLine> }
 
 export type NoteKind = "strength" | "work-on"
 export type MemoryNote = { id: string; persona: PersonaKey; kind: NoteKind; text: string; ticket: string; date: string }

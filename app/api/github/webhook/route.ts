@@ -4,6 +4,7 @@ import { handleWebhook } from "@/lib/github/events"
 import { createSupabaseEventStore } from "@/lib/github/event-store"
 import { getInstallationClient } from "@/lib/github/server"
 import { createGradeGithub } from "@/lib/tickets/github-api"
+import { createRl10Deps } from "@/lib/chat/hooks"
 import { createKaiDeps } from "@/lib/tickets/kai-deps"
 import { createSupabaseTicketStore } from "@/lib/tickets/supabase-store"
 
@@ -22,6 +23,7 @@ export async function POST(request: Request): Promise<Response> {
       // The installation client is created on first use: events that need no GitHub call do not mint a token.
       gh: createGradeGithub(() => getInstallationClient()),
       kai: createKaiDeps(() => getInstallationClient()),
+      ...createRl10Deps(),
     }),
   })
 }

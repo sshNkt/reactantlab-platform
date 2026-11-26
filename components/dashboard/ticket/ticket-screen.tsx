@@ -8,6 +8,7 @@ import { repoUrlFromName } from "@/lib/projects/repo-url"
 import { AiTip } from "./ai-tip"
 import { Commands } from "./commands"
 import { Criteria } from "./criteria"
+import { KaiChat, type ChatView } from "./kai-chat"
 import { MarkRead } from "./mark-read"
 import { PrBlock } from "./pr-block"
 import { ProgressSteps } from "./progress-steps"
@@ -21,10 +22,12 @@ type Props = {
   repo: string | null
   /** `projects.ticket_prefix`, e.g. SLOT. */
   ticketPrefix: string
+  /** Chat with Kai: messages and counter. Undefined = the chat is hidden (no AI key). */
+  chat?: ChatView
 }
 
 /** Ticket screen: wide left column, sticky right column (AI tip when set, Commands). One column on mobile. */
-export function TicketScreen({ ticket, opensAfter, repo, ticketPrefix }: Props) {
+export function TicketScreen({ ticket, opensAfter, repo, ticketPrefix, chat }: Props) {
   const locked = ticket.status === "locked"
   const repoUrl = repoUrlFromName(repo)
   const report = currentReport(ticket)
@@ -75,11 +78,12 @@ export function TicketScreen({ ticket, opensAfter, repo, ticketPrefix }: Props) 
           </>
         ) : null}
       </div>
-      {/* A locked ticket is read-only: no AI tip or commands. The chat with Kai is hidden until it exists (RL-10, RL-11). */}
+      {/* A locked ticket is read-only: no AI tip or commands. The chat with Kai is shown only when the server has an AI key (`chat` is passed). */}
       {locked ? null : (
         <aside className="flex w-full flex-col gap-4 lg:sticky lg:top-20 lg:w-80 lg:shrink-0 lg:self-start">
           {ticket.aiTip ? <AiTip text={ticket.aiTip} repoUrl={repoUrl} /> : null}
           <Commands commands={commands} codespaceHref={repoUrl} />
+          {chat ? <KaiChat ticketRunId={ticket.id} initial={chat} /> : null}
         </aside>
       )}
     </div>

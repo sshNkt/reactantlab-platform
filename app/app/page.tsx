@@ -1,9 +1,11 @@
 import { dashboardCopy } from "@/lib/copy"
 import { getDashboardSession } from "@/lib/dashboard/session"
 import { feedEvents, FEED_LIMIT } from "@/lib/dashboard/feed"
-import { currentTicket, loadActivity, loadSprintMeta, loadSprintView, reconcileForScreen } from "@/lib/dashboard/load-sprint"
+import { currentTicket, ensureStandupsForRun, loadActivity, loadSprintMeta, loadSprintView, reconcileForScreen } from "@/lib/dashboard/load-sprint"
 import { currentReport, testsStateOf, uiStatusOf } from "@/lib/dashboard/ticket-view"
 import type { SprintProgress } from "@/lib/dashboard/next-step"
+import { hasUnreadStandup } from "@/lib/standup/view"
+import { loadStandups } from "@/lib/standup/store"
 import { loadRun } from "@/lib/projects/load-run"
 import { repoUrlOf } from "@/lib/projects/repo-url"
 import { PageTitle } from "@/components/dashboard/shared/page-title"
@@ -20,7 +22,10 @@ export default async function HomePage() {
   const joined = run?.invite_status === "accepted"
   if (joined) await reconcileForScreen(session.userId)
   const view = joined ? await loadSprintView(session.userId) : null
+  // Fallback for runs from before standups; before the feed is read, so that the new line shows at once.
+  if (view && view.run.completed_at === null) await ensureStandupsForRun(view.run.id)
   const activity = await loadActivity(session.userId, FEED_LIMIT * 2)
+  const standups = view ? await loadStandups(session.userId) : []
 
   const meta = view ? await loadSprintMeta(view.run.sprint_id) : null
 
@@ -40,6 +45,7 @@ export default async function HomePage() {
             blocked: report?.block_reason != null,
             // No review exists until RL-09; the condition becomes "a reviews row / review_result for the current head".
             hasReview: false,
+            standupUnread: hasUnreadStandup(standups, current.code),
           }
         : null,
     }

@@ -7,6 +7,7 @@ import { ensureKaiPulls } from "./kai-pr"
 import { isOwnPull, linkPullRequest, matchByName, unlinkAndRebind } from "./link"
 import { recordBranchPush } from "./push"
 import { loadLoop, type Loop } from "./loop"
+import { ensureStandupsSafe } from "./standups"
 import { handleMergedPull } from "./merge"
 import { withFreshPull } from "./observed"
 import { WORKING_STATUSES, type TicketRun } from "./types"
@@ -87,6 +88,8 @@ export async function reconcile(deps: TicketDeps, userId: string, options: Recon
     await step("branches", () => reconcileBranches(deps, loop))
     await reconcilePulls(deps, loop)
     await step("merged without passing", () => reconcileUnpassedMerges(deps, loop))
+    // A ticket that a merge (or the settle above) opened: its standup. Idempotent, never throws.
+    await ensureStandupsSafe(deps, run.id)
     return { ran: true }
   } catch (error) {
     // The GitHub rate limit is not a failure of this run: it goes up, so that the sweep stops and the screen does not go on.

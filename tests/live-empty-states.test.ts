@@ -112,3 +112,38 @@ describe("no mock data", () => {
     }
   })
 })
+
+describe("RL-10: chat with Kai and standup on the screens", () => {
+  it("the chat block and the mobile button are absent without the chat prop (no AI key)", () => {
+    const out = screen(ticket())
+    expect(out).not.toContain("Ask Kai")
+    expect(out).not.toContain("messages left")
+  })
+  it("with the chat: field, counter, empty hint, mobile button; after the limit the busy line", () => {
+    const out = html(createElement(TicketScreen, { ticket: ticket(), opensAfter: null, repo: "o/r", ticketPrefix: "SLOT", chat: { messages: [], messagesLeft: 15 } }))
+    expect(out).toContain("Ask Kai about this ticket")
+    expect(out).toContain("15 messages left")
+    expect(out).toContain("Stuck on the spec, a test or an error? Ask Kai.")
+    expect(out).toContain('aria-label="Close"')
+    const limit = html(createElement(TicketScreen, { ticket: ticket(), opensAfter: null, repo: "o/r", ticketPrefix: "SLOT", chat: { messages: [{ id: "1", role: "kai", text: "hi" }], messagesLeft: 0 } }))
+    expect(limit).toContain("Kai is busy. Try the spec or the tests.")
+    expect(limit).not.toContain("Stuck on the spec")
+  })
+  it("a locked ticket has no chat even when the prop is passed", () => {
+    const out = html(createElement(TicketScreen, { ticket: ticket({ status: "locked" }), opensAfter: "SLOT-101", repo: "o/r", ticketPrefix: "SLOT", chat: { messages: [], messagesLeft: 15 } }))
+    expect(out).not.toContain("messages left")
+  })
+  it("standup with a snapshot: header, replies, earlier list", () => {
+    const line = (text: string) => [{ persona: "ana" as const, text }]
+    const out = html(
+      createElement(StandupScreen, {
+        position: { day: 2, sprint: 1 },
+        today: { id: "s2", day: 2, sprint: 1, date: "2027-01-12T10:00:00Z", lines: line("Today it's SLOT-102.") },
+        earlier: [{ id: "s1", day: 1, sprint: 1, date: "2027-01-11T10:00:00Z", lines: line("Welcome.") }],
+      }),
+    )
+    expect(out).toContain("Standup · Day 2 · Sprint 1")
+    expect(out).toContain("Today it&#x27;s SLOT-102.")
+    expect(out).toContain("Earlier standups")
+  })
+})

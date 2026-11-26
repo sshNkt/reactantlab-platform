@@ -48,7 +48,7 @@ export function StandupScreen({ position, today, earlier }: Props) {
             <AccordionTrigger>{standup.earlier}</AccordionTrigger>
             <AccordionContent className="flex flex-col gap-6">
               {earlier.map((item) => (
-                <section key={item.date} className="flex flex-col gap-3">
+                <section key={item.id} className="flex flex-col gap-3">
                   <h3 className="text-body-sm text-ink-muted">
                     {headline(item)} · {formatLongDate(item.date)}
                   </h3>
