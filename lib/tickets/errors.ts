@@ -16,11 +16,13 @@ export class GithubRateLimitError extends Error {
   }
 }
 
-/** A database read or write failed (the message of the driver stays inside the error and is never logged). */
+/** A database read or write failed. `what` is a fixed label of the place; the message (`what: detail`, with the text of the driver) is for the thrower and tests only: the log prints `code` and `what`. */
 export class DbError extends Error {
+  readonly what: string
   constructor(what: string, detail: string) {
     super(`${what}: ${detail}`)
     this.name = "DbError"
+    this.what = what
   }
 }
 
@@ -102,6 +104,7 @@ export function logError(where: string, e: unknown, prefix = "tickets"): void {
  * `Bearer` values and JWTs cut out, at most 200 characters. Never headers, request bodies or the `request` object of octokit errors.
  */
 export function safeDetail(e: unknown): string {
+  if (e instanceof DbError) return `what="${e.what}"`
   const name = e instanceof Error ? e.name : typeof e
   const raw = e instanceof Error ? e.message : ""
   const message = raw
@@ -115,7 +118,7 @@ export function safeDetail(e: unknown): string {
   return message === "" ? `name=${name}` : `name=${name} message="${message}"`
 }
 
-/** `errorLine` plus `safeDetail`: for steps whose failures are otherwise just "unknown". */
+/** `errorLine` plus `safeDetail`: for steps whose failures are otherwise just "unknown". A `DbError` prints only its code and `what`. */
 export function logErrorDetailed(where: string, e: unknown, prefix = "tickets"): void {
   console.error(`${errorLine(where, e, prefix)} ${safeDetail(e)}`)
 }

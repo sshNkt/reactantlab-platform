@@ -16,7 +16,7 @@ type World = { pulls: Map<number, PullInfo>; branches: Map<string, number>; bran
 /** Kai's side of GitHub, in memory: refs, commits and PRs live in the world's maps, every call is logged in `calls`. */
 export function fakeKai(w: World, opts: { first?: number } = {}) {
   const calls: string[] = []
-  const commits: { message: string; tree: string; parent: string; author: { name: string; email: string } }[] = []
+  const commits: { message: string; tree: string; parent: string; author: { name: string; email: string }; date: string }[] = []
   const trees: { base: string; entries: { path: string; sha: string }[] }[] = []
   const created: { title: string; body: string; head: string; base: string }[] = []
   const fail: { at: string | null } = { at: null }

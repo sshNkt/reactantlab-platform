@@ -21,7 +21,12 @@ export type KaiGithub = {
   createBlob(repo: RepoRef, content: string): Promise<string>
   /** New tree = `baseTree` with the entries on top (an entry with a path that exists replaces that file). */
   createTree(repo: RepoRef, baseTree: string, entries: { path: string; sha: string }[]): Promise<string>
-  createCommit(repo: RepoRef, input: { message: string; tree: string; parent: string; author: KaiIdentity }): Promise<string>
+  /**
+   * `date` (ISO 8601, whole seconds) is the author date AND the committer date; author and committer are the same identity. With all
+   * inputs equal the commit sha is equal too, so two concurrent attempts create the same commit.
+   * https://docs.github.com/en/rest/git/commits#create-a-commit
+   */
+  createCommit(repo: RepoRef, input: { message: string; tree: string; parent: string; author: KaiIdentity; date: string }): Promise<string>
   /** `exists`: the branch is there already (nothing changed). */
   createBranch(repo: RepoRef, branch: string, sha: string): Promise<"created" | "exists">
   /** Newest PR (any state) whose head is `branch` of this repository; null if there is none. */
@@ -109,8 +114,8 @@ export function createKaiGithub(getClient: () => Promise<InstallationClient>, ge
         message: input.message,
         tree: input.tree,
         parents: [input.parent],
-        author: input.author,
-        committer: input.author,
+        author: { ...input.author, date: input.date },
+        committer: { ...input.author, date: input.date },
       })
       return data.sha
     },

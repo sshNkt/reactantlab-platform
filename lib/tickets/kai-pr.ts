@@ -9,6 +9,16 @@ import { WORKING_STATUSES, type TicketRun } from "./types"
 const { kaiPr } = dashboardCopy
 
 /** A code_review ticket in work that has no PR yet: Kai has to open one. */
+/** ISO 8601 without milliseconds, rounded down to the second; null if `value` is not a date. */
+export function commitDate(value: string | null): string | null {
+  if (value === null) return null
+  const ms = Date.parse(value)
+  if (!Number.isFinite(ms)) return null
+  return new Date(Math.floor(ms / 1000) * 1000).toISOString().replace(/\.\d{3}Z$/, "Z")
+}
+
+const byPath = (a: { path: string }, b: { path: string }) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
+
 const needsKaiPull = (t: TicketRun) => t.type === "code_review" && WORKING_STATUSES.includes(t.status) && t.pr_number === null && t.merged_pr_number === null
 
 export type KaiOutcome = "skipped" | "created" | "existing" | "closed"
@@ -20,7 +30,11 @@ export type KaiOutcome = "skipped" | "created" | "existing" | "closed"
  * have pushed to it); a PR of that branch exists (any state) -> it is reused, never a second one; a closed one is left closed.
  * After the PR exists it is linked to the ticket at once (the same code as for the webhook: step Branch, step PR, feed line "Kai opened PR #N");
  * the webhook of the PR and the reconcile then find it linked and change nothing.
- * The head of Kai's commit is recorded as the known head of the branch, so that neither the push webhook nor the reconcile takes it for the student's push.
+ * The commit is deterministic: author = committer = Kai, both dates = `ticket.started_at` rounded down to the second, files sorted by path, parent =
+ * the head of main read in the attempt; so concurrent attempts (webhook + reconcile) on one head of main make the same sha. If main moved
+ * between them the shas can differ, and only one of them becomes the branch: therefore the head recorded as known is the one the branch
+ * has after `createBranch` (re-read), not necessarily our commit. The commit sha is also recorded BEFORE the branch exists, as a guard
+ * against the push webhook. A ticket without `started_at` gives an error (no commit is made): the date must be stable.
  * Without `deps.kai` nothing happens. Errors go up to the caller (`ensureKaiPulls` logs them: code and status only).
  */
 export async function ensureKaiPull(deps: TicketDeps, loop: Loop, ticket: TicketRun): Promise<KaiOutcome> {
@@ -31,19 +45,24 @@ export async function ensureKaiPull(deps: TicketDeps, loop: Loop, ticket: Ticket
   const branch = ticket.branch_name
 
   if ((await github.getBranchSha(repo, branch)) === null) {
+    const date = commitDate(ticket.started_at)
+    if (date === null) throw new Error("ticket has no started_at: the commit date must be stable")
     const main = await github.getBranchSha(repo, DEFAULT_BRANCH)
     if (main === null) throw new Error("main branch not found")
-    const files = await kai.loadFiles()
+    const files = [...(await kai.loadFiles())].sort(byPath)
     const [baseTree, author] = await Promise.all([github.getCommitTree(repo, main), github.identity(kaiPr.authorName)])
     const entries: { path: string; sha: string }[] = []
     for (const f of files) entries.push({ path: f.path, sha: await github.createBlob(repo, f.content) })
     const tree = await github.createTree(repo, baseTree, entries)
-    const commit = await github.createCommit(repo, { message: kaiPr.commitMessage, tree, parent: main, author })
+    const commit = await github.createCommit(repo, { message: kaiPr.commitMessage, tree, parent: main, author, date })
     // The head is recorded BEFORE the branch exists (the commit sha is known already): from the moment the branch is there, neither the push
     // webhook nor the reconcile can take Kai's commit for the student's push. If the branch was made by someone else meanwhile, the record
     // simply differs from its head and the reconcile treats that as a change, which is right.
     await deps.store.recordBranchHead(ticket.id, branch, commit)
     await github.createBranch(repo, branch, commit)
+    // Whoever won the race, the branch points at ONE commit: record that one (ours may have lost, then the record would be taken for the student's push).
+    const actual = await github.getBranchSha(repo, branch)
+    if (actual !== null && actual !== commit) await deps.store.recordBranchHead(ticket.id, branch, actual)
   }
 
   let pull = await github.findPullByHead(repo, branch)

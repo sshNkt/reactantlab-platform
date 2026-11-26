@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import { handleCron, secretMatches } from "@/lib/tickets/cron"
-import { DbError, GithubRateLimitError, ReportInvalidError, errorCode, errorLine } from "@/lib/tickets/errors"
+import { DbError, GithubRateLimitError, ReportInvalidError, errorCode, errorLine, logErrorDetailed } from "@/lib/tickets/errors"
 import { reconcile } from "@/lib/tickets/reconcile"
 import { unlinkAndRebind } from "@/lib/tickets/link"
 import { reconcileAll } from "@/lib/tickets/reconcile-all"
@@ -211,6 +211,15 @@ describe("log lines of errors", () => {
     expect(errorCode("text")).toEqual({ code: "unknown" })
     expect(errorLine("sweep", Object.assign(new Error("password=1"), { status: 500 }))).toBe("[tickets] sweep github_http status=500")
     expect(errorLine("sweep", new DbError("t", "password=1"))).toBe("[tickets] sweep db_error")
+  })
+})
+
+describe("DbError in the log", () => {
+  it("logErrorDetailed prints the code and the fixed label only, never the driver message", () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    logErrorDetailed("kai pr X", new DbError("tickets select", 'relation "secret_table" password=hunter2'))
+    expect(err.mock.calls.map((c) => c.join(" "))).toEqual(['[tickets] kai pr X db_error what="tickets select"'])
+    err.mockRestore()
   })
 })
 

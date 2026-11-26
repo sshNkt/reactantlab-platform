@@ -36,7 +36,7 @@ describe("ensureKaiPull: creation", () => {
 
     expect(k.calls.filter((c) => c === "createBlob")).toHaveLength(KAI_FILES.length)
     expect(k.trees).toEqual([{ base: `tree-of-${MAIN_SHA}`, entries: KAI_FILES.map((f, i) => ({ path: f.path, sha: `blob-${i + 1}` })) }])
-    expect(k.commits).toEqual([{ message: "feat: cancel booking from booking page", tree: "tree-new", parent: MAIN_SHA, author: { name: "Kai", email: BOT_EMAIL } }])
+    expect(k.commits).toEqual([{ message: "feat: cancel booking from booking page", tree: "tree-new", parent: MAIN_SHA, author: { name: "Kai", email: BOT_EMAIL }, date: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/) }])
     expect(k.created).toEqual([
       {
         title: "SLOT-202: Cancel a booking from its page",
@@ -216,6 +216,60 @@ describe("ensureKaiPull: races", () => {
     })
     await ensureKaiPull(deps, loop, w.byCode("SLOT-202"))
     expect(recordedWhenCreated).toBe("c0".repeat(20))
+  })
+
+  async function opened2() {
+    const { w, k, deps } = await sprint2()
+    w.ticketRuns.get(w.byCode("SLOT-201").id)!.status = "done"
+    await w.store.settleSprint("sr1")
+    const loop = (await loadLoop(deps, (await w.store.getSprintRun("sr1"))!))!
+    return { w, k, deps, loop }
+  }
+
+  it("two concurrent attempts with different commit shas: branch_heads is the sha the branch points at, the reconcile counts no push", async () => {
+    const { w, k, deps, loop } = await opened2()
+    let n = 0
+    vi.mocked(k.github.createCommit).mockImplementation(async () => `${(++n).toString(16)}f`.repeat(20).slice(0, 40))
+    vi.mocked(k.github.createBranch).mockImplementation(async (_r, branch, sha) => {
+      if (w.branchShas.has(branch)) return "exists" as const
+      w.branches.set(branch, 1)
+      w.branchShas.set(branch, sha)
+      return "created" as const
+    })
+    const ticket = w.byCode("SLOT-202")
+    await Promise.all([ensureKaiPull(deps, loop, ticket), ensureKaiPull(deps, loop, ticket)])
+    expect(k.github.createCommit).toHaveBeenCalledTimes(2)
+    expect(new Set(vi.mocked(k.github.createBranch).mock.calls.map((c) => c[2])).size).toBe(2)
+    const head = w.branchShas.get(BRANCH)!
+    expect(w.byCode("SLOT-202").branch_heads[BRANCH]).toBe(head)
+    w.clock.now += 61_000
+    await reconcile(deps, "u1")
+    expect(w.byCode("SLOT-202").pushed_at).toBeNull()
+    expect(w.activity.some((a) => a.kind === "branch_pushed")).toBe(false)
+  })
+
+  it("the commit gets a fixed date (started_at rounded down to the second), the same inputs on every attempt, files sorted by path", async () => {
+    const { w, k, deps, loop } = await opened2()
+    const row = w.ticketRuns.get(w.byCode("SLOT-202").id)!
+    row.started_at = "2027-01-11T09:30:15.987Z"
+    await ensureKaiPull(deps, loop, w.byCode("SLOT-202"))
+    w.branchShas.clear()
+    w.branches.clear()
+    await ensureKaiPull(deps, loop, { ...w.byCode("SLOT-202"), pr_number: null })
+    expect(k.commits).toHaveLength(2)
+    expect(k.commits[0].date).toBe("2027-01-11T09:30:15Z")
+    expect(k.commits[1]).toEqual(k.commits[0])
+    expect(k.trees[1].entries.map((e) => e.path)).toEqual(k.trees[0].entries.map((e) => e.path))
+    const paths = k.trees[0].entries.map((e) => e.path)
+    expect(paths).toEqual([...paths].sort())
+  })
+
+  it("no started_at: an error, no commit", async () => {
+    const { w, k, deps, loop } = await opened2()
+    w.ticketRuns.get(w.byCode("SLOT-202").id)!.started_at = null
+    await expect(ensureKaiPull(deps, loop, w.byCode("SLOT-202"))).rejects.toThrow("started_at")
+    expect(k.calls).not.toContain("createCommit")
+    expect(k.calls).not.toContain("createBranch")
   })
 })
 
