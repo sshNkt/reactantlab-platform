@@ -1,18 +1,18 @@
 import { leaksReference, collapse } from "./leak.ts"
-import { isLevel, RUBRIC_KEYS, toRemarks, type Level, type ParsedReview, type Remark, type RubricEntry, type RubricKey } from "./rubrics.ts"
+import { isLevel, RUBRIC_KEYS, toRemarks, type Level, type ParsedReview, type RubricEntry, type RubricKey } from "./rubrics.ts"
 
 export type ParseContext = {
   /** The internal reviewer notes of the ticket: the source of the reference fragments. */
   reviewNotes: string | null
-  /** Added lines of the diff (see addedLines): what the student wrote may be named by Ana. */
-  addedLines: string
+  /** The diff sent to the model (all lines): code that is already in it may be quoted by Ana. */
+  diff: string
 }
 
 export type ParseFailure = "no_json" | "bad_json" | "missing_rubric" | "bad_level" | "empty_summary" | "reference_leak"
 
 export const SUMMARY_MAX = 300
 export const NOTE_MAX = 160
-export const REMARK_MAX = 200
+export const REMARK_MAX = 240
 export const REMARKS_MAX = 3
 
 /** At most `max` characters, cut at a word boundary, with an ellipsis when cut. Whitespace is collapsed first. */
@@ -55,24 +55,6 @@ function readRubrics(raw: unknown): { ok: true; value: Rubrics } | { ok: false; 
   return { ok: true, value: entries as Rubrics }
 }
 
-/** needs_attention always comes with a remark of its rubric: the note becomes the remark while there is room, otherwise the level drops to could_improve. */
-export function ensureRemarks(rubrics: Rubrics, remarks: Remark[]): { rubrics: Rubrics; remarks: Remark[] } {
-  const outRemarks = [...remarks]
-  const outRubrics = { ...rubrics }
-  for (const key of RUBRIC_KEYS) {
-    const entry = rubrics[key]
-    if (entry.level !== "needs_attention" || outRemarks.some((r) => r.rubric === key)) continue
-    if (outRemarks.length < REMARKS_MAX && entry.note !== "") {
-      outRemarks.push({ rubric: key, text: entry.note })
-      console.warn("[reviews] remark_added")
-    } else {
-      outRubrics[key] = { ...entry, level: "could_improve" }
-      console.warn("[reviews] downgraded")
-    }
-  }
-  return { rubrics: outRubrics, remarks: outRemarks }
-}
-
 /** Parse without logging: the value or a failure code. Extra keys of the answer (verdict, approve, ...) are never read. */
 export function parseReviewResult(text: string, ctx: ParseContext): { ok: true; value: ParsedReview } | { ok: false; reason: ParseFailure } {
   const obj = extractObject(text)
@@ -86,12 +68,12 @@ export function parseReviewResult(text: string, ctx: ParseContext): { ok: true; 
     .slice(0, REMARKS_MAX)
     .map((r) => ({ rubric: r.rubric, text: collapse(r.text) }))
   const texts = [summary, ...remarks.map((r) => r.text), ...RUBRIC_KEYS.map((k) => rubrics.value[k].note)]
-  if (leaksReference(texts, ctx.reviewNotes, ctx.addedLines)) return { ok: false, reason: "reference_leak" }
+  if (leaksReference(texts, ctx.reviewNotes, ctx.diff)) return { ok: false, reason: "reference_leak" }
 
   const clippedRubrics = Object.fromEntries(RUBRIC_KEYS.map((k) => [k, { level: rubrics.value[k].level, note: clip(rubrics.value[k].note, NOTE_MAX) } satisfies RubricEntry])) as Rubrics
   const clippedRemarks = remarks.map((r) => ({ rubric: r.rubric, text: clip(r.text, REMARK_MAX) }))
-  const fixed = ensureRemarks(clippedRubrics, clippedRemarks)
-  return { ok: true, value: { summary: clip(summary, SUMMARY_MAX), remarks: fixed.remarks, rubrics: fixed.rubrics } }
+  // "needs_attention comes with a remark of its rubric" is a rule of the prompt only; it is not enforced here.
+  return { ok: true, value: { summary: clip(summary, SUMMARY_MAX), remarks: clippedRemarks, rubrics: clippedRubrics } }
 }
 
 /** null = the answer cannot be used. Logs only the reason code, never any text of the answer. */

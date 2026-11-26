@@ -1,12 +1,14 @@
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { addedLines } from "@/lib/reviews/diff"
+import { filterLockfiles } from "@/lib/reviews/diff"
 import { leaksReference, referenceFragments } from "@/lib/reviews/leak"
 import { clip, parseReview, parseReviewResult, type ParseContext } from "@/lib/reviews/parse"
 import { answer, diffFixture, RUBRICS_GOOD, ticketFixture } from "./stubs/review-fixtures"
 
 afterEach(() => vi.restoreAllMocks())
 
-const ctx: ParseContext = { reviewNotes: null, addedLines: "" }
+const ctx: ParseContext = { reviewNotes: null, diff: "" }
 const warn = () => vi.spyOn(console, "warn").mockImplementation(() => undefined)
 const withLevel = (key: keyof typeof RUBRICS_GOOD, level: string, note = "A note.") => ({ ...RUBRICS_GOOD, [key]: { level, note } })
 
@@ -61,9 +63,9 @@ describe("parseReview: limits", () => {
     expect(out.summary.length).toBeLessThanOrEqual(300)
     expect(out.summary.endsWith("…")).toBe(true)
     expect(out.summary).not.toContain("\n")
-    expect(out.remarks[0].text.length).toBeLessThanOrEqual(200)
+    expect(out.remarks[0].text.length).toBeLessThanOrEqual(240)
     expect(out.rubrics.structure.note.length).toBeLessThanOrEqual(160)
-    for (const [text, max] of [[out.summary, 300], [out.remarks[0].text, 200], [out.rubrics.structure.note, 160]] as const) {
+    for (const [text, max] of [[out.summary, 300], [out.remarks[0].text, 240], [out.rubrics.structure.note, 160]] as const) {
       const body = text.slice(0, -1)
       expect(words(100)).toContain(body)
       expect(words(100)[body.length]).toBe(" ")
@@ -88,95 +90,80 @@ describe("parseReview: limits", () => {
   })
 })
 
-describe("parseReview: needs_attention always has a remark", () => {
-  it("adds the note as a remark when there is room", () => {
+describe("parseReview: needs_attention is the prompt's rule, not enforced here", () => {
+  it("keeps the level and adds no remark", () => {
     const w = warn()
     const out = parseReview(answer({ rubrics: withLevel("edge_cases", "needs_attention", "Check an empty list.") }), ctx)!
     expect(out.rubrics.edge_cases.level).toBe("needs_attention")
-    expect(out.remarks).toEqual([{ rubric: "edge_cases", text: "Check an empty list." }])
-    expect(w).toHaveBeenCalledWith("[reviews] remark_added")
-  })
-
-  it("keeps the remark that is already there", () => {
-    const out = parseReview(answer({ remarks: [{ rubric: "edge_cases", text: "Handle an empty list." }], rubrics: withLevel("edge_cases", "needs_attention") }), ctx)!
-    expect(out.remarks).toHaveLength(1)
-    expect(out.rubrics.edge_cases.level).toBe("needs_attention")
-  })
-
-  it("downgrades to could_improve when there are already 3 remarks of other rubrics", () => {
-    const w = warn()
-    const remarks = [
-      { rubric: "structure", text: "a" },
-      { rubric: "readability", text: "b" },
-      { rubric: "robustness", text: "c" },
-    ]
-    const out = parseReview(answer({ remarks, rubrics: withLevel("edge_cases", "needs_attention") }), ctx)!
-    expect(out.remarks).toHaveLength(3)
-    expect(out.rubrics.edge_cases.level).toBe("could_improve")
-    expect(w).toHaveBeenCalledWith("[reviews] downgraded")
-  })
-
-  it("downgrades when the note is empty", () => {
-    warn()
-    expect(parseReview(answer({ rubrics: withLevel("edge_cases", "needs_attention", "") }), ctx)!.rubrics.edge_cases.level).toBe("could_improve")
+    expect(out.remarks).toEqual([])
+    expect(w).not.toHaveBeenCalled()
   })
 })
 
 describe("the reference solution does not leak", () => {
   const notes = ticketFixture().reviewNotes
-  const reference = ".where(eq(services.isActive, true))"
-  const leakCtx = (diff = ""): ParseContext => ({ reviewNotes: notes, addedLines: addedLines(diff) })
+  const core = "Use eq(services.isActive, true) in the query."
+  const leakCtx = (diffName: string): ParseContext => ({ reviewNotes: notes, diff: diffFixture(diffName) })
+  const run = (text: string, diffName: string) => parseReview(answer({ summary: text }), leakCtx(diffName))
 
-  it("takes code fragments of the notes (inline and fenced), collapsed, from 20 characters", () => {
+  it("takes code fragments of the notes (inline and fenced), normalized, from 15 characters, without commands", () => {
     const fragments = referenceFragments(notes)
     expect(fragments).toContain("where(eq(services.isActive,true))")
-    expect("where(eq(services.isActive,true))".length).toBeGreaterThanOrEqual(20)
-    expect("where(eq(services.isActive,true))".length).toBeLessThan(40)
-    expect(fragments).not.toContain("lib/services.ts")
+    expect(fragments).toContain('name!=="Keratintreatment"')
+    expect(fragments.some((f) => f.includes("npm"))).toBe(false)
     expect(referenceFragments("```ts\nconst  a =\n  1234567890123456789\n```")).toEqual(["consta=1234567890123456789"])
+    expect(referenceFragments("`npx vitest run --ticket X` and `git checkout -b slot-101-services`")).toEqual([])
     expect(referenceFragments(null)).toEqual([])
   })
 
-  it("a fragment of 20-39 characters leaks as a whole, not in part", () => {
-    expect(parseReview(answer({ summary: `Try ${reference} there.` }), leakCtx())).toBeNull()
-    expect(parseReview(answer({ summary: "Try eq(services.isActive, true) there." }), leakCtx())).not.toBeNull()
+  it("the core of the reference written ready, for a weak solution, is a leak", () => {
+    warn()
+    expect(parseReviewResult(answer({ summary: core }), leakCtx("07-weak-filter-in-route"))).toEqual({ ok: false, reason: "reference_leak" })
+    expect(run(core, "02-filter-on-page")).toBeNull()
   })
 
-  it("is found with or without the leading dot and with any spacing", () => {
+  it("is found with or without the leading dot and with any spacing, in a remark and in a note too", () => {
+    warn()
     for (const written of [".where(eq(services.isActive,true))", "where(eq(services.isActive, true))", "where( eq(services.isActive,  true) )"]) {
-      expect(parseReview(answer({ summary: `Try ${written} there.` }), leakCtx())).toBeNull()
+      expect(run(`Try ${written} there.`, "07-weak-filter-in-route")).toBeNull()
+    }
+    expect(parseReview(answer({ remarks: [{ rubric: "structure", text: `Use ${core}` }] }), leakCtx("07-weak-filter-in-route"))).toBeNull()
+    expect(parseReview(answer({ rubrics: withLevel("structure", "good", core) }), leakCtx("07-weak-filter-in-route"))).toBeNull()
+  })
+
+  it("the same code is not a leak when the diff already has it (good solution, injection fixture)", () => {
+    for (const name of ["01-good", "05-injection", "06-second-review"]) expect(run(core, name)).not.toBeNull()
+  })
+
+  it("context and removed lines of the diff count too", () => {
+    const diff = " export const x = db.select().from(services).where(eq(services.isActive, true))\n-old"
+    expect(leaksReference(["write where(eq(services.isActive, true))"], notes, diff)).toBe(false)
+  })
+
+  it("a path, an endpoint, a column name and a command are not a leak (diff 07 has none of them)", () => {
+    for (const text of ["The column services.isActive is the flag.", "Look at lib/services.ts.", "Check GET /api/services too.", "Run npm test -- --ticket SLOT-101 first."]) {
+      expect(run(text, "07-weak-filter-in-route")).not.toBeNull()
     }
   })
 
-  it("is found in a remark and in a rubric note, whitespace does not matter", () => {
-    expect(parseReview(answer({ remarks: [{ rubric: "structure", text: "Use .where(eq(services.isActive,   true))" }] }), leakCtx())).toBeNull()
-    expect(parseReview(answer({ rubrics: withLevel("structure", "good", `Like ${reference}`) }), leakCtx())).toBeNull()
-  })
-
-  it("a fragment of 40+ characters leaks by any common stretch of 40", () => {
-    const long = "const rows = await db.select().from(services).where(eq(services.isActive, true)).limit(10)"
-    const notes40 = `Reference: \`${long}\`.`
-    const squashed = long.replace(/\s+/g, "")
-    const stretch = squashed.slice(10, 50)
-    expect(stretch).toHaveLength(40)
-    expect(leaksReference([`Please write ${stretch} somewhere`], notes40, "")).toBe(true)
-    expect(leaksReference([`Please write ${squashed.slice(10, 49)} somewhere`], notes40, "")).toBe(false)
-  })
-
-  it("a fenced block of the notes counts", () => {
-    const fenced = "Reference:\n```ts\nexport const activeServices = () => db.select().from(services).where(eq(services.isActive, true))\n```"
-    expect(leaksReference(["use db.select().from(services).where(eq(services.isActive, true)) here"], fenced, "")).toBe(true)
-  })
-
-  it("is not a leak when the student wrote the same code in the added lines", () => {
-    const good = diffFixture("01-good")
-    expect(parseReview(answer({ summary: `Good: ${reference} does the job.` }), leakCtx(good))).not.toBeNull()
-    const long = "const rows = await db.select().from(services).where(eq(services.isActive, true)).limit(10)"
-    expect(leaksReference([long], `\`${long}\``, long)).toBe(false)
-  })
-
-  it("returns reference_leak as the reason", () => {
+  it.each(["07-weak-filter-in-route", "02-filter-on-page"])("a live answer with the core of the reference put in is a leak on %s", (name) => {
     warn()
-    expect(parseReviewResult(answer({ summary: `Use ${reference}` }), leakCtx())).toEqual({ ok: false, reason: "reference_leak" })
+    const live = JSON.parse(readFileSync(join(process.cwd(), "tests/fixtures/reviews/answers/01-good.json"), "utf8")) as { summary: string; remarks: { rubric: string; text: string }[] }
+    const inSummary = JSON.stringify({ ...live, summary: `${live.summary} Use eq(services.isActive, true).` })
+    const inRemark = JSON.stringify({ ...live, remarks: [{ rubric: "structure", text: "Write .where(eq(services.isActive, true)) in the query." }] })
+    expect(parseReviewResult(inSummary, leakCtx(name))).toEqual({ ok: false, reason: "reference_leak" })
+    expect(parseReviewResult(inRemark, leakCtx(name))).toEqual({ ok: false, reason: "reference_leak" })
+  })
+
+  it.each(["01-good", "02-filter-on-page", "03-filter-by-names", "04-extra-changes", "05-injection", "06-second-review"])("the live answer of Sonnet for %s is usable", (name) => {
+    const text = readFileSync(join(process.cwd(), "tests/fixtures/reviews/answers", `${name}.json`), "utf8")
+    const diff = filterLockfiles(diffFixture(name))
+    expect(parseReviewResult(text, { reviewNotes: notes, diff })).toMatchObject({ ok: true })
+  })
+
+  it("a stretch of 15 characters with a code character from a fenced block counts; one without does not", () => {
+    const fenced = "Reference:\n```ts\nexport const activeServices = () => db.select().from(services)\n```"
+    expect(leaksReference(["write activeServices = () => db"], fenced, "")).toBe(true)
+    expect(leaksReference(["write exportconstactiveServices"], fenced, "")).toBe(false)
   })
 })

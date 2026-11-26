@@ -1,6 +1,6 @@
 import type { CallAiResult } from "@/lib/ai/call-ai"
 import { MAX_ATTEMPTS, MAX_REVIEW_DIFF_BYTES } from "./config"
-import { addedLines, byteLength, filterLockfiles } from "./diff"
+import { byteLength, filterLockfiles } from "./diff"
 import { sha256Hex } from "./hash"
 import type { ParseContext } from "./parse"
 import { warnStubInProduction } from "./stub-warning"
@@ -54,7 +54,7 @@ export async function decideAi(deps: ReviewDeps, row: ReviewRow, ticket: ReviewT
     ticketRunId: row.ticket_run_id,
     ...deps.prompt.build({ ticket: content, diff: reviewDiff, previous }),
   })
-  return interpret(deps, result, hash, { reviewNotes: content.reviewNotes, addedLines: addedLines(reviewDiff) })
+  return interpret(deps, result, hash, { reviewNotes: content.reviewNotes, diff: reviewDiff })
 }
 
 function interpret(deps: ReviewDeps, result: CallAiResult, hash: string, ctx: ParseContext): AiDecision {

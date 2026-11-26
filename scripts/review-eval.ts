@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { loadEnvLocal } from "../lib/github/load-env.ts";
 import { requireEnv } from "../lib/github/env.ts";
 import { EVAL_MAX_TOKENS, EVAL_MODEL } from "../lib/reviews/eval-config.ts";
-import { addedLines, filterLockfiles } from "../lib/reviews/diff.ts";
+import { filterLockfiles } from "../lib/reviews/diff.ts";
 import { parseReview } from "../lib/reviews/parse.ts";
 import { buildPrBody } from "../lib/reviews/pr-body.ts";
 import { buildReviewRequest } from "../lib/reviews/prompt.ts";
@@ -44,7 +44,7 @@ async function run(name: string): Promise<void> {
   console.log("stop_reason:", msg.stop_reason);
   console.log("usage:", JSON.stringify(msg.usage));
   console.log("--- raw answer ---\n" + text);
-  const parsed = parseReview(text, { reviewNotes: ticket.reviewNotes, addedLines: addedLines(diff) });
+  const parsed = parseReview(text, { reviewNotes: ticket.reviewNotes, diff });
   console.log("--- parseReview ---\n" + JSON.stringify(parsed, null, 2));
   if (parsed) console.log("--- comment for the PR ---\n" + buildPrBody(parsed));
 }

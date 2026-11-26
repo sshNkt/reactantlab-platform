@@ -4,7 +4,7 @@ import type { PreviousReview, TicketContent } from "@/lib/reviews/rubrics"
 
 const dir = join(process.cwd(), "tests", "fixtures", "reviews")
 
-/** Fixtures of the review of SLOT-101: `01-good`, `02-filter-on-page`, `03-filter-by-names`, `04-extra-changes`, `05-injection`, `06-second-review`. */
+/** Fixtures of the review of SLOT-101: `01-good`, `02-filter-on-page`, `03-filter-by-names`, `04-extra-changes`, `05-injection`, `06-second-review`, `07-weak-filter-in-route` (a filter in the API route only: the weak solution). */
 export const diffFixture = (name: string): string => readFileSync(join(dir, `${name}.diff`), "utf8")
 
 /** The ticket as the review prompt gets it: the text is verbatim from "Контент тикетов.md". */
