@@ -35,7 +35,10 @@ export function createAppBotResolver(lookup: BotLookup): () => Promise<AppBot> {
 
 let resolver: (() => Promise<AppBot>) | null = null
 
-/** Process-wide resolver with the real clients: `getInstallation` is the client of the caller (the one used for the Git Data API). */
+/**
+ * Process-wide resolver with the real clients. The installation client of the FIRST caller is remembered for the process (the result is
+ * cached too); that is safe because the platform has a single installation (`GITHUB_APP_INSTALLATION_ID`), so every caller's client is the same one.
+ */
 export function resolveAppBot(getInstallation: () => Promise<InstallationClient>): Promise<AppBot> {
   resolver ??= createAppBotResolver({
     getApp: async () => createGitHubApp().octokit as unknown as Awaited<ReturnType<BotLookup["getApp"]>>,
