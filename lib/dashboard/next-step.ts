@@ -15,6 +15,8 @@ export type SprintProgress = {
     blocked?: boolean
     /** Ana has left a review on this ticket. No review exists yet (RL-09): the screen passes false. */
     hasReview?: boolean
+    /** The standup of this ticket exists and the user has not opened the Standup screen (RL-10). */
+    standupUnread?: boolean
   } | null
 }
 
@@ -30,6 +32,7 @@ export type NextStep =
   | { key: "start" }
   | { key: "accept-invite" }
   | { key: "resend-invite" }
+  | { key: "standup" }
   | { key: "open-ticket"; code: string }
   | { key: "see-results"; code: string; failed: number; total: number }
   | { key: "tests-running"; code: string }
@@ -47,7 +50,7 @@ export const LAST_SPRINT_POSITION = 2
 
 /**
  * The single "next step" of Home (ТЗ дашборд, states 1-10).
- *   5 (standup unread): not shown, the standup is a stub.   8 (approved, not merged): does not occur, there is no approve yet.
+ *   5 (standup unread, ticket has no test results yet): "Your team is waiting at standup." / Join standup.   8 (approved, not merged): does not occur, there is no approve yet.
  *   6: ticket without PR -> Continue / Open ticket.
  *   7: with a PR: running -> "Tests are running"; green -> "passed the tests" (or "Ana left a review" when there is one);
  *      error -> "Tests didn't run" / See results; block -> its own text / See results;
@@ -64,6 +67,8 @@ export function pickNextStep({ accessStatus, inviteStatus, progress }: NextStepI
   }
   const { ticket } = progress
   if (!ticket) return { key: "none" }
+  // State 5: a new day (the ticket just opened), the standup is unread. Once the ticket has test results the user is past it.
+  if (ticket.standupUnread && ticket.tests === null) return { key: "standup" }
   if (ticket.tests === "failed") {
     return { key: "see-results", code: ticket.code, failed: Math.max(ticket.total - ticket.passed, 0), total: ticket.total }
   }

@@ -1,6 +1,7 @@
+import { ensureStandupsSafe } from "./standups"
 import { isoNow, type TicketDeps } from "./deps"
 
-type StartDeps = Pick<TicketDeps, "store" | "now">
+type StartDeps = Pick<TicketDeps, "store" | "now" | "standups">
 
 /**
  * Creates the ticket runs of a sprint run: the first ticket by position is `open`, the rest `locked`.
@@ -40,4 +41,6 @@ export async function ensureTicketRuns(deps: StartDeps, sprintRunId: string): Pr
       dedupe_key: `sprint_started:${run.id}`,
     })
   }
+  // The first ticket just opened: its standup (idempotent; a no-op without a writer).
+  await ensureStandupsSafe(deps, run.id)
 }

@@ -78,6 +78,8 @@ export function feedEvent(row: ActivityRow): FeedEvent | null {
       const sprint = num(p.sprint)
       return make(sprint === null ? null : activity.sprintDone(sprint), "/app/retro")
     }
+    case "standup_posted":
+      return make(activity.standupPosted, "/app/standup")
     default:
       return null
   }

@@ -4,6 +4,8 @@ import { after } from "next/server"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { getInstallationClient } from "@/lib/github/server"
 import { createGradeGithub } from "@/lib/tickets/github-api"
+import { createRl10Deps } from "@/lib/chat/hooks"
+import { ensureStandupsSafe } from "@/lib/tickets/standups"
 import { createKaiDeps } from "@/lib/tickets/kai-deps"
 import type { TicketDeps } from "@/lib/tickets/deps"
 import { DbError } from "@/lib/tickets/errors"
@@ -52,6 +54,7 @@ function ticketDeps(): TicketDeps {
     // The installation client is created on first use: a reconcile that skips GitHub mints no token.
     gh: createGradeGithub(() => getInstallationClient()),
     kai: createKaiDeps(() => getInstallationClient()),
+    ...createRl10Deps(),
   }
 }
 
@@ -146,4 +149,12 @@ export async function loadActivity(userId: string, limit: number): Promise<Activ
 /** The ticket being worked on: the first that is not done; the last one if all are done. */
 export function currentTicket(tickets: ReadonlyArray<TicketItem>): TicketItem | null {
   return tickets.find((t) => t.status !== "done") ?? tickets[tickets.length - 1] ?? null
+}
+
+/**
+ * Fallback for runs that opened their ticket before standups existed (and a repair after a failed write): writes the standup
+ * snapshot of the tickets in work. Idempotent; never throws. Called by the screens that need it (Home, Standup).
+ */
+export async function ensureStandupsForRun(sprintRunId: string): Promise<void> {
+  await ensureStandupsSafe(ticketDeps(), sprintRunId)
 }

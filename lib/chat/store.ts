@@ -1,0 +1,157 @@
+import "server-only"
+import { STALE_RESERVATION_MINUTES } from "@/lib/ai/config"
+import { createAdminClient } from "@/lib/supabase/admin"
+import { asTestsResult, criteriaRows, parseCriteria, type CriterionRow } from "@/lib/dashboard/criteria-view"
+import { currentReport } from "@/lib/dashboard/ticket-view"
+import { DbError } from "@/lib/tickets/errors"
+import type { ChatHistoryItem } from "./prompt"
+
+type Db = ReturnType<typeof createAdminClient>
+
+export type ChatTicket = {
+  id: string
+  userId: string
+  sprintRunId: string
+  /** `ticket_runs.status`; a locked ticket has no chat. */
+  status: string
+  code: string
+  title: string
+  description: string
+  /** Criteria of the ticket (our text) with their state; `detail` (expected/got from the student's CI output) is data and goes to the user part. */
+  criteria: CriterionRow[]
+  /** Red criteria of other suites from the report: their id and detail come from the student's CI output. */
+  regressions: CriterionRow[]
+}
+
+export interface ChatStore {
+  /** The ticket run if it exists AND belongs to the user; null otherwise (the caller cannot tell the two apart). */
+  getTicket(userId: string, ticketRunId: string): Promise<ChatTicket | null>
+  /** `personas.voice` of Kai, or null when there is no such row. */
+  getKaiVoice(): Promise<string | null>
+  /** The last `limit` messages of the ticket, oldest first. */
+  listHistory(ticketRunId: string, limit: number): Promise<ChatHistoryItem[]>
+  /** The student's message and Kai's answer, in one insert, in this order. */
+  addExchange(row: { userId: string; ticketRunId: string; userText: string; kaiText: string }): Promise<void>
+  /** Successful chat calls of the ticket (the limit counts them). */
+  usedMessages(ticketRunId: string): Promise<number>
+  /** A chat call of the ticket that was reserved and not finished (and is not stale). */
+  hasChatInFlight(ticketRunId: string): Promise<boolean>
+  /** Newest first: status and counts of the last `limit` counted runs (feed rows `tests_result`). */
+  recentTestRuns(ticketRunId: string, limit: number): Promise<Array<{ passed: number; total: number; status: string | null }>>
+  /** A canned message of Kai, written once per `dedupeKey`. True = added. */
+  addKaiNote(row: { userId: string; ticketRunId: string; text: string; dedupeKey: string }): Promise<boolean>
+}
+
+/** Explicit columns: the reviewer notes of the ticket are never selected here. */
+export const CHAT_TICKET_COLUMNS =
+  "id, user_id, sprint_run_id, status, pr_number, head_sha, merged_head_sha, merged_pr_number, tests_result, tickets!inner(code, title, description, acceptance_criteria)"
+
+const fail = (what: string, error: { message: string }): never => {
+  throw new DbError(what, error.message)
+}
+const one = <T>(v: T | T[] | null | undefined): T | null => (Array.isArray(v) ? (v[0] ?? null) : (v ?? null))
+
+export function createSupabaseChatStore(db: Db = createAdminClient()): ChatStore {
+  return {
+    async getTicket(userId, ticketRunId) {
+      const { data, error } = await db.from("ticket_runs").select(CHAT_TICKET_COLUMNS).eq("id", ticketRunId).eq("user_id", userId).maybeSingle()
+      if (error) fail("ticket_runs select", error)
+      if (!data) return null
+      const t = one(data.tickets as { code: string; title: string | null; description: string; acceptance_criteria: unknown }[] | { code: string; title: string | null; description: string; acceptance_criteria: unknown })
+      if (!t) return null
+      const report = currentReport({
+        head_sha: data.head_sha as string | null,
+        pr_number: data.pr_number as number | null,
+        tests_result: asTestsResult(data.tests_result),
+        merged_head_sha: data.merged_head_sha as string | null,
+        merged_pr_number: data.merged_pr_number as number | null,
+      })
+      const own = parseCriteria(t.acceptance_criteria)
+      const rows = criteriaRows(own, report)
+      return {
+        id: data.id as string,
+        userId: data.user_id as string,
+        sprintRunId: data.sprint_run_id as string,
+        status: data.status as string,
+        code: t.code,
+        title: t.title ?? t.code,
+        description: t.description,
+        // criteriaRows puts the ticket's own criteria first and the regressions after them.
+        criteria: rows.slice(0, own.length),
+        regressions: rows.slice(own.length),
+      }
+    },
+    async getKaiVoice() {
+      const { data, error } = await db.from("personas").select("voice").eq("name", "Kai").limit(1).maybeSingle()
+      if (error) fail("personas select", error)
+      return typeof data?.voice === "string" && data.voice.trim() !== "" ? data.voice : null
+    },
+    async listHistory(ticketRunId, limit) {
+      const { data, error } = await db
+        .from("chat_messages")
+        .select("role, content")
+        .eq("ticket_run_id", ticketRunId)
+        .order("created_at", { ascending: false })
+        .limit(limit)
+      if (error) fail("chat_messages select", error)
+      return (data ?? [])
+        .flatMap((r): ChatHistoryItem[] => (r.role === "user" || r.role === "kai") && typeof r.content === "string" ? [{ role: r.role, content: r.content }] : [])
+        .reverse()
+    },
+    async addExchange(row) {
+      const at = Date.now()
+      const { error } = await db.from("chat_messages").insert([
+        { user_id: row.userId, ticket_run_id: row.ticketRunId, role: "user", content: row.userText, created_at: new Date(at).toISOString() },
+        { user_id: row.userId, ticket_run_id: row.ticketRunId, role: "kai", content: row.kaiText, created_at: new Date(at + 1).toISOString() },
+      ])
+      if (error) fail("chat_messages insert", error)
+    },
+    async usedMessages(ticketRunId) {
+      const { count, error } = await db
+        .from("ai_calls")
+        .select("id", { count: "exact", head: true })
+        .eq("ticket_run_id", ticketRunId)
+        .eq("purpose", "chat")
+        .eq("status", "ok")
+      if (error) fail("ai_calls count", error)
+      return count ?? 0
+    },
+    async hasChatInFlight(ticketRunId) {
+      const since = new Date(Date.now() - STALE_RESERVATION_MINUTES * 60_000).toISOString()
+      const { count, error } = await db
+        .from("ai_calls")
+        .select("id", { count: "exact", head: true })
+        .eq("ticket_run_id", ticketRunId)
+        .eq("purpose", "chat")
+        .eq("status", "reserved")
+        .gt("created_at", since)
+      if (error) fail("ai_calls count", error)
+      return (count ?? 0) > 0
+    },
+    async recentTestRuns(ticketRunId, limit) {
+      const { data, error } = await db
+        .from("activity")
+        .select("params")
+        .eq("ticket_run_id", ticketRunId)
+        .eq("kind", "tests_result")
+        .order("created_at", { ascending: false })
+        .limit(limit)
+      if (error) fail("activity select", error)
+      return (data ?? []).flatMap((r) => {
+        const p = (r.params ?? {}) as Record<string, unknown>
+        return typeof p.passed === "number" && typeof p.total === "number" ? [{ passed: p.passed, total: p.total, status: typeof p.status === "string" ? p.status : null }] : []
+      })
+    },
+    async addKaiNote(row) {
+      const { data, error } = await db
+        .from("chat_messages")
+        .upsert(
+          { user_id: row.userId, ticket_run_id: row.ticketRunId, role: "kai", content: row.text, dedupe_key: row.dedupeKey },
+          { onConflict: "ticket_run_id,dedupe_key", ignoreDuplicates: true },
+        )
+        .select("id")
+      if (error) fail("chat_messages insert", error)
+      return (data?.length ?? 0) > 0
+    },
+  }
+}

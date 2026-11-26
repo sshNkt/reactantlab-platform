@@ -1,0 +1,40 @@
+"use server"
+
+import { createClient } from "@/lib/supabase/server"
+import { chatEnabled } from "@/lib/chat/enabled"
+import { defaultSendDeps, sendChatMessage } from "@/lib/chat/send"
+import { createSupabaseChatStore } from "@/lib/chat/store"
+import { errorLine } from "@/lib/tickets/errors"
+
+/** What the browser gets: no ids, no provider data, only the state to show. */
+export type SendChatState =
+  | { status: "ok"; userText: string; kaiText: string; messagesLeft: number }
+  | { status: "limit" | "budget" | "error" }
+
+/**
+ * A message to Kai. The user comes from the session; the ticket run id and the text come from the browser and are checked on the
+ * server (the run is the user's and not locked; text trimmed, not empty, at most MAX_MESSAGE_CHARS). Answers via `callAi`.
+ * Server Actions: https://nextjs.org/docs/app/getting-started/mutating-data
+ */
+export async function sendKaiMessageAction(ticketRunId: string, text: string): Promise<SendChatState> {
+  const supabase = await createClient()
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+  if (!user) return { status: "error" }
+  try {
+    const result = await sendChatMessage(defaultSendDeps(createSupabaseChatStore(), () => chatEnabled()), { userId: user.id, ticketRunId, text })
+    switch (result.status) {
+      case "ok":
+      case "limit":
+      case "budget":
+        return result
+      default:
+        // invalid, forbidden, disabled, error: the student sees the same line.
+        return { status: "error" }
+    }
+  } catch (error) {
+    console.error(errorLine("chat action failed", error, "chat"))
+    return { status: "error" }
+  }
+}

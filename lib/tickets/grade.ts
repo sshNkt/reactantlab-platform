@@ -1,6 +1,7 @@
 import { deriveStatus } from "@/lib/grading/derive-status"
 import { DEFAULT_BRANCH, GRADED_EVENT } from "./github"
 import { isoNow, type TicketDeps } from "./deps"
+import { logError } from "./errors"
 import { isRunCounted } from "./counted"
 import { isOwnPull } from "./link"
 import { MAX_REREADS } from "./observed"
@@ -164,7 +165,7 @@ function activityFor(result: TestsResult): { kind: ActivityKind; params: Record<
     const kind = result.error_kind === "build_failed" ? "tests_build_failed" : "tests_no_report"
     return { kind, params: { ticket: result.ticket } }
   }
-  return { kind: "tests_result", params: { ticket: result.ticket, passed: result.passed, total: result.total } }
+  return { kind: "tests_result", params: { ticket: result.ticket, passed: result.passed, total: result.total, status: result.status } }
 }
 
 /**
@@ -262,6 +263,14 @@ export async function processGradeRun(deps: TicketDeps, loop: Loop, initial: Tic
     url: run.url ?? prUrl(loop, prNumber),
     dedupe_key: `tests:${run.id}:${run.attempt}`,
   })
+  // RL-10: a counted red run (tests failed, not a block or an error) may be the second in a row. Never fails the grade.
+  if (result.status === "failed" && !result.block_reason && deps.onRedRun) {
+    try {
+      await deps.onRedRun(ticket.id, loop.run.user_id)
+    } catch (error) {
+      logError("red run hook failed", error)
+    }
+  }
   return "counted"
 }
 

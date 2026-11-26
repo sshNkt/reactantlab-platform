@@ -2,7 +2,11 @@ import { getDashboardSession } from "@/lib/dashboard/session"
 import { currentTicket, loadSprintView, reconcileForScreen } from "@/lib/dashboard/load-sprint"
 import { TicketScreen } from "@/components/dashboard/ticket/ticket-screen"
 import { PageTitle } from "@/components/dashboard/shared/page-title"
+import { errorLine } from "@/lib/tickets/errors"
 import { dashboardCopy } from "@/lib/copy"
+import { chatEnabled } from "@/lib/chat/enabled"
+import { loadChatView } from "@/lib/chat/load"
+import { createSupabaseChatStore } from "@/lib/chat/store"
 
 type Props = { searchParams: Promise<{ ticket?: string | string[] }> }
 
@@ -23,5 +27,17 @@ export default async function TicketPage({ searchParams }: Props) {
   }
   const index = view.tickets.indexOf(ticket)
   const opensAfter = ticket.status === "locked" ? (view.tickets[index - 1]?.code ?? null) : null
-  return <TicketScreen ticket={ticket} opensAfter={opensAfter} repo={view.run.repo} ticketPrefix={view.run.ticket_prefix} />
+  // Without an AI key the chat block is hidden entirely. A locked ticket has no chat.
+  const chat = chatEnabled() && ticket.status !== "locked" ? await loadChat(ticket.id) : undefined
+  return <TicketScreen ticket={ticket} opensAfter={opensAfter} repo={view.run.repo} ticketPrefix={view.run.ticket_prefix} chat={chat} />
+}
+
+/** The chat must not take the ticket page down: on a database error the block is simply not shown. */
+async function loadChat(ticketRunId: string) {
+  try {
+    return await loadChatView(createSupabaseChatStore(), ticketRunId)
+  } catch (error) {
+    console.error(errorLine("chat load failed", error, "chat"))
+    return undefined
+  }
 }

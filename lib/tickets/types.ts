@@ -115,6 +115,7 @@ export type ActivityKind =
   | "merged"
   | "merged_unpassed"
   | "sprint_done"
+  | "standup_posted"
 
 export type NewActivity = {
   user_id: string

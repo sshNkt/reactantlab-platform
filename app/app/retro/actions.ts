@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 import { createClient } from "@/lib/supabase/server"
+import { createSupabaseStandupWriter } from "@/lib/standup/store"
 import { errorLine } from "@/lib/tickets/errors"
 import { ensureTicketRuns } from "@/lib/tickets/start"
 import { createSupabaseTicketStore } from "@/lib/tickets/supabase-store"
@@ -54,7 +55,7 @@ export async function startNextSprintAction(): Promise<RetroActionState> {
     const store = createSupabaseRetroStore()
     const ticketStore = createSupabaseTicketStore()
     const result = await startNextSprint(
-      { startNext: (id) => store.startNext(id), ensureTicketRuns: (runId) => ensureTicketRuns({ store: ticketStore }, runId) },
+      { startNext: (id) => store.startNext(id), ensureTicketRuns: (runId) => ensureTicketRuns({ store: ticketStore, standups: createSupabaseStandupWriter() }, runId) },
       userId,
     )
     if (!result.ok) return { status: "error" }

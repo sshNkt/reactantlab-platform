@@ -31,6 +31,8 @@ function view(step: NextStep, repoUrl: string | null): View {
       }
     case "resend-invite":
       return { lines: [appCopy.resendHint], action: <ResendInviteButton /> }
+    case "standup":
+      return { lines: [nextStep.standup], action: <LinkButton href="/app/standup">{nextStep.joinStandup}</LinkButton> }
     case "tests-running":
       return { lines: [nextStep.testsRunning(step.code)], action: ticketLink(step.code, nextStep.openTicket) }
     case "tests-passed":
@@ -67,7 +69,7 @@ function view(step: NextStep, repoUrl: string | null): View {
   }
 }
 
-/** Home "Next step" block: always at most one button. States 5 (standup) and 8 (approved) do not occur yet. */
+/** Home "Next step" block: always at most one button. State 8 (approved) does not occur yet. */
 export function NextStepCard({ accessStatus, run, progress }: Props) {
   const step = pickNextStep({ accessStatus, inviteStatus: run?.invite_status ?? null, progress })
   const { lines, action } = view(step, repoUrlOf(run))

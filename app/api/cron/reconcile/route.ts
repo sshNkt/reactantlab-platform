@@ -4,6 +4,7 @@ import { handleCron } from "@/lib/tickets/cron"
 import { reconcileAll } from "@/lib/tickets/reconcile-all"
 import { getInstallationClient } from "@/lib/github/server"
 import { createGradeGithub } from "@/lib/tickets/github-api"
+import { createRl10Deps } from "@/lib/chat/hooks"
 import { createKaiDeps } from "@/lib/tickets/kai-deps"
 import { createSupabaseTicketStore } from "@/lib/tickets/supabase-store"
 
@@ -18,7 +19,7 @@ export async function POST(request: Request): Promise<Response> {
     sweep: async () => {
       // One client per sweep (not per GitHub call); the installation token lives about an hour, a sweep at most 60 s.
       const client = await getInstallationClient()
-      return reconcileAll({ store: createSupabaseTicketStore(), gh: createGradeGithub(async () => client), kai: createKaiDeps(async () => client) })
+      return reconcileAll({ store: createSupabaseTicketStore(), gh: createGradeGithub(async () => client), kai: createKaiDeps(async () => client), ...createRl10Deps() })
     },
   })
 }
