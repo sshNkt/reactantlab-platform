@@ -1,7 +1,8 @@
 import { vi } from "vitest"
 import type { CallAiParams, CallAiResult } from "@/lib/ai/call-ai"
 import { sha256Hex } from "@/lib/reviews/hash"
-import { stubReviewPrompt } from "@/lib/reviews/prompt-stub"
+import { previousFromScores, type PreviousReview, type TicketContent } from "@/lib/reviews/rubrics"
+import { stubReviewPrompt } from "./review-prompt"
 import type { PullInfo } from "@/lib/tickets/github"
 import type { TestsResult } from "@/lib/tickets/types"
 import type { PullReview, ReviewDeps, ReviewPatch, ReviewRow, ReviewStore, ReviewTicket, ReviewViewRow, UpsertReviewInput } from "@/lib/reviews/types"
@@ -9,6 +10,13 @@ import type { PullReview, ReviewDeps, ReviewPatch, ReviewRow, ReviewStore, Revie
 export const HEAD = "ab".repeat(20)
 export const HEAD2 = "cd".repeat(20)
 export const BOT_ID = 777
+export const baseContent: TicketContent = {
+  code: "SLOT-101",
+  title: "Services page",
+  description: "The Services page shows archived services.",
+  acceptanceCriteria: [{ id: "SLOT-101/API/AC1", text: "`GET /api/services` → 200 with all active services." }],
+  reviewNotes: "Reference: one line in `lib/services.ts`.",
+}
 export const DIFF = "diff --git a/x b/x\n+one\n"
 
 export const testsResult = (over: Partial<TestsResult> = {}): TestsResult => ({
@@ -24,6 +32,7 @@ export const baseTicket = (over: Partial<ReviewTicket> = {}): ReviewTicket => ({
 export function memoryReviewStore(clock: { now: number } = { now: Date.parse("2027-01-12T10:00:00Z") }) {
   const rows = new Map<string, ReviewRow>()
   const tickets = new Map<string, ReviewTicket>()
+  const contents = new Map<string, TicketContent | null>()
   const hooks: { beforeUpdate?: () => void } = {}
   let seq = 0
   const iso = () => new Date(clock.now).toISOString()
@@ -76,6 +85,19 @@ export function memoryReviewStore(clock: { now: number } = { now: Date.parse("20
       const t = tickets.get(id)
       return t ? { ...t } : null
     },
+    async loadTicketContent(id) {
+      return contents.has(id) ? (contents.get(id) ?? null) : baseContent
+    },
+    async findPreviousAnalysis(ticketRunId, excludeId): Promise<PreviousReview | null> {
+      const done = [...rows.values()]
+        .filter((x) => x.ticket_run_id === ticketRunId && x.id !== excludeId && x.status === "done" && (x.ai_outcome === "ok" || x.ai_outcome === "reused"))
+        .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))
+      for (const r of done) {
+        const p = previousFromScores(r.rubric_scores)
+        if (p) return p
+      }
+      return null
+    },
     async listPendingIds(limit) {
       return [...rows.values()].filter((r) => r.status === "pending" && (r.lease_until === null || Date.parse(r.lease_until) < clock.now)).slice(0, limit).map((r) => r.id)
     },
@@ -89,7 +111,7 @@ export function memoryReviewStore(clock: { now: number } = { now: Date.parse("20
       return view
     },
   }
-  return { store, rows, tickets, clock, hooks }
+  return { store, rows, tickets, contents, clock, hooks }
 }
 
 export type MemoryReviewStore = ReturnType<typeof memoryReviewStore>

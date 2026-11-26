@@ -2,7 +2,7 @@ import { WORKING_STATUSES } from "@/lib/tickets/types"
 import { logError } from "@/lib/tickets/errors"
 import { splitRepoName, type RepoRef } from "@/lib/tickets/github"
 import { decideAi } from "./ai-step"
-import { LEASE_SECONDS, MAX_DIFF_BYTES } from "./config"
+import { LEASE_SECONDS, MAX_DIFF_DOWNLOAD_BYTES } from "./config"
 import type { ReviewDeps, ReviewPatch, ReviewRow, ReviewTicket } from "./types"
 
 type Target = { repo: RepoRef; pr: number }
@@ -46,7 +46,7 @@ async function processReview(id: string, deps: ReviewDeps): Promise<void> {
     await write({ status: "done" })
     return
   }
-  const diff = await deps.github.getDiff(target.repo, target.pr, MAX_DIFF_BYTES)
+  const diff = await deps.github.getDiff(target.repo, target.pr, MAX_DIFF_DOWNLOAD_BYTES)
   const decision = await decideAi(deps, row, ticket, diff)
   // The AI result is stored BEFORE any GitHub write; this write is also the last check of the lease before the approve.
   if (!(await write(decision.patch))) return

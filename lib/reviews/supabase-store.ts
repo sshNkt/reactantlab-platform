@@ -2,7 +2,9 @@ import "server-only"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { DbError } from "@/lib/tickets/errors"
 import type { TestsResult, TicketStatus } from "@/lib/tickets/types"
-import type { ReviewRow, ReviewStore, ReviewTicket, ReviewViewRow } from "./types"
+import { previousFromScores, toCriteria } from "./rubrics"
+import { toRow, toViewRow } from "./row"
+import type { ReviewStore, ReviewTicket } from "./types"
 
 type Db = ReturnType<typeof createAdminClient>
 
@@ -10,27 +12,16 @@ const ROW_COLUMNS =
   "id, user_id, ticket_run_id, head_sha, grade_run_id, grade_run_attempt, status, ai_outcome, diff_hash, reused_from, comment, rubric_scores, verdict, block_reason, github_review_id, ai_call_id, attempts, lease_until, lease_token, updated_at"
 /** The columns the screens read: no lease, hash or user id. */
 const VIEW_COLUMNS = "id, head_sha, grade_run_id, grade_run_attempt, status, verdict, block_reason, ai_outcome, comment, rubric_scores, github_review_id, updated_at"
+const CONTENT_COLUMNS = "tickets!inner(code, title, description, acceptance_criteria, review_notes)"
 const TICKET_COLUMNS = "id, user_id, status, pr_number, head_sha, tests_result, tickets!inner(code), sprint_runs!inner(repo)"
 
 const fail = (what: string, error: { message: string }): never => {
   throw new DbError(what, error.message)
 }
 
-// bigint comes back as a number from PostgREST (GitHub ids and run ids stay far below 2^53).
-const num = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v))
-
-function toViewRow(raw: Record<string, unknown>): ReviewViewRow {
-  const row = raw as unknown as ReviewViewRow
-  return { ...row, grade_run_id: num(raw.grade_run_id), grade_run_attempt: num(raw.grade_run_attempt), github_review_id: num(raw.github_review_id) }
-}
-
-function toRow(raw: unknown, what: string): ReviewRow {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw) || typeof (raw as { id?: unknown }).id !== "string") fail(what, { message: "unexpected result" })
-  return toViewRow(raw as Record<string, unknown>) as unknown as ReviewRow
-}
-
 const one = <T>(v: T | T[] | null | undefined): T | undefined => (Array.isArray(v) ? v[0] : (v ?? undefined))
 
+/** Documentation: rpc https://supabase.com/docs/reference/javascript/rpc , update https://supabase.com/docs/reference/javascript/update */
 export function createSupabaseReviewStore(db: Db = createAdminClient(), now: () => Date = () => new Date()): ReviewStore {
   return {
     async upsertForGrade(i) {
@@ -116,10 +107,41 @@ export function createSupabaseReviewStore(db: Db = createAdminClient(), now: () 
       if (error) fail("reviews select", error)
       return (data ?? []).map((r) => r.id as string)
     },
+    async loadTicketContent(ticketRunId) {
+      // Service role, server only: review_notes never reaches the browser (the content tables have no RLS policies).
+      const { data, error } = await db.from("ticket_runs").select(`id, ${CONTENT_COLUMNS}`).eq("id", ticketRunId).maybeSingle()
+      if (error) fail("ticket_runs select", error)
+      const t = one((data as { tickets?: unknown } | null)?.tickets) as Record<string, unknown> | undefined
+      if (!t || typeof t.code !== "string" || typeof t.title !== "string" || typeof t.description !== "string") return null
+      return {
+        code: t.code,
+        title: t.title,
+        description: t.description,
+        acceptanceCriteria: toCriteria(t.acceptance_criteria),
+        reviewNotes: typeof t.review_notes === "string" && t.review_notes.trim() !== "" ? t.review_notes : null,
+      }
+    },
+    async findPreviousAnalysis(ticketRunId, excludeId) {
+      const { data, error } = await db
+        .from("reviews")
+        .select("rubric_scores")
+        .eq("ticket_run_id", ticketRunId)
+        .eq("status", "done")
+        .in("ai_outcome", ["ok", "reused"])
+        .neq("id", excludeId)
+        .order("updated_at", { ascending: false })
+        .limit(5)
+      if (error) fail("reviews select", error)
+      for (const row of data ?? []) {
+        const previous = previousFromScores(row.rubric_scores)
+        if (previous) return previous
+      }
+      return null
+    },
     async findForHead(ticketRunId, headSha) {
       const { data, error } = await db.from("reviews").select(VIEW_COLUMNS).eq("ticket_run_id", ticketRunId).eq("head_sha", headSha).maybeSingle()
       if (error) fail("reviews select", error)
-      return data ? toViewRow(data as unknown as Record<string, unknown>) : null
+      return data ? toViewRow(data, "reviews select") : null
     },
   }
 }

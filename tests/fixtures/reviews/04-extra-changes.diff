@@ -1,0 +1,73 @@
+diff --git a/lib/services.ts b/lib/services.ts
+index b658cc2..7595d01 100644
+--- a/lib/services.ts
++++ b/lib/services.ts
+@@ -1,7 +1,11 @@
+-import { asc } from "drizzle-orm"
++import { asc, eq } from "drizzle-orm"
+ import { db } from "@/db"
+ import { services } from "@/db/schema"
+ 
+ export async function listServices() {
+-  return db.select().from(services).orderBy(asc(services.name))
++  return db
++    .select()
++    .from(services)
++    .where(eq(services.isActive, true))
++    .orderBy(asc(services.durationMinutes), asc(services.name))
+ }
+diff --git a/lib/bookings.ts b/lib/bookings.ts
+index e4c4cbe..25f5282 100644
+--- a/lib/bookings.ts
++++ b/lib/bookings.ts
+@@ -1,6 +1,6 @@
+-import { db } from "@/db"
+-import { bookings } from "@/db/schema"
++import { db } from "@/db";
++import { bookings } from "@/db/schema";
+ 
+-export async function listBookings() {
+-  return db.select().from(bookings)
+-}
++export async function listBookings() {
++  return db.select().from(bookings);
++}
+diff --git a/components/service-card.tsx b/components/service-card.tsx
+index 6b2b91b..6aaf943 100644
+--- a/components/service-card.tsx
++++ b/components/service-card.tsx
+@@ -1,9 +1,9 @@
+-import type { Service } from "@/lib/types"
++import type { Service } from "@/lib/types";
+ 
+-export function ServiceCard({ service }: { service: Service }) {
+-  return (
+-    <li>
+-      {service.name} · {service.durationMinutes} min
+-    </li>
+-  )
+-}
++export function ServiceCard({ service }: { service: Service }) {
++  return (
++    <li>
++      {service.name} · {service.durationMinutes} min
++    </li>
++  );
++}
+diff --git a/package-lock.json b/package-lock.json
+index 16cc61e..b5e39c0 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -1,6 +1,11 @@
+ {
+   "name": "slotly",
+-  "lockfileVersion": 3,
++  "lockfileVersion": 3,
+   "requires": true,
+   "packages": {
++    "node_modules/drizzle-orm": {
++      "version": "0.44.2",
++      "resolved": "https://registry.npmjs.org/drizzle-orm/-/drizzle-orm-0.44.2.tgz",
++      "integrity": "sha512-placeholder"
++    },
+     "": {

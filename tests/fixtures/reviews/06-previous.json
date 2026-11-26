@@ -1,0 +1,9 @@
+{
+  "summary": "The filter is on the page, so the API still returns archived services.",
+  "remarks": [
+    {
+      "rubric": "fits_codebase",
+      "text": "Move the filter into the query that the page and the API share, so one change fixes both."
+    }
+  ]
+}

@@ -2,6 +2,8 @@ import type { CallAiParams, CallAiResult } from "@/lib/ai/call-ai"
 import type { RepoRef, PullInfo } from "@/lib/tickets/github"
 import type { AppBot } from "@/lib/tickets/kai-github"
 import type { TestsResult, TicketStatus } from "@/lib/tickets/types"
+import type { ParseContext } from "./parse"
+import type { PreviousReview, RubricScores, TicketContent } from "./rubrics"
 
 export type ReviewVerdict = "approve" | "changes_requested"
 export type BlockReason = "tests_failed" | "tests_or_ci_modified" | "secret_in_code" | "diff_outside_ticket"
@@ -77,6 +79,10 @@ export interface ReviewStore {
   loadTicket(ticketRunId: string): Promise<ReviewTicket | null>
   /** Pending rows with an expired or empty lease, oldest first. */
   listPendingIds(limit: number): Promise<string[]>
+  /** The content of the ticket of this run for the prompt (code, text, criteria, internal reviewer notes). Null if the run or ticket is missing. */
+  loadTicketContent(ticketRunId: string): Promise<TicketContent | null>
+  /** Ana's last finished review of this ticket run (ok or reused, with a summary), except `excludeId`. Null if there is none. */
+  findPreviousAnalysis(ticketRunId: string, excludeId: string): Promise<PreviousReview | null>
   /** The row of the ticket run at this head, only the columns of ReviewViewRow. */
   findForHead(ticketRunId: string, headSha: string): Promise<ReviewViewRow | null>
 }
@@ -97,14 +103,15 @@ export interface ReviewGithub {
   approve(repo: RepoRef, number: number, commitId: string, body: string | null): Promise<number>
 }
 
-export type ReviewPromptInput = { ticketRunId: string; ticketCode: string; diff: string }
-export type ReviewAnalysis = { comment: string; rubricScores: Record<string, unknown> }
+export type ReviewPromptInput = { ticket: TicketContent; diff: string; previous: PreviousReview | null }
+export type ReviewAnalysis = { comment: string; rubricScores: RubricScores }
 
-/** The prompt of Ana's review and the reading of the answer. The real one is RL-09 step 4; step 3 has a placeholder (./prompt-stub.ts). */
+/** The prompt of Ana's review and the reading of the answer. Implementation: ./ana-prompt.ts. */
 export interface ReviewPrompt {
+  /** `diff` is already without lock files. */
   build(input: ReviewPromptInput): Pick<CallAiParams, "cacheablePrefix" | "system" | "messages">
   /** null = the answer cannot be used (the outcome is "error"). */
-  parse(text: string): ReviewAnalysis | null
+  parse(text: string, ctx: ParseContext): ReviewAnalysis | null
 }
 
 export type ReviewDeps = {

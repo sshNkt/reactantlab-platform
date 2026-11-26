@@ -1,7 +1,7 @@
 import "server-only"
 import type { InstallationClient } from "@/lib/github/server"
 import { toRateLimit } from "@/lib/tickets/errors"
-import { REAL_SHA } from "@/lib/tickets/handle-event"
+import { REAL_SHA } from "@/lib/github/sha"
 import { createGradeGithub } from "@/lib/tickets/github-api"
 import { REVIEW_LIST_PAGES } from "./config"
 import type { ReviewGithub } from "./types"

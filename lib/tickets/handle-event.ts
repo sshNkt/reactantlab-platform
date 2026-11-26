@@ -1,3 +1,4 @@
+import { REAL_SHA } from "@/lib/github/sha"
 import { GRADED_EVENT } from "./github"
 import { branchName, ticketCodeOfBranch } from "./branch"
 import type { TicketDeps } from "./deps"
@@ -74,8 +75,6 @@ async function handlePush(deps: TicketDeps, loop: Loop, payload: Obj): Promise<v
   // carries no commits must stay visible to it. A sha that is not a real one (all zeros = deleted branch) is not recorded.
   if (hasCommits && realAfter !== null) await deps.store.recordBranchHead(ticket.id, branch, realAfter)
 }
-
-export const REAL_SHA = /^[0-9a-f]{40}([0-9a-f]{24})?$/
 
 /** pull_request actions that can change what we know about a PR; others (labeled, assigned, review requests, ready_for_review, ...) carry no state we use. */
 const PR_SIGNALS = ["opened", "reopened", "synchronize", "edited", "closed"]
