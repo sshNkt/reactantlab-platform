@@ -110,4 +110,4 @@ Between the redeploy and the Vault update the job gets 401 once or twice; that i
 - pg_net: https://supabase.com/docs/guides/database/extensions/pg_net
 - Vault: https://supabase.com/docs/guides/database/vault
 - Scheduling Edge Functions (same `cron.schedule` + `net.http_post` + Vault pattern, and the `net.http_request_queue` warning): https://supabase.com/docs/guides/functions/schedule-functions
-- Route: `app/api/cron/reconcile/route.ts`; local call of the route: `scripts/reconcile-all.ts` (needs your own server on port 3100)
+- Route: `app/api/cron/reconcile/route.ts`; local call of the route: `scripts/reconcile-all.ts` (needs your own server on port 3100, or 3200 if 3100 is busy)
