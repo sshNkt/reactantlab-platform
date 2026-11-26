@@ -1,4 +1,6 @@
 import { isoNow, type TicketDeps } from "./deps"
+import type { PullAuthor } from "./github"
+import { isOurApp } from "./kai-author"
 import { GithubRateLimitError, logError } from "./errors"
 import { DEFAULT_BRANCH } from "./github"
 import { byCode, prUrl, type Loop } from "./loop"
@@ -6,7 +8,7 @@ import { ticketCodeFromBranch, ticketCodeFromTitle, ticketCodeOfBranch } from ".
 import { expectedRevisionFor, SameTimeConflictError, withFreshPull } from "./observed"
 import { WORKING_STATUSES, type ExpectedRevision, type TicketRun } from "./types"
 
-export type PullRef = { number: number; title: string; headRef: string; headSha: string; baseRef: string; headRepoId: number | null; baseRepoId: number | null; /** `created_at` of the PR (null: unknown); only the only-open rule reads it. */ createdAt: string | null; /** The PR was opened by a GitHub App (Kai): `user.type` is "Bot". Not counted by the only-open rule. */ byApp?: boolean; /** `updated_at` of the PR snapshot. */ updatedAt: string; /** Revision of the row at the same-time conflict this snapshot was re-read after. */ expectedRevision?: ExpectedRevision }
+export type PullRef = { number: number; title: string; headRef: string; headSha: string; baseRef: string; headRepoId: number | null; baseRepoId: number | null; /** `created_at` of the PR (null: unknown); only the only-open rule reads it. */ createdAt: string | null; /** Author of the PR; when it is our App's bot user the PR is Kai's (not counted by the only-open rule). */ author?: PullAuthor; /** `updated_at` of the PR snapshot. */ updatedAt: string; /** Revision of the row at the same-time conflict this snapshot was re-read after. */ expectedRevision?: ExpectedRevision }
 
 /** Only PRs whose head branch is in the user's own repository count; PRs from forks of the public repository never do. */
 export const isOwnPull = (loop: Loop, pr: { headRepoId: number | null; baseRepoId: number | null }) =>
@@ -81,7 +83,10 @@ async function findTicket(deps: TicketDeps, loop: Loop, pr: PullRef): Promise<{ 
   // Without a known start of the run no PR can be judged "new": only-open is skipped (a code in the branch or title still links).
   const start = sprintStart(loop)
   if (start === null) return null
-  const open = (await deps.gh.listOpenPulls(loop.repo, 100)).filter((p) => isOwnPull(loop, p) && !p.byApp && !namesOtherSprintTicket(loop, p) && createdInThisSprint(start, p))
+  // Kai's PRs (author = our App) are not the student's: they do not count. PRs of other bots (Dependabot, ...) count as before.
+  const candidatesOpen = (await deps.gh.listOpenPulls(loop.repo, 100)).filter((p) => isOwnPull(loop, p) && !namesOtherSprintTicket(loop, p) && createdInThisSprint(start, p))
+  const kai = await Promise.all(candidatesOpen.map((p) => isOurApp(deps, p.author)))
+  const open = candidatesOpen.filter((_, i) => !kai[i])
   return open.length === 1 && open[0].number === pr.number ? { ticket: candidates[0], reason: "only-open" } : null
 }
 
@@ -149,7 +154,7 @@ export async function linkPullRequest(deps: TicketDeps, loop: Loop, pr: PullRef,
 
   // Kai's PR (code_review ticket, opened by the App): it also counts as the step Branch (the branch exists because of it),
   // and the feed line says who opened it. A PR of the same ticket opened by the student is an ordinary one.
-  const kai = pr.byApp === true && ticket.type === "code_review"
+  const kai = ticket.type === "code_review" && (await isOurApp(deps, pr.author))
   if (kai) await store.recordBranch(ticket.id, pr.headRef, isoNow(deps))
   if (announce) {
     await store.addActivity({

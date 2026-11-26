@@ -5,6 +5,9 @@ import type { KaiFile, KaiGithub } from "@/lib/tickets/kai-github"
 import { AUTO_TIME, REPO_ID } from "./ticket-world"
 
 export const MAIN_SHA = "a1".repeat(20)
+export const BOT = { id: 123456, slug: "reactantlab-test" }
+/** `author` of a PR opened by our App, as GitHub returns it. */
+export const BOT_AUTHOR = { id: BOT.id, login: `${BOT.slug}[bot]` }
 export const BOT_EMAIL = "123456+reactantlab-test[bot]@users.noreply.github.com"
 export const KAI_FILES: KaiFile[] = ["a/one.ts", "b/two.ts", "c/three.ts", "d/four.ts"].map((path) => ({ path, content: `// ${path}\n` }))
 
@@ -63,12 +66,12 @@ export function fakeKai(w: World, opts: { first?: number } = {}) {
       const number = next++
       w.pulls.set(number, {
         number, state: "open", merged: false, mergedAt: null, title: input.title, headRef: input.head, headSha: w.branchShas.get(input.head) ?? "", baseRef: input.base,
-        headRepoId: REPO_ID, baseRepoId: REPO_ID, createdAt: "2027-01-11T15:00:00Z", updatedAt: AUTO_TIME, byApp: true,
+        headRepoId: REPO_ID, baseRepoId: REPO_ID, createdAt: "2027-01-11T15:00:00Z", updatedAt: AUTO_TIME, author: BOT_AUTHOR,
       })
       return number
     }),
     identity: vi.fn(async (name) => ({ name, email: BOT_EMAIL })),
   }
-  const deps: KaiDeps = { github, loadFiles: async () => KAI_FILES }
+  const deps: KaiDeps = { github, loadFiles: async () => KAI_FILES, bot: async () => BOT }
   return { deps, github, calls, commits, trees, created, fail }
 }

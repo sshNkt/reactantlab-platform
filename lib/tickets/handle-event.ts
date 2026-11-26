@@ -4,6 +4,7 @@ import type { TicketDeps } from "./deps"
 import { recordBranchPush } from "./push"
 import { isGradeWorkflowPath, processGradeRunEvent } from "./grade"
 import { byCode, loadLoop, type Loop } from "./loop"
+import { isOurApp } from "./kai-author"
 import { ensureKaiPulls } from "./kai-pr"
 import { withFreshPull } from "./observed"
 import { applyPullState } from "./sync-pull"
@@ -53,10 +54,11 @@ async function handlePush(deps: TicketDeps, loop: Loop, payload: Obj): Promise<v
   const hasCommits = Array.isArray(payload.commits) && payload.commits.length > 0
   const after = str(payload.after)
   const realAfter = after !== null && REAL_SHA.test(after) && !/^0+$/.test(after) ? after : null
-  // A push by the App itself (Kai creating his branch) is not the student's Push: no steps, no feed line. Only the head is remembered,
-  // so that the reconcile does not find that commit as "changed" and count it. `sender.type` is "Bot" for an App:
-  // https://docs.github.com/en/webhooks/webhook-events-and-payloads#push (common property `sender`).
-  if (ticket.type === "code_review" && obj(payload.sender).type === "Bot") {
+  // A push by OUR App (Kai creating his branch) is not the student's Push: no steps, no feed line. Only the head is remembered,
+  // so that the reconcile does not find that commit as "changed" and count it. The sender is compared with the bot user of our App
+  // (`sender.id`, `sender.login`; another bot's push counts as a push): https://docs.github.com/en/webhooks/webhook-events-and-payloads#push (common property `sender`).
+  const sender = obj(payload.sender)
+  if (ticket.type === "code_review" && (await isOurApp(deps, { id: int(sender.id), login: str(sender.login) }))) {
     if (realAfter !== null) await deps.store.recordBranchHead(ticket.id, branch, realAfter)
     return
   }

@@ -47,11 +47,11 @@ describe("createKaiGithub: GitHub REST calls", () => {
   })
 
   it("finds the PR of a branch of this repository (any state, as Bot or not) and opens one", async () => {
-    const data = [{ number: 9, state: "closed", merged_at: null, updated_at: "2027-01-11T15:00:00Z", created_at: "2027-01-11T15:00:00Z", title: "t", user: { type: "Bot" }, head: { ref: "kai/cancel-booking", sha: "s", repo: { id: 1 } }, base: { ref: "main", repo: { id: 1 } } }]
+    const data = [{ number: 9, state: "closed", merged_at: null, updated_at: "2027-01-11T15:00:00Z", created_at: "2027-01-11T15:00:00Z", title: "t", user: { id: 5, login: "reactantlab-test[bot]" }, head: { ref: "kai/cancel-booking", sha: "s", repo: { id: 1 } }, base: { ref: "main", repo: { id: 1 } } }]
     const c = client((route) => (route === "GET /repos/{owner}/{repo}/pulls" ? data : { number: 12 }))
     const kai = createKaiGithub(c.get, bot)
     const found = await kai.findPullByHead(repo, "kai/cancel-booking")
-    expect(found).toMatchObject({ number: 9, state: "closed", byApp: true, headRef: "kai/cancel-booking" })
+    expect(found).toMatchObject({ number: 9, state: "closed", author: { id: 5, login: "reactantlab-test[bot]" }, headRef: "kai/cancel-booking" })
     expect(c.request).toHaveBeenCalledWith("GET /repos/{owner}/{repo}/pulls", expect.objectContaining({ head: "org:kai/cancel-booking", state: "all" }))
     expect(await kai.createPull(repo, { title: "T", body: "B", head: "kai/cancel-booking", base: "main" })).toBe(12)
     // a fork PR with the same branch name is not ours

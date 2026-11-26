@@ -21,7 +21,7 @@ export type PullData = {
   merged_at?: string | null
   created_at?: string | null
   updated_at: string
-  user?: { type?: string } | null
+  user?: { id?: number; login?: string } | null
   title: string
   head: { ref: string; sha: string; repo?: { id: number } | null }
   base: { ref: string; repo?: { id: number } | null }
@@ -39,7 +39,7 @@ export const toPull = (p: PullData): PullInfo => ({
   baseRepoId: p.base.repo?.id ?? null,
   createdAt: typeof p.created_at === "string" && Number.isFinite(Date.parse(p.created_at)) ? p.created_at : null,
   updatedAt: p.updated_at,
-  byApp: p.user?.type === "Bot",
+  author: { id: typeof p.user?.id === "number" ? p.user.id : null, login: typeof p.user?.login === "string" ? p.user.login : null },
 })
 
 /**

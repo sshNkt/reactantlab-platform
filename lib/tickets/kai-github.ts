@@ -68,18 +68,19 @@ export function createKaiGithub(getClient: () => Promise<InstallationClient>, ge
   }
   // Routes with `{+ref}` are not in the typed route list of octokit: they go through the untyped signature.
   const untyped = (gh: Client) => gh.request as unknown as (route: string, params: Record<string, unknown>) => Promise<{ data: unknown }>
+  async function getBranchSha(repo: RepoRef, branch: string): Promise<string | null> {
+    const gh = await getGh()
+    try {
+      const { data } = await untyped(gh)("GET /repos/{owner}/{repo}/git/ref/{+ref}", { owner: repo.owner, repo: repo.name, ref: `heads/${branch}` })
+      const sha = (data as { object?: { sha?: unknown } }).object?.sha
+      return typeof sha === "string" ? sha : null
+    } catch (e) {
+      if (statusOf(e) === 404) return null
+      throw e
+    }
+  }
   return {
-    async getBranchSha(repo, branch) {
-      const gh = await getGh()
-      try {
-        const { data } = await untyped(gh)("GET /repos/{owner}/{repo}/git/ref/{+ref}", { owner: repo.owner, repo: repo.name, ref: `heads/${branch}` })
-        const sha = (data as { object?: { sha?: unknown } }).object?.sha
-        return typeof sha === "string" ? sha : null
-      } catch (e) {
-        if (statusOf(e) === 404) return null
-        throw e
-      }
-    },
+    getBranchSha,
     async getCommitTree(repo, commitSha) {
       const gh = await getGh()
       const { data } = await gh.request("GET /repos/{owner}/{repo}/git/commits/{commit_sha}", { owner: repo.owner, repo: repo.name, commit_sha: commitSha })
@@ -120,7 +121,7 @@ export function createKaiGithub(getClient: () => Promise<InstallationClient>, ge
         return "created"
       } catch (e) {
         // "Reference already exists": someone (an earlier attempt, the student) made the branch in between.
-        if (statusOf(e) === 422 && (await this.getBranchSha(repo, branch)) !== null) return "exists"
+        if (statusOf(e) === 422 && (await getBranchSha(repo, branch)) !== null) return "exists"
         throw e
       }
     },

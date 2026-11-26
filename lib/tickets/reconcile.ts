@@ -18,7 +18,7 @@ const BRANCH_PAGES = 3
 /** Branches of one ticket compared with main, at most (names are free after `<prefix>-NNN-`). */
 const BRANCHES_PER_TICKET = 5
 /** Same set of characters as a safe ref in a compare URL: others are skipped. A slash is allowed (`kai/cancel-booking`), not at the ends and not as `..`. */
-const SAFE_BRANCH = /^(?!\/)(?!.*\.\.)(?!.*\/$)[A-Za-z0-9._/-]+$/
+export const SAFE_BRANCH = /^(?!\/)(?!.*\.\.)(?!.*\/$)[A-Za-z0-9._/-]+$/
 
 /** Pages of 100 pull requests read when looking for a PR whose events were lost (newest update first). */
 const RECENT_PULLS_PAGES = 3

@@ -4,7 +4,7 @@ import { GithubRateLimitError } from "@/lib/tickets/errors"
 import { ensureKaiPull, ensureKaiPulls } from "@/lib/tickets/kai-pr"
 import { loadLoop } from "@/lib/tickets/loop"
 import { reconcile } from "@/lib/tickets/reconcile"
-import { BOT_EMAIL, fakeKai, KAI_FILES, MAIN_SHA } from "./stubs/kai"
+import { BOT_AUTHOR, BOT_EMAIL, fakeKai, KAI_FILES, MAIN_SHA } from "./stubs/kai"
 import { evMirrored, ev, openPull, pullPayload, pushPayload, passReport, world } from "./stubs/ticket-world"
 
 const BRANCH = "kai/cancel-booking"
@@ -108,7 +108,7 @@ describe("ensureKaiPull: what already exists", () => {
   it("the branch exists and the PR exists: nothing is created, the PR is linked", async () => {
     const { w, k, deps, loop, ticket } = await opened()
     w.branches.set(BRANCH, 1)
-    w.pulls.set(9, openPull(9, { headRef: BRANCH, title: "SLOT-202: Cancel a booking from its page", byApp: true }))
+    w.pulls.set(9, openPull(9, { headRef: BRANCH, title: "SLOT-202: Cancel a booking from its page", author: BOT_AUTHOR }))
     expect(await ensureKaiPull(deps, loop, ticket)).toBe("existing")
     expect(k.calls).not.toContain("createBlob")
     expect(k.calls).not.toContain("createBranch")
@@ -128,7 +128,7 @@ describe("ensureKaiPull: what already exists", () => {
   it("a closed PR of the branch is reused, not replaced by a second one", async () => {
     const { w, k, deps, loop, ticket } = await opened()
     w.branches.set(BRANCH, 1)
-    w.pulls.set(9, openPull(9, { headRef: BRANCH, state: "closed", byApp: true }))
+    w.pulls.set(9, openPull(9, { headRef: BRANCH, state: "closed", author: BOT_AUTHOR }))
     expect(await ensureKaiPull(deps, loop, ticket)).toBe("closed")
     expect(k.created).toHaveLength(0)
     expect(w.byCode("SLOT-202").pr_number).toBeNull()
@@ -175,6 +175,49 @@ describe("ensureKaiPull: errors", () => {
   })
 })
 
+describe("ensureKaiPull: races", () => {
+  it("a second run finds the ref, then gets 422 on the PR that the first one just opened: one PR, no error", async () => {
+    const { w, k, deps } = await sprint2()
+    w.ticketRuns.get(w.byCode("SLOT-201").id)!.status = "done"
+    await w.store.settleSprint("sr1")
+    const loop = (await loadLoop(deps, (await w.store.getSprintRun("sr1"))!))!
+    w.branches.set(BRANCH, 1)
+    // the PR appears between the lookup and the creation
+    vi.mocked(k.github.createPull).mockImplementationOnce(async () => {
+      w.pulls.set(60, openPull(60, { headRef: BRANCH, title: "SLOT-202: Cancel a booking from its page", author: BOT_AUTHOR }))
+      throw Object.assign(new Error("Validation Failed"), { status: 422 })
+    })
+    expect(await ensureKaiPull(deps, loop, w.byCode("SLOT-202"))).toBe("existing")
+    expect(w.byCode("SLOT-202").pr_number).toBe(60)
+    expect([...w.pulls.values()].filter((p) => p.headRef === BRANCH)).toHaveLength(1)
+  })
+
+  it("a 422 without any PR to be found is an error", async () => {
+    const { w, k, deps } = await sprint2()
+    w.ticketRuns.get(w.byCode("SLOT-201").id)!.status = "done"
+    await w.store.settleSprint("sr1")
+    const loop = (await loadLoop(deps, (await w.store.getSprintRun("sr1"))!))!
+    w.branches.set(BRANCH, 1)
+    vi.mocked(k.github.createPull).mockRejectedValueOnce(Object.assign(new Error("x"), { status: 422 }))
+    await expect(ensureKaiPull(deps, loop, w.byCode("SLOT-202"))).rejects.toMatchObject({ status: 422 })
+  })
+
+  it("Kai's head is recorded before the branch exists, so a scan in between cannot count his commit", async () => {
+    const { w, k, deps } = await sprint2()
+    w.ticketRuns.get(w.byCode("SLOT-201").id)!.status = "done"
+    await w.store.settleSprint("sr1")
+    const loop = (await loadLoop(deps, (await w.store.getSprintRun("sr1"))!))!
+    let recordedWhenCreated: string | undefined
+    const original = k.github.createBranch
+    vi.mocked(k.github.createBranch).mockImplementationOnce(async (...args) => {
+      recordedWhenCreated = w.byCode("SLOT-202").branch_heads[BRANCH]
+      return original(...args)
+    })
+    await ensureKaiPull(deps, loop, w.byCode("SLOT-202"))
+    expect(recordedWhenCreated).toBe("c0".repeat(20))
+  })
+})
+
 describe("push of Kai's branch", () => {
   async function withPr() {
     const s = await sprint2()
@@ -182,10 +225,11 @@ describe("push of Kai's branch", () => {
     return s
   }
   const push = (sender: Record<string, unknown>, after = "d1".repeat(20)) => pushPayload(BRANCH, { sender, after })
+  const ours = { type: "Bot", id: BOT_AUTHOR.id, login: BOT_AUTHOR.login }
 
   it("a push by the App (Kai creating the branch) is not a push: no step, no feed line; the head is remembered", async () => {
     const { w, deps } = await withPr()
-    await ev({ deps }, "push", null, push({ type: "Bot", login: "reactantlab[bot]" }))
+    await ev({ deps }, "push", null, push(ours))
     expect(w.byCode("SLOT-202").pushed_at).toBeNull()
     expect(w.activity.some((a) => a.kind === "branch_pushed")).toBe(false)
     expect(w.byCode("SLOT-202").branch_heads[BRANCH]).toBe("d1".repeat(20))
@@ -200,6 +244,21 @@ describe("push of Kai's branch", () => {
     expect(t.pushed_at).not.toBeNull()
     expect(t.branch_pushed_at).toBe(branchAt)
     expect(w.activity.filter((a) => a.kind === "branch_pushed").map((a) => a.params)).toEqual([{ ticket: "SLOT-202", branch: BRANCH }])
+  })
+
+  it("a push by another bot is a push of the ticket as before (only OUR App is skipped)", async () => {
+    const { w, deps } = await withPr()
+    await ev({ deps }, "push", null, push({ type: "Bot", id: 49699333, login: "dependabot[bot]" }))
+    expect(w.byCode("SLOT-202").pushed_at).not.toBeNull()
+  })
+
+  it("when the bot cannot be determined the push counts as the student's and the failure is logged without details", async () => {
+    const { w, deps } = await withPr()
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    const broken = { ...deps, kai: { ...deps.kai!, bot: async () => { throw Object.assign(new Error("token-xyz"), { status: 502 }) } } }
+    await ev({ deps: broken }, "push", null, push(ours))
+    expect(w.byCode("SLOT-202").pushed_at).not.toBeNull()
+    expect(String(log.mock.calls[0])).toBe("[tickets] kai bot unknown github_http status=502")
   })
 
   it("a push to a branch of a template ticket by a Bot is still a push (only code_review is special)", async () => {

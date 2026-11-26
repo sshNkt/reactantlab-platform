@@ -6,6 +6,8 @@ import { feedEvent } from "@/lib/dashboard/feed"
 import { stepHint } from "@/lib/dashboard/step-hint"
 import { ticketByCustomBranch, ticketCodeOfBranch } from "@/lib/tickets/branch"
 import type { TestsResult } from "@/lib/tickets/types"
+import { BOT_AUTHOR, fakeKai } from "./stubs/kai"
+import { SAFE_BRANCH } from "@/lib/tickets/reconcile"
 import { evMirrored as ev, openPull, pullPayload, world } from "./stubs/ticket-world"
 
 describe("feed: Kai's PR", () => {
@@ -66,22 +68,25 @@ describe("branch recognition by branch_name", () => {
   })
 })
 
-describe("only-open rule ignores PRs opened by the App", () => {
-  it("the student's PR is linked although Kai's PR is open too", async () => {
+describe("only-open rule ignores PRs opened by OUR App, not by other bots", () => {
+  async function open(authorOf4: { id: number; login: string } | undefined) {
     const w = world()
     await w.start()
+    const deps = { ...w.deps, kai: fakeKai(w).deps }
     w.pulls.set(3, openPull(3, { headRef: "my-fix", headSha: "aaa" }))
-    w.pulls.set(4, openPull(4, { headRef: "bot-work", headSha: "bbb", byApp: true }))
-    await ev(w, "pull_request", "opened", pullPayload(3, "my-fix", "aaa", "Fix"))
-    expect(w.byCode("SLOT-101").pr_number).toBe(3)
+    w.pulls.set(4, openPull(4, { headRef: "bot-work", headSha: "bbb", author: authorOf4 }))
+    await ev({ deps, pulls: w.pulls }, "pull_request", "opened", pullPayload(3, "my-fix", "aaa", "Fix"))
+    return w
+  }
+  it("the student's PR is linked although Kai's PR is open too", async () => {
+    expect((await open(BOT_AUTHOR)).byCode("SLOT-101").pr_number).toBe(3)
+  })
+  it("a PR of another bot (Dependabot) still counts: two open PRs, nothing is linked", async () => {
+    expect((await open({ id: 49699333, login: "dependabot[bot]" })).byCode("SLOT-101").pr_number).toBeNull()
   })
   it("two PRs of people still block it", async () => {
-    const w = world()
-    await w.start()
-    w.pulls.set(3, openPull(3, { headRef: "my-fix", headSha: "aaa" }))
-    w.pulls.set(4, openPull(4, { headRef: "other", headSha: "bbb", byApp: false }))
-    await ev(w, "pull_request", "opened", pullPayload(3, "my-fix", "aaa", "Fix"))
-    expect(w.byCode("SLOT-101").pr_number).toBeNull()
+    expect((await open({ id: 7, login: "someone" })).byCode("SLOT-101").pr_number).toBeNull()
+    expect((await open(undefined)).byCode("SLOT-101").pr_number).toBeNull()
   })
 })
 
@@ -111,5 +116,14 @@ describe("RL-14 migration", () => {
     expect(now).toContain("kai_pr_opened")
     for (const k of kinds(previous)) expect(now).toContain(k)
     expect(now).toHaveLength(kinds(previous).length + 1)
+  })
+})
+
+describe("SAFE_BRANCH", () => {
+  it("lets Kai's branch and the template branches through", () => {
+    for (const name of ["kai/cancel-booking", "slot-101-fix", "a.b_c/d-e"]) expect(SAFE_BRANCH.test(name)).toBe(true)
+  })
+  it("rejects '..', '?', '#', '%', spaces and a slash at either end", () => {
+    for (const name of ["a/../b", "a..b", "a?b", "a#b", "a%2Fb", "a b", "/a", "a/", ""]) expect(SAFE_BRANCH.test(name)).toBe(false)
   })
 })

@@ -39,20 +39,31 @@ export async function ensureKaiPull(deps: TicketDeps, loop: Loop, ticket: Ticket
     for (const f of files) entries.push({ path: f.path, sha: await github.createBlob(repo, f.content) })
     const tree = await github.createTree(repo, baseTree, entries)
     const commit = await github.createCommit(repo, { message: kaiPr.commitMessage, tree, parent: main, author })
-    if ((await github.createBranch(repo, branch, commit)) === "created") await deps.store.recordBranchHead(ticket.id, branch, commit)
+    // The head is recorded BEFORE the branch exists (the commit sha is known already): from the moment the branch is there, neither the push
+    // webhook nor the reconcile can take Kai's commit for the student's push. If the branch was made by someone else meanwhile, the record
+    // simply differs from its head and the reconcile treats that as a change, which is right.
+    await deps.store.recordBranchHead(ticket.id, branch, commit)
+    await github.createBranch(repo, branch, commit)
   }
 
   let pull = await github.findPullByHead(repo, branch)
   let outcome: KaiOutcome = "existing"
   if (!pull) {
-    const number = await github.createPull(repo, { title: kaiPr.title(ticket.code), body: kaiPr.body.join("\n"), head: branch, base: DEFAULT_BRANCH })
-    pull = await deps.gh.getPull(repo, number)
-    outcome = "created"
+    try {
+      const number = await github.createPull(repo, { title: kaiPr.title(ticket.code), body: kaiPr.body.join("\n"), head: branch, base: DEFAULT_BRANCH })
+      pull = await deps.gh.getPull(repo, number)
+      outcome = "created"
+    } catch (error) {
+      // 422: a PR of this branch exists (a second run opened it a moment ago): take that one. Anything else, or no PR to be found, is an error.
+      if ((error as { status?: unknown } | null)?.status !== 422) throw error
+      pull = await github.findPullByHead(repo, branch)
+      if (!pull) throw error
+    }
   }
   // A closed PR stays closed (the student closed it; he can reopen it): nothing to link.
   if (!pull || pull.state !== "open") return pull ? "closed" : outcome
   const fresh = { ...loop, tickets: await deps.store.listTicketRuns(loop.run.id) }
-  await linkPullRequest(deps, fresh, { ...pull, byApp: pull.byApp ?? outcome === "created" }, true)
+  await linkPullRequest(deps, fresh, pull, true)
   console.info(`[tickets] kai pr #${pull.number} for ${ticket.code}: ${outcome}`)
   return outcome
 }

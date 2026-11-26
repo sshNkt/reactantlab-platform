@@ -2,6 +2,9 @@ import type { ExpectedRevision } from "./types"
 
 export type RepoRef = { owner: string; name: string }
 
+/** Who opened a PR or sent an event: the GitHub user `id` and `login` (null when GitHub did not say). */
+export type PullAuthor = { id: number | null; login: string | null }
+
 export type PullInfo = {
   number: number
   state: "open" | "closed"
@@ -18,8 +21,8 @@ export type PullInfo = {
   baseRepoId: number | null
   /** `created_at` of the PR (https://docs.github.com/en/rest/pulls/pulls#list-pull-requests); null if GitHub did not return a valid one. Used only by the "only open PR" rule. */
   createdAt: string | null
-  /** The PR was opened by a GitHub App (`user.type` is "Bot", https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request): Kai's PR. */
-  byApp?: boolean
+  /** Author of the PR (`user.id`, `user.login`, https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request). Kai's PR is the one whose author is OUR App's bot user (see ./kai-author.ts); another bot's PR is an ordinary one. */
+  author?: PullAuthor
   /** `updated_at` of the PR: orders snapshots of one PR (https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request). Resolution: one second. */
   updatedAt: string
   /** Set by `withFreshPull` on a snapshot read again after a same-time conflict (see `LinkPrInput.expectedRevision`). Never comes from GitHub. */
