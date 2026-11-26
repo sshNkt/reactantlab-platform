@@ -1,0 +1,47 @@
+import { logError } from "@/lib/tickets/errors"
+import { leaseEnd } from "./clock"
+import { currentTarget, findOwnApprove } from "./target"
+import type { ReviewDeps, ReviewPatch, ReviewRow } from "./types"
+
+const isFinished = (o: ReviewRow["ai_outcome"]): boolean => o === "ok" || o === "reused"
+
+/**
+ * One last try of the approve without a text, before the review is given up. Never throws.
+ * - "done": the row is closed normally (approved, or the target is no longer current: nothing to approve, as in any stale case),
+ *   or the lease was lost (a new grade reset the row): nothing more is done;
+ * - "failed": the lookups or the POST failed.
+ * Same rules as the normal path: only for a current target, own approve adopted first, commit_id = row.head_sha, body null.
+ * The ai_outcome stays as it is (null becomes "error").
+ */
+async function lastApprove(deps: ReviewDeps, row: ReviewRow, token: string): Promise<"done" | "failed"> {
+  try {
+    const ticket = await deps.store.loadTicket(row.ticket_run_id)
+    const target = await currentTarget(deps, row, ticket)
+    if (!target) {
+      // false = a new grade reset the row: nothing is left to close, the same result either way.
+      await deps.store.update(row.id, token, { status: "done" })
+      return "done"
+    }
+    const existing = row.github_review_id ?? (await findOwnApprove(deps, row, target))
+    // The last check of the lease (it is extended too): only the POST follows.
+    if (!(await deps.store.setLeaseUntil(row.id, token, new Date(leaseEnd(deps))))) return "done"
+    const reviewId = existing ?? (await deps.github.approve(target.repo, target.pr, row.head_sha, null))
+    await deps.store.update(row.id, token, { status: "done", github_review_id: reviewId, ...(row.ai_outcome === null ? { ai_outcome: "error" as const } : {}) })
+    return "done"
+  } catch (e) {
+    logError("review last approve failed", e, "reviews")
+    return "failed"
+  }
+}
+
+/**
+ * The review cannot be finished: after one last approve without a text (see lastApprove), the row is closed without an approve.
+ * A text of Ana for the current diff (ok or reused) is kept; otherwise outcome "error" and no text.
+ * The loud line is written only after the guarded write succeeded (a row that a new grade reset is not touched and not logged).
+ * Only the id is logged.
+ */
+export async function giveUp(deps: ReviewDeps, row: ReviewRow, token: string): Promise<void> {
+  if ((await lastApprove(deps, row, token)) === "done") return
+  const patch: ReviewPatch = isFinished(row.ai_outcome) ? { status: "done" } : { status: "done", ai_outcome: "error", comment: null, rubric_scores: {} }
+  if (await deps.store.update(row.id, token, patch)) console.error(`[reviews] gave_up review=${row.id}`)
+}

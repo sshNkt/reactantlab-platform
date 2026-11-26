@@ -5,7 +5,7 @@ import { createReviewGithub } from "@/lib/reviews/github"
 import { createReviewHooks } from "@/lib/reviews/on-grade"
 import { retryAfter, runReview } from "@/lib/reviews/worker"
 import type { TicketRun } from "@/lib/tickets/types"
-import { BOT_ID, fakeReviewDeps, HEAD, HEAD2, memoryReviewStore, seedPending, testsResult } from "./stubs/review-world"
+import { BOT_ID, fakeReviewDeps, DIFF, hashOf, HEAD, HEAD2, memoryReviewStore, seedPending, testsResult } from "./stubs/review-world"
 
 afterEach(() => vi.restoreAllMocks())
 const quiet = () => {
@@ -87,22 +87,152 @@ describe("failed claims: pause and giving up", () => {
       m.clock.now = start + CLAIM_BACKOFF_MINUTES[n - 1] * 60_000 + 1000
     }
     const err = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    f.deps.github.approve = async () => {
+      throw new Error("github down")
+    }
     await runReview(id, f.deps)
-    expect(m.rows.get(id)).toMatchObject({ attempts: 6, status: "done", ai_outcome: "error", comment: null })
+    expect(m.rows.get(id)).toMatchObject({ attempts: 6, status: "done", ai_outcome: "error", comment: null, github_review_id: null })
     expect(err).toHaveBeenCalledWith(`[reviews] gave_up review=${id}`)
+  })
+
+  it("at the 6th failed claim one last approve without a text is tried first; if it works the row is done normally, no gave_up", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    const m = memoryReviewStore()
+    const id = await seedPending(m, { attempts: MAX_CLAIMS - 1 })
+    const f = fakeReviewDeps(m)
+    f.deps.github.getDiff = async () => {
+      throw new Error("boom")
+    }
+    await runReview(id, f.deps)
+    expect(f.calls.approve).toEqual([{ commitId: HEAD, body: null }])
+    expect(m.rows.get(id)).toMatchObject({ status: "done", github_review_id: 4242, ai_outcome: "error" })
+    expect(err).not.toHaveBeenCalledWith(expect.stringContaining("gave_up"))
+  })
+
+  describe("the 6th claim after Ana's text was stored (reused from an earlier push) and the approve failed", () => {
+    async function sixth(secondApproveWorks: boolean) {
+      const err = vi.spyOn(console, "error").mockImplementation(() => undefined)
+      const m = memoryReviewStore()
+      const earlier = await m.store.upsertForGrade({ userId: "u1", ticketRunId: "t1", headSha: HEAD2, gradeRunId: 800, gradeRunAttempt: 1, verdict: "approve", blockReason: null, status: "done" })
+      Object.assign(m.rows.get(earlier.id)!, { ai_outcome: "ok", comment: "Earlier text", diff_hash: hashOf(DIFF), rubric_scores: { v: 1, summary: "Earlier." } })
+      const id = await seedPending(m, { attempts: MAX_CLAIMS - 1 })
+      const f = fakeReviewDeps(m)
+      let n = 0
+      const approve = f.deps.github.approve
+      f.deps.github.approve = async (...a) => {
+        if (++n === 1 || !secondApproveWorks) throw new Error("github down")
+        return approve(...a)
+      }
+      await runReview(id, f.deps)
+      return { m, id, err }
+    }
+
+    it("the last approve works: done, the outcome ok and the text are kept, the review id is stored", async () => {
+      const { m, id, err } = await sixth(true)
+      expect(m.rows.get(id)).toMatchObject({ status: "done", ai_outcome: "reused", comment: "Earlier text", rubric_scores: { summary: "Earlier." }, github_review_id: 4242 })
+      expect(err).not.toHaveBeenCalledWith(expect.stringContaining("gave_up"))
+    })
+
+    it("the last approve fails too: done, the outcome ok and the text are kept, gave_up is logged", async () => {
+      const { m, id, err } = await sixth(false)
+      expect(m.rows.get(id)).toMatchObject({ status: "done", ai_outcome: "reused", comment: "Earlier text", rubric_scores: { summary: "Earlier." }, github_review_id: null })
+      expect(err).toHaveBeenCalledWith(`[reviews] gave_up review=${id}`)
+    })
+  })
+
+  it("giveUp is not repeated when it throws on a claim above MAX_CLAIMS", async () => {
+    quiet()
+    const m = memoryReviewStore()
+    const id = await seedPending(m, { attempts: MAX_CLAIMS })
+    const f = fakeReviewDeps(m)
+    f.deps.github.approve = async () => {
+      throw new Error("down")
+    }
+    const update = vi.spyOn(m.store, "update").mockRejectedValue(new Error("db"))
+    await runReview(id, f.deps)
+    expect(update).toHaveBeenCalledTimes(1)
     expect(f.calls.approve).toEqual([])
   })
 
-  it("a claim number above MAX_CLAIMS gives up at once, keeping a finished text of Ana", async () => {
+  it("the last approve adopts our own approve first", async () => {
+    quiet()
+    const m = memoryReviewStore()
+    const id = await seedPending(m, { attempts: MAX_CLAIMS })
+    const f = fakeReviewDeps(m, { reviews: [{ id: 77, state: "APPROVED", commitId: HEAD, authorId: BOT_ID }] })
+    await runReview(id, f.deps)
+    expect(f.calls.approve).toEqual([])
+    expect(m.rows.get(id)).toMatchObject({ status: "done", github_review_id: 77 })
+  })
+
+  it("a stale target at the limit: done without an approve and without gave_up", async () => {
     const err = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    const m = memoryReviewStore()
+    const id = await seedPending(m, { attempts: MAX_CLAIMS }, { headSha: HEAD2 })
+    const f = fakeReviewDeps(m)
+    await runReview(id, f.deps)
+    expect(f.calls.approve).toEqual([])
+    expect(m.rows.get(id)).toMatchObject({ status: "done" })
+    expect(err).not.toHaveBeenCalled()
+  })
+
+  it("giveUp on a row that a new grade reset changes nothing and logs nothing", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    const m = memoryReviewStore()
+    const id = await seedPending(m, { attempts: MAX_CLAIMS - 1 })
+    const f = fakeReviewDeps(m)
+    f.deps.github.getDiff = async () => {
+      throw new Error("boom")
+    }
+    f.deps.github.approve = async () => {
+      // a newer grade arrives meanwhile: the row is reset (lease cleared, attempts 0)
+      await m.store.upsertForGrade({ userId: "u1", ticketRunId: "t1", headSha: HEAD, gradeRunId: 901, gradeRunAttempt: 1, verdict: "approve", blockReason: null, status: "pending" })
+      throw new Error("github down")
+    }
+    await runReview(id, f.deps)
+    expect(m.rows.get(id)).toMatchObject({ status: "pending", attempts: 0, grade_run_id: 901, ai_outcome: null, lease_token: null })
+    expect(err).not.toHaveBeenCalledWith(expect.stringContaining("gave_up"))
+  })
+
+  it("the write of the AI decision extends the lease", async () => {
+    const m = memoryReviewStore()
+    const id = await seedPending(m)
+    const f = fakeReviewDeps(m)
+    f.deps.callAi = async () => {
+      m.clock.now += 120_000
+      return { kind: "ok", text: "Nice.", callId: "c1", provider: "anthropic" }
+    }
+    let leaseAtApprove = ""
+    const approve = f.deps.github.approve
+    f.deps.github.approve = async (...a) => {
+      leaseAtApprove = m.rows.get(id)!.lease_until!
+      return approve(...a)
+    }
+    await runReview(id, f.deps)
+    expect(Date.parse(leaseAtApprove)).toBe(m.clock.now + 180_000)
+  })
+
+  it("a claim number above MAX_CLAIMS goes straight to the last approve, keeping a finished text of Ana; no AI, no diff", async () => {
     const m = memoryReviewStore()
     const id = await seedPending(m, { attempts: MAX_CLAIMS, ai_outcome: "ok", comment: "kept" })
     const f = fakeReviewDeps(m)
     await runReview(id, f.deps)
-    expect(m.rows.get(id)).toMatchObject({ status: "done", ai_outcome: "ok", comment: "kept" })
+    expect(m.rows.get(id)).toMatchObject({ status: "done", ai_outcome: "ok", comment: "kept", github_review_id: 4242 })
+    expect(f.calls.approve).toEqual([{ commitId: HEAD, body: null }])
+    expect(f.calls.getDiff).toBe(0)
+    expect(f.ai).not.toHaveBeenCalled()
+  })
+
+  it("a claim above MAX_CLAIMS with a failing approve is given up, the text of Ana kept", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    const m = memoryReviewStore()
+    const id = await seedPending(m, { attempts: MAX_CLAIMS, ai_outcome: "ok", comment: "kept" })
+    const f = fakeReviewDeps(m)
+    f.deps.github.approve = async () => {
+      throw new Error("down")
+    }
+    await runReview(id, f.deps)
+    expect(m.rows.get(id)).toMatchObject({ status: "done", ai_outcome: "ok", comment: "kept", github_review_id: null })
     expect(err).toHaveBeenCalledWith(`[reviews] gave_up review=${id}`)
-    expect(f.calls.getPull).toBe(0)
-    expect(f.calls.approve).toEqual([])
   })
 })
 

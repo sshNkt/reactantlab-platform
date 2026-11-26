@@ -34,8 +34,8 @@ export type ReviewRow = {
   updated_at: string
 }
 
-/** What a worker may write (never the grade pair, verdict or block_reason: only a new grade changes those). */
-export type ReviewPatch = Partial<Pick<ReviewRow, "status" | "ai_outcome" | "diff_hash" | "reused_from" | "comment" | "rubric_scores" | "github_review_id" | "ai_call_id">>
+/** What a worker may write (never the grade pair, verdict or block_reason: only a new grade changes those). `lease_until` extends the lease together with a write. */
+export type ReviewPatch = Partial<Pick<ReviewRow, "status" | "ai_outcome" | "diff_hash" | "reused_from" | "comment" | "rubric_scores" | "github_review_id" | "ai_call_id" | "lease_until">>
 
 export type UpsertReviewInput = {
   userId: string
