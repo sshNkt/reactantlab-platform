@@ -83,7 +83,7 @@ export function TicketScreen({ ticket, opensAfter, repo, ticketPrefix, chat }: P
         <aside className="flex w-full flex-col gap-4 lg:sticky lg:top-20 lg:w-80 lg:shrink-0 lg:self-start">
           {ticket.aiTip ? <AiTip text={ticket.aiTip} repoUrl={repoUrl} /> : null}
           <Commands commands={commands} codespaceHref={repoUrl} />
-          {chat ? <KaiChat ticketRunId={ticket.id} initial={chat} /> : null}
+          {chat ? <KaiChat ticketRunId={ticket.id} initial={chat} closed={ticket.status === "done"} /> : null}
         </aside>
       )}
     </div>

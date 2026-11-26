@@ -423,6 +423,8 @@ export const dashboardCopy = {
     chatLimit: "Kai is busy. Try the spec or the tests.",
     // RL-10, approved by the owner 2026-11-26 (ТЗ дашборд, «Тикет»).
     chatEmpty: "Stuck on the spec, a test or an error? Ask Kai.",
+    // RL-09 step 0, approved by the owner 2026-11-26 (ТЗ дашборд, «Тикет»): a Done ticket's chat is read-only.
+    chatClosed: "This ticket is done. Ask Kai on your current ticket.",
     chatError: "Kai couldn't answer just now. Try again in a minute.",
     twoRedRuns: "Two red runs in a row — happens to everyone. Want to go through the failing test together? Ask me here.",
     reviewLimit: "Ana has reviewed this ticket 5 times. Get the tests green — the bot will approve on passing tests.",

@@ -27,7 +27,7 @@ export default async function TicketPage({ searchParams }: Props) {
   }
   const index = view.tickets.indexOf(ticket)
   const opensAfter = ticket.status === "locked" ? (view.tickets[index - 1]?.code ?? null) : null
-  // Without an AI key the chat block is hidden entirely. A locked ticket has no chat.
+  // Without an AI key the chat block is hidden entirely. A locked ticket has no chat; a Done one keeps its history, read-only.
   const chat = chatEnabled() && ticket.status !== "locked" ? await loadChat(ticket.id) : undefined
   return <TicketScreen ticket={ticket} opensAfter={opensAfter} repo={view.run.repo} ticketPrefix={view.run.ticket_prefix} chat={chat} />
 }

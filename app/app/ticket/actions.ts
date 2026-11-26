@@ -30,7 +30,7 @@ export async function sendKaiMessageAction(ticketRunId: string, text: string): P
       case "budget":
         return result
       default:
-        // invalid, forbidden, disabled, error: the student sees the same line.
+        // invalid, forbidden, closed (Done ticket), disabled, error: the student sees the same line.
         return { status: "error" }
     }
   } catch (error) {
