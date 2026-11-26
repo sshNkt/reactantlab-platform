@@ -1,0 +1,205 @@
+import "server-only"
+import {
+  BUDGET_WARN_RATIO,
+  CALL_TIMEOUT_MS,
+  CHARS_PER_TOKEN_ESTIMATE,
+  GLOBAL_MONTHLY_BUDGET_USD,
+  MAX_INPUT_TOKENS,
+  MAX_OUTPUT_TOKENS,
+  PURPOSE_MODELS,
+  STALE_RESERVATION_MINUTES,
+  TICKET_LIMITS,
+  USER_MONTHLY_BUDGET_USD,
+  type AiPurpose,
+} from "./config"
+import { selectAiClient } from "./client"
+import { computeCostUsd, estimateCostUsd, type ModelId } from "./pricing"
+import { createSupabaseAiStore, type AiStore } from "./store"
+import { AiClientError, type AiClient, type AiMessage, type AiResponse } from "./types"
+import { errorCode } from "@/lib/tickets/errors"
+
+export interface CallAiParams {
+  purpose: AiPurpose
+  userId: string
+  sprintRunId: string | null
+  ticketRunId: string
+  cacheablePrefix: string
+  system: string
+  messages: AiMessage[]
+  /** RL-09 hook: a reason to skip the call (deterministic block_reason, unchanged diff). No reservation, no request. */
+  skipReason?: string
+}
+
+export type CallAiResult =
+  /** `provider` is "stub" when AI is not configured: that text is not a real review or answer. */
+  | { kind: "ok"; text: string; callId: string; provider: string }
+  | { kind: "limit"; reason: "review_limit" | "chat_limit" }
+  | { kind: "budget"; scope: "global" | "user" }
+  | { kind: "disabled" }
+  | { kind: "skipped"; reason: string }
+  | { kind: "too_large" }
+  | { kind: "error"; code: string }
+
+export interface AiDeps {
+  client: AiClient
+  store: AiStore
+  log: { warn(line: string): void; error(line: string): void }
+  /** Milliseconds, for latency. */
+  now: () => number
+}
+
+const defaultDeps = (): AiDeps => ({ client: selectAiClient(), store: createSupabaseAiStore(), log: console, now: Date.now })
+
+const estimateInputTokens = (p: CallAiParams): number => {
+  const chars = p.cacheablePrefix.length + p.system.length + p.messages.reduce((n, m) => n + m.content.length, 0)
+  return Math.ceil(chars / CHARS_PER_TOKEN_ESTIMATE)
+}
+
+/** Error code safe to log: a fixed label, never provider or driver text. */
+const codeOf = (e: unknown): string => (e instanceof AiClientError ? e.code : errorCode(e).code)
+
+/** The SDK's own timeout (timeoutMs) fires first; this outer deadline is a safeguard for clients that ignore it, and aborts the request. */
+const OUTER_TIMEOUT_GRACE_MS = 2000
+
+function withTimeout<T>(work: (signal: AbortSignal) => Promise<T>, ms: number): Promise<T> {
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort()
+      reject(new AiClientError("timeout"))
+    }, ms + OUTER_TIMEOUT_GRACE_MS)
+  })
+  return Promise.race([work(controller.signal), timeout]).finally(() => clearTimeout(timer))
+}
+
+/** `end_turn` with some text is the only complete answer. Anything else is an error code (the usage is still billed and journaled). */
+function incompleteCode(res: AiResponse): string | null {
+  if (res.stopReason !== "end_turn") {
+    const why = res.stopReason === "model_context_window_exceeded" ? "context_exceeded" : res.stopReason
+    return why === "max_tokens" || why === "refusal" || why === "context_exceeded" ? why : `stop_${String(why).replace(/[^a-z_]/g, "")}`
+  }
+  return res.text.trim() === "" ? "empty" : null
+}
+
+/** Logs once if this call took the month's global spend across the warning threshold. Numbers only. */
+function warnIfThreshold(deps: AiDeps, before: number, costUsd: number): void {
+  const threshold = GLOBAL_MONTHLY_BUDGET_USD * BUDGET_WARN_RATIO
+  if (before < threshold && before + costUsd >= threshold) {
+    deps.log.warn(
+      `[ai] budget warning spend_usd=${(before + costUsd).toFixed(4)} limit_usd=${GLOBAL_MONTHLY_BUDGET_USD} threshold=${BUDGET_WARN_RATIO}`,
+    )
+  }
+}
+
+async function settle(
+  deps: AiDeps,
+  id: string,
+  model: ModelId,
+  before: number,
+  startedAt: number,
+  outcome: { ok: true; res: AiResponse } | { ok: false; code: string; res?: AiResponse },
+): Promise<void> {
+  const latencyMs = Math.max(0, Math.round(deps.now() - startedAt))
+  const usage = outcome.res?.usage ?? null
+  // The stub is free; its usage is fictional.
+  const costUsd = usage && deps.client.provider !== "stub" ? computeCostUsd(model, usage) : 0
+  await deps.store.finish({
+    id,
+    status: outcome.ok ? "ok" : "error",
+    inputTokens: usage?.input ?? null,
+    cacheReadTokens: usage?.cacheRead ?? null,
+    cacheWriteTokens: usage?.cacheWrite ?? null,
+    outputTokens: usage?.output ?? null,
+    costUsd,
+    latencyMs,
+    errorCode: outcome.ok ? null : outcome.code,
+  })
+  warnIfThreshold(deps, before, costUsd)
+}
+
+async function reserveOrDeny(p: CallAiParams, model: ModelId, deps: AiDeps): Promise<CallAiResult | { id: string; before: number }> {
+  if (p.purpose !== "review" && p.purpose !== "chat") return { kind: "disabled" }
+  const r = await deps.store.reserve({
+    userId: p.userId,
+    sprintRunId: p.sprintRunId,
+    ticketRunId: p.ticketRunId,
+    purpose: p.purpose,
+    provider: deps.client.provider,
+    model,
+    // The stub is free; the per-ticket limit still applies to it.
+    estimatedCostUsd: deps.client.provider === "stub" ? 0 : estimateCostUsd(model, estimateInputTokens(p), MAX_OUTPUT_TOKENS[p.purpose]),
+    globalBudgetUsd: GLOBAL_MONTHLY_BUDGET_USD,
+    userBudgetUsd: USER_MONTHLY_BUDGET_USD,
+    ticketLimit: TICKET_LIMITS[p.purpose],
+    staleMinutes: STALE_RESERVATION_MINUTES,
+  })
+  if (r.status === "reserved") return { id: r.id, before: r.monthSpendUsd }
+  if (r.reason === "ticket_limit") return { kind: "limit", reason: p.purpose === "review" ? "review_limit" : "chat_limit" }
+  return { kind: "budget", scope: r.reason === "user_budget" ? "user" : "global" }
+}
+
+async function run(p: CallAiParams, model: ModelId, deps: AiDeps): Promise<CallAiResult> {
+  const reserved = await reserveOrDeny(p, model, deps)
+  if (!("id" in reserved)) return reserved
+  const startedAt = deps.now()
+  const timeoutMs = CALL_TIMEOUT_MS[p.purpose]
+  try {
+    const res = await withTimeout(
+      (signal) =>
+        deps.client.complete({
+          model,
+          cacheablePrefix: p.cacheablePrefix,
+          system: p.system,
+          messages: p.messages,
+          maxOutputTokens: MAX_OUTPUT_TOKENS[p.purpose],
+          timeoutMs,
+          signal,
+        }),
+      timeoutMs,
+    )
+    const incomplete = incompleteCode(res)
+    if (incomplete !== null) {
+      await settleLogged(deps, reserved, model, startedAt, { ok: false, code: incomplete, res })
+      return { kind: "error", code: incomplete }
+    }
+    await settleLogged(deps, reserved, model, startedAt, { ok: true, res })
+    return { kind: "ok", text: res.text, callId: reserved.id, provider: deps.client.provider }
+  } catch (e) {
+    const code = codeOf(e)
+    await settleLogged(deps, reserved, model, startedAt, { ok: false, code })
+    return { kind: "error", code }
+  }
+}
+
+/** A failed journal write must not turn a delivered answer into an error or throw; the reservation keeps counting toward the budget at its estimate (no expiry); age only frees the per-ticket count. */
+async function settleLogged(
+  deps: AiDeps,
+  reserved: { id: string; before: number },
+  model: ModelId,
+  startedAt: number,
+  outcome: Parameters<typeof settle>[5],
+): Promise<void> {
+  try {
+    await settle(deps, reserved.id, model, reserved.before, startedAt, outcome)
+  } catch (e) {
+    deps.log.error(`[ai] finish_ai_call failed code=${codeOf(e)}`)
+  }
+}
+
+/** Never throws. Order: disabled, skipped, input size, reservation (limits and budget), request, journal. */
+export async function callAi(params: CallAiParams, deps?: AiDeps): Promise<CallAiResult> {
+  const model = PURPOSE_MODELS[params.purpose]
+  if (model === null) return { kind: "disabled" }
+  if (params.skipReason !== undefined) return { kind: "skipped", reason: params.skipReason }
+  if (estimateInputTokens(params) > MAX_INPUT_TOKENS[model]) return { kind: "too_large" }
+  let resolved: AiDeps | undefined
+  try {
+    resolved = deps ?? defaultDeps()
+    return await run(params, model, resolved)
+  } catch (e) {
+    // Reached when deps could not be built or the reservation failed: nothing was sent to the provider.
+    ;(resolved?.log ?? console).error(`[ai] call failed code=${codeOf(e)}`)
+    return { kind: "error", code: codeOf(e) }
+  }
+}
