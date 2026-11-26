@@ -1,0 +1,9 @@
+# gitleaks config (v8.x). Docs: https://github.com/gitleaks/gitleaks#configuration
+title = "ReactantLab gitleaks config"
+
+[extend]
+useDefault = true
+
+# No exceptions at the moment. If one is ever needed, add it only pointwise
+# ([[allowlists]] with condition = "AND": exact file path AND exact value)
+# and explain in a comment why it is not a real secret. Never allowlist whole directories.

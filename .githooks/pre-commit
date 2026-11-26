@@ -1,0 +1,14 @@
+#!/bin/sh
+# Pre-commit: scan staged changes for secrets with gitleaks.
+# Enable once per clone: git config core.hooksPath .githooks
+# Commit is blocked if gitleaks is missing or finds anything.
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo "gitleaks not installed: brew install gitleaks" >&2
+  exit 1
+fi
+
+root=$(git rev-parse --show-toplevel) || exit 1
+cd "$root" || exit 1
+
+exec gitleaks git --pre-commit --staged --redact --config .gitleaks.toml
