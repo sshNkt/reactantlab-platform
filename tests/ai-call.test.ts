@@ -1,0 +1,225 @@
+import { describe, expect, it, vi } from "vitest"
+import { callAi, type AiDeps, type CallAiParams } from "@/lib/ai/call-ai"
+import { reviewAction } from "@/lib/ai/review-outcome"
+import { DbError } from "@/lib/tickets/errors"
+import type { AiStore, FinishInput, ReserveInput, ReserveResult } from "@/lib/ai/store"
+import { AiClientError, type AiClient, type AiRequest } from "@/lib/ai/types"
+
+const KEY = "sk-ant-secret-key"
+
+const params = (over: Partial<CallAiParams> = {}): CallAiParams => ({
+  purpose: "review",
+  userId: "u1",
+  sprintRunId: "s1",
+  ticketRunId: "t1",
+  cacheablePrefix: "prefix",
+  system: "system",
+  messages: [{ role: "user", content: "diff" }],
+  ...over,
+})
+
+function setup(opts: { reserve?: ReserveResult | Error; client?: Partial<AiClient>; provider?: string } = {}) {
+  const reserves: ReserveInput[] = []
+  const finishes: FinishInput[] = []
+  const requests: AiRequest[] = []
+  const store: AiStore = {
+    async reserve(i) {
+      reserves.push(i)
+      if (opts.reserve instanceof Error) throw opts.reserve
+      return opts.reserve ?? { status: "reserved", id: "c1", monthSpendUsd: 1 }
+    },
+    async finish(i) {
+      finishes.push(i)
+    },
+    async monthSpend() {
+      return 0
+    },
+  }
+  const client: AiClient = {
+    provider: opts.provider ?? "anthropic",
+    async complete(req) {
+      requests.push(req)
+      return { text: "hello", usage: { input: 1000, cacheRead: 2000, cacheWrite: 0, output: 500 }, stopReason: "end_turn" }
+    },
+    ...opts.client,
+  }
+  const log = { warn: vi.fn(), error: vi.fn() }
+  let t = 0
+  const deps: AiDeps = { client, store, log, now: () => (t += 100) }
+  return { deps, reserves, finishes, requests, log }
+}
+
+describe("callAi ok path", () => {
+  it("reserves, calls, and finishes with the actual usage and cost", async () => {
+    const s = setup()
+    const r = await callAi(params(), s.deps)
+    expect(r).toEqual({ kind: "ok", text: "hello", callId: "c1", provider: "anthropic" })
+    expect(s.reserves[0]).toMatchObject({ purpose: "review", model: "claude-sonnet-5-5", ticketLimit: 5, userId: "u1" })
+    expect(s.requests[0]).toMatchObject({ model: "claude-sonnet-5-5", cacheablePrefix: "prefix" })
+    expect(s.finishes[0]).toMatchObject({ id: "c1", status: "ok", inputTokens: 1000, cacheReadTokens: 2000, outputTokens: 500, latencyMs: 100, errorCode: null })
+    expect(s.finishes[0].costUsd).toBeCloseTo((1000 * 2 + 2000 * 0.1 + 500 * 10) / 1e6, 9)
+  })
+  it("uses Haiku and the chat limit for chat", async () => {
+    const s = setup()
+    await callAi(params({ purpose: "chat" }), s.deps)
+    expect(s.reserves[0]).toMatchObject({ model: "claude-haiku-5-5", ticketLimit: 15 })
+  })
+  it("records a zero cost for the stub", async () => {
+    const s = setup({ provider: "stub" })
+    await callAi(params(), s.deps)
+    expect(s.finishes[0].costUsd).toBe(0)
+    expect(s.reserves[0].provider).toBe("stub")
+  })
+})
+
+describe("callAi refusals without a request", () => {
+  it.each([
+    ["review", "ticket_limit", { kind: "limit", reason: "review_limit" }],
+    ["chat", "ticket_limit", { kind: "limit", reason: "chat_limit" }],
+    ["review", "global_budget", { kind: "budget", scope: "global" }],
+    ["chat", "user_budget", { kind: "budget", scope: "user" }],
+  ] as const)("%s denied by %s", async (purpose, reason, expected) => {
+    const s = setup({ reserve: { status: "denied", reason, monthSpendUsd: 10 } })
+    expect(await callAi(params({ purpose }), s.deps)).toEqual(expected)
+    expect(s.requests).toHaveLength(0)
+    expect(s.finishes).toHaveLength(0)
+  })
+  it.each(["standup", "memory", "retro"] as const)("%s is disabled", async (purpose) => {
+    const s = setup()
+    expect(await callAi(params({ purpose }), s.deps)).toEqual({ kind: "disabled" })
+    expect(s.reserves).toHaveLength(0)
+  })
+  it("skips with the given reason, no reservation", async () => {
+    const s = setup()
+    expect(await callAi(params({ skipReason: "tests_failed" }), s.deps)).toEqual({ kind: "skipped", reason: "tests_failed" })
+    expect(s.reserves).toHaveLength(0)
+    expect(s.requests).toHaveLength(0)
+  })
+  it("refuses a Haiku input above the cap before reserving", async () => {
+    const s = setup()
+    const big = "x".repeat(90_000 * 3 + 3)
+    expect(await callAi(params({ purpose: "chat", messages: [{ role: "user", content: big }] }), s.deps)).toEqual({ kind: "too_large" })
+    expect(s.reserves).toHaveLength(0)
+  })
+})
+
+describe("callAi failures never throw", () => {
+  it("client error: finish with status error and the code", async () => {
+    const s = setup({ client: { complete: async () => { throw new AiClientError("http_529") } } })
+    expect(await callAi(params(), s.deps)).toEqual({ kind: "error", code: "http_529" })
+    expect(s.finishes[0]).toMatchObject({ status: "error", errorCode: "http_529", costUsd: 0, inputTokens: null })
+  })
+  it("timeout: error with code timeout", async () => {
+    vi.useFakeTimers()
+    try {
+      const s = setup({ client: { complete: () => new Promise(() => {}) } })
+      const p = callAi(params({ purpose: "chat" }), s.deps)
+      await vi.advanceTimersByTimeAsync(33_000)
+      expect(await p).toEqual({ kind: "error", code: "timeout" })
+      expect(s.finishes[0]).toMatchObject({ status: "error", errorCode: "timeout" })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+  it("unknown client error is labelled without its text", async () => {
+    const s = setup({ client: { complete: async () => { throw new Error(`boom ${KEY}`) } } })
+    const r = await callAi(params(), s.deps)
+    expect(r).toEqual({ kind: "error", code: "unknown" })
+    expect(JSON.stringify(s.finishes)).not.toContain(KEY)
+  })
+  it("store failure on reserve: error, no request, no driver text in the log", async () => {
+    const s = setup({ reserve: new DbError("reserve_ai_call", "password authentication failed") })
+    expect(await callAi(params(), s.deps)).toEqual({ kind: "error", code: "db_error" })
+    expect(s.requests).toHaveLength(0)
+    expect(s.log.error.mock.calls.flat().join(" ")).not.toContain("password")
+    expect(s.log.error).toHaveBeenCalledWith("[ai] call failed code=db_error")
+  })
+  it("store failure on finish: the delivered answer is kept, logged by code only", async () => {
+    const s = setup()
+    s.deps.store.finish = async () => { throw new DbError("finish_ai_call", "secret driver text") }
+    expect(await callAi(params(), s.deps)).toMatchObject({ kind: "ok" })
+    expect(s.log.error).toHaveBeenCalledWith("[ai] finish_ai_call failed code=db_error")
+  })
+})
+
+describe("incomplete answers", () => {
+  const answer = (text: string, stopReason: string | null) => ({
+    complete: async () => ({ text, usage: { input: 1000, cacheRead: 0, cacheWrite: 0, output: 4000 }, stopReason }),
+  })
+  it.each([
+    ["max_tokens", "partial", "max_tokens"],
+    ["refusal", "", "refusal"],
+    ["model_context_window_exceeded", "x", "context_exceeded"],
+    ["tool_use", "x", "stop_tool_use"],
+    ["end_turn", "  ", "empty"],
+  ])("stop %s gives error %s and the journal keeps usage and cost", async (stop, text, code) => {
+    const s = setup({ client: answer(text, stop) })
+    expect(await callAi(params(), s.deps)).toEqual({ kind: "error", code })
+    expect(s.finishes[0]).toMatchObject({ status: "error", errorCode: code, inputTokens: 1000, outputTokens: 4000 })
+    expect(s.finishes[0].costUsd).toBeCloseTo((1000 * 2 + 4000 * 10) / 1e6, 9)
+  })
+})
+
+describe("stub", () => {
+  it("is marked, costs nothing to reserve, and is never Ana's review", async () => {
+    const s = setup({ provider: "stub" })
+    const r = await callAi(params(), s.deps)
+    expect(r).toMatchObject({ kind: "ok", provider: "stub" })
+    expect(s.reserves[0].estimatedCostUsd).toBe(0)
+    expect(s.reserves[0].ticketLimit).toBe(5)
+    expect(reviewAction(r)).toEqual({ action: "approve_on_green_tests" })
+  })
+})
+
+describe("outer timeout", () => {
+  it("fires after the SDK timeout plus grace and aborts the request", async () => {
+    vi.useFakeTimers()
+    try {
+      let signal: AbortSignal | undefined
+      const s = setup({ client: { complete: (req) => { signal = req.signal; return new Promise(() => {}) } } })
+      const p = callAi(params({ purpose: "chat" }), s.deps)
+      await vi.advanceTimersByTimeAsync(31_000)
+      expect(signal?.aborted).toBe(false)
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(signal?.aborted).toBe(true)
+      expect(await p).toEqual({ kind: "error", code: "timeout" })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe("80% warning", () => {
+  it("logs once when the call crosses the threshold, numbers only", async () => {
+    const s = setup({ reserve: { status: "reserved", id: "c1", monthSpendUsd: 39.999 } })
+    await callAi(params(), s.deps)
+    expect(s.log.warn).toHaveBeenCalledTimes(1)
+    const line = String(s.log.warn.mock.calls[0][0])
+    expect(line).toMatch(/spend_usd=40\.\d+ limit_usd=50 threshold=0\.8/)
+    expect(line).not.toContain(KEY)
+  })
+  it("stays quiet below the threshold and when already above it", async () => {
+    const low = setup({ reserve: { status: "reserved", id: "c1", monthSpendUsd: 5 } })
+    await callAi(params(), low.deps)
+    const high = setup({ reserve: { status: "reserved", id: "c1", monthSpendUsd: 45 } })
+    await callAi(params(), high.deps)
+    expect(low.log.warn).not.toHaveBeenCalled()
+    expect(high.log.warn).not.toHaveBeenCalled()
+  })
+})
+
+describe("reviewAction", () => {
+  it("comments on ok, templates on skipped, approves on green tests otherwise", () => {
+    expect(reviewAction({ kind: "ok", text: "t", callId: "c", provider: "anthropic" })).toEqual({ action: "ana_comment", text: "t" })
+    expect(reviewAction({ kind: "skipped", reason: "tests_failed" })).toEqual({ action: "use_template", reason: "tests_failed" })
+    for (const r of [
+      { kind: "limit", reason: "review_limit" },
+      { kind: "budget", scope: "global" },
+      { kind: "error", code: "timeout" },
+      { kind: "disabled" },
+      { kind: "too_large" },
+    ] as const) {
+      expect(reviewAction(r)).toEqual({ action: "approve_on_green_tests" })
+    }
+  })
+})

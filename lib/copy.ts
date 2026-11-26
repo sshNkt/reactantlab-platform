@@ -419,6 +419,8 @@ export const dashboardCopy = {
     close: "Close",
     chatPlaceholder: "Ask Kai about this ticket",
     chatLimit: "Kai is busy. Try the spec or the tests.",
+    reviewLimit: "Ana has reviewed this ticket 5 times. Get the tests green — the bot will approve on passing tests.",
+    aiOffline: "The AI team is offline for now. Tests and merges still work.",
     messagesLeft: "messages left",
     testSummary: (passed: number, total: number, time: string, attempt: number) =>
       `${passed} of ${total} passed · run ${time} · attempt ${attempt}`,
