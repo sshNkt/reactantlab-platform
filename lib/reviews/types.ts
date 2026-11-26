@@ -1,0 +1,120 @@
+import type { CallAiParams, CallAiResult } from "@/lib/ai/call-ai"
+import type { RepoRef, PullInfo } from "@/lib/tickets/github"
+import type { AppBot } from "@/lib/tickets/kai-github"
+import type { TestsResult, TicketStatus } from "@/lib/tickets/types"
+
+export type ReviewVerdict = "approve" | "changes_requested"
+export type BlockReason = "tests_failed" | "tests_or_ci_modified" | "secret_in_code" | "diff_outside_ticket"
+export type ReviewStatus = "pending" | "done"
+export type AiOutcome = "ok" | "reused" | "limit" | "budget" | "error" | "too_large" | "stub"
+
+/** A row of `public.reviews` (supabase/migrations/20261129120000_rl09_reviews.sql); bigint columns are numbers here. */
+export type ReviewRow = {
+  id: string
+  user_id: string
+  ticket_run_id: string
+  head_sha: string
+  grade_run_id: number | null
+  grade_run_attempt: number | null
+  status: ReviewStatus
+  ai_outcome: AiOutcome | null
+  diff_hash: string | null
+  reused_from: string | null
+  comment: string | null
+  rubric_scores: Record<string, unknown>
+  verdict: ReviewVerdict
+  block_reason: BlockReason | null
+  github_review_id: number | null
+  ai_call_id: string | null
+  attempts: number
+  lease_until: string | null
+  lease_token: string | null
+  updated_at: string
+}
+
+/** What a worker may write (never the grade pair, verdict or block_reason: only a new grade changes those). */
+export type ReviewPatch = Partial<Pick<ReviewRow, "status" | "ai_outcome" | "diff_hash" | "reused_from" | "comment" | "rubric_scores" | "github_review_id" | "ai_call_id">>
+
+export type UpsertReviewInput = {
+  userId: string
+  ticketRunId: string
+  headSha: string
+  gradeRunId: number
+  gradeRunAttempt: number
+  verdict: ReviewVerdict
+  blockReason: BlockReason | null
+  status: ReviewStatus
+}
+
+/** The ticket run as the worker needs it, with the repository of its sprint run. */
+export type ReviewTicket = {
+  id: string
+  userId: string
+  code: string
+  status: TicketStatus
+  prNumber: number | null
+  headSha: string | null
+  testsResult: TestsResult | null
+  repo: string | null
+}
+
+/** The columns the screens may read (no lease, no hashes, no user id). */
+export type ReviewViewRow = Pick<
+  ReviewRow,
+  "id" | "head_sha" | "grade_run_id" | "grade_run_attempt" | "status" | "verdict" | "block_reason" | "ai_outcome" | "comment" | "rubric_scores" | "github_review_id" | "updated_at"
+>
+
+/** Persistence of reviews. Implementation: ./supabase-store.ts (service role, server only). */
+export interface ReviewStore {
+  /** `review_upsert_for_grade`: creates the row or moves it to a strictly newer grade run; returns the current row either way. */
+  upsertForGrade(input: UpsertReviewInput): Promise<ReviewRow>
+  /** `claim_review`: the row if this call took the lease; null if the row is done, missing or leased by a live worker. */
+  claim(id: string, leaseSeconds: number): Promise<ReviewRow | null>
+  /** One guarded write: where id, lease_token and status = 'pending'. False = no row matched (the lease was lost or a new grade reset the row). Sets updated_at. */
+  update(id: string, leaseToken: string, patch: ReviewPatch): Promise<boolean>
+  /** Another review of the same ticket run with this diff hash, finished by the AI (ok or reused) with a comment. */
+  findReusable(ticketRunId: string, diffHash: string, excludeId: string): Promise<ReviewRow | null>
+  loadTicket(ticketRunId: string): Promise<ReviewTicket | null>
+  /** Pending rows with an expired or empty lease, oldest first. */
+  listPendingIds(limit: number): Promise<string[]>
+  /** The row of the ticket run at this head, only the columns of ReviewViewRow. */
+  findForHead(ticketRunId: string, headSha: string): Promise<ReviewViewRow | null>
+}
+
+export type PullReview = { id: number; state: string; commitId: string | null; authorId: number | null }
+export type DiffResult = { kind: "ok"; text: string } | { kind: "too_large" }
+
+/** GitHub as the review worker sees it. Implementation: ./github.ts. */
+export interface ReviewGithub {
+  getPull(repo: RepoRef, number: number): Promise<PullInfo | null>
+  /** The diff of the PR (media type application/vnd.github.diff); `too_large` above `maxBytes` or when GitHub refuses a diff this large. */
+  getDiff(repo: RepoRef, number: number, maxBytes: number): Promise<DiffResult>
+  listReviews(repo: RepoRef, number: number): Promise<PullReview[]>
+  /**
+   * Posts an APPROVE review. `commitId` is required and always sent: the review is attached to that commit, so a push after the
+   * check cannot get this approve. An empty or invalid sha is refused without a request. Returns the id of the review.
+   */
+  approve(repo: RepoRef, number: number, commitId: string, body: string | null): Promise<number>
+}
+
+export type ReviewPromptInput = { ticketRunId: string; ticketCode: string; diff: string }
+export type ReviewAnalysis = { comment: string; rubricScores: Record<string, unknown> }
+
+/** The prompt of Ana's review and the reading of the answer. The real one is RL-09 step 4; step 3 has a placeholder (./prompt-stub.ts). */
+export interface ReviewPrompt {
+  build(input: ReviewPromptInput): Pick<CallAiParams, "cacheablePrefix" | "system" | "messages">
+  /** null = the answer cannot be used (the outcome is "error"). */
+  parse(text: string): ReviewAnalysis | null
+}
+
+export type ReviewDeps = {
+  /** See REVIEW_PIPELINE_LIVE. */
+  live: boolean
+  store: ReviewStore
+  github: ReviewGithub
+  /** The bot user of our App: only its own approve counts as already posted. */
+  bot: () => Promise<AppBot>
+  prompt: ReviewPrompt
+  callAi: (params: CallAiParams) => Promise<CallAiResult>
+  env?: Record<string, string | undefined>
+}

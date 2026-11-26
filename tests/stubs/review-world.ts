@@ -1,0 +1,142 @@
+import { vi } from "vitest"
+import type { CallAiParams, CallAiResult } from "@/lib/ai/call-ai"
+import { sha256Hex } from "@/lib/reviews/hash"
+import { stubReviewPrompt } from "@/lib/reviews/prompt-stub"
+import type { PullInfo } from "@/lib/tickets/github"
+import type { TestsResult } from "@/lib/tickets/types"
+import type { PullReview, ReviewDeps, ReviewPatch, ReviewRow, ReviewStore, ReviewTicket, ReviewViewRow, UpsertReviewInput } from "@/lib/reviews/types"
+
+export const HEAD = "ab".repeat(20)
+export const HEAD2 = "cd".repeat(20)
+export const BOT_ID = 777
+export const DIFF = "diff --git a/x b/x\n+one\n"
+
+export const testsResult = (over: Partial<TestsResult> = {}): TestsResult => ({
+  version: 1, status: "passed", error_kind: null, block_reason: null, passed: 3, total: 3, head_sha: HEAD, pr_number: 5, ticket: "SLOT-101",
+  run: { id: 900, attempt: 1, url: null, completed_at: "2027-01-12T09:00:00Z" }, criteria: [], ...over,
+})
+
+export const baseTicket = (over: Partial<ReviewTicket> = {}): ReviewTicket => ({
+  id: "t1", userId: "u1", code: "SLOT-101", status: "in_review", prNumber: 5, headSha: HEAD, testsResult: testsResult(), repo: "org/repo", ...over,
+})
+
+/** Replays the SQL of review_upsert_for_grade and claim_review (supabase/migrations/20261129120000_rl09_reviews.sql) in memory. */
+export function memoryReviewStore(clock: { now: number } = { now: Date.parse("2027-01-12T10:00:00Z") }) {
+  const rows = new Map<string, ReviewRow>()
+  const tickets = new Map<string, ReviewTicket>()
+  const hooks: { beforeUpdate?: () => void } = {}
+  let seq = 0
+  const iso = () => new Date(clock.now).toISOString()
+  const copy = (r: ReviewRow): ReviewRow => ({ ...r, rubric_scores: { ...r.rubric_scores } })
+  const find = (runId: string, sha: string) => [...rows.values()].find((r) => r.ticket_run_id === runId && r.head_sha === sha)
+
+  const store: ReviewStore = {
+    async upsertForGrade(i: UpsertReviewInput) {
+      const existing = find(i.ticketRunId, i.headSha)
+      if (!existing) {
+        const row: ReviewRow = {
+          id: `r${++seq}`, user_id: i.userId, ticket_run_id: i.ticketRunId, head_sha: i.headSha, grade_run_id: i.gradeRunId, grade_run_attempt: i.gradeRunAttempt,
+          status: i.status, ai_outcome: null, diff_hash: null, reused_from: null, comment: null, rubric_scores: {}, verdict: i.verdict, block_reason: i.blockReason,
+          github_review_id: null, ai_call_id: null, attempts: 0, lease_until: null, lease_token: null, updated_at: iso(),
+        }
+        rows.set(row.id, row)
+        return copy(row)
+      }
+      const newer = i.gradeRunId > (existing.grade_run_id ?? -1) || (i.gradeRunId === (existing.grade_run_id ?? -1) && i.gradeRunAttempt > (existing.grade_run_attempt ?? -1))
+      if (newer) {
+        // github_review_id, comment, diff_hash and ai_* are left alone, as in the SQL.
+        Object.assign(existing, {
+          verdict: i.verdict, block_reason: i.blockReason, grade_run_id: i.gradeRunId, grade_run_attempt: i.gradeRunAttempt,
+          status: i.status, lease_until: null, lease_token: null, attempts: 0, updated_at: iso(),
+        })
+      }
+      return copy(existing)
+    },
+    async claim(id, leaseSeconds) {
+      const r = rows.get(id)
+      if (!r || r.status !== "pending" || (r.lease_until !== null && Date.parse(r.lease_until) >= clock.now)) return null
+      r.lease_until = new Date(clock.now + leaseSeconds * 1000).toISOString()
+      r.lease_token = `token-${++seq}`
+      r.attempts += 1
+      r.updated_at = iso()
+      return copy(r)
+    },
+    async update(id, token, patch: ReviewPatch) {
+      hooks.beforeUpdate?.()
+      const r = rows.get(id)
+      if (!r || r.lease_token !== token || r.status !== "pending") return false
+      Object.assign(r, patch, { updated_at: iso() })
+      return true
+    },
+    async findReusable(ticketRunId, diffHash, excludeId) {
+      const r = [...rows.values()].find((x) => x.ticket_run_id === ticketRunId && x.diff_hash === diffHash && x.id !== excludeId && (x.ai_outcome === "ok" || x.ai_outcome === "reused") && x.comment !== null)
+      return r ? copy(r) : null
+    },
+    async loadTicket(id) {
+      const t = tickets.get(id)
+      return t ? { ...t } : null
+    },
+    async listPendingIds(limit) {
+      return [...rows.values()].filter((r) => r.status === "pending" && (r.lease_until === null || Date.parse(r.lease_until) < clock.now)).slice(0, limit).map((r) => r.id)
+    },
+    async findForHead(ticketRunId, headSha) {
+      const r = find(ticketRunId, headSha)
+      if (!r) return null
+      const view: ReviewViewRow = {
+        id: r.id, head_sha: r.head_sha, grade_run_id: r.grade_run_id, grade_run_attempt: r.grade_run_attempt, status: r.status, verdict: r.verdict,
+        block_reason: r.block_reason, ai_outcome: r.ai_outcome, comment: r.comment, rubric_scores: r.rubric_scores, github_review_id: r.github_review_id, updated_at: r.updated_at,
+      }
+      return view
+    },
+  }
+  return { store, rows, tickets, clock, hooks }
+}
+
+export type MemoryReviewStore = ReturnType<typeof memoryReviewStore>
+
+export const openPr = (over: Partial<PullInfo> = {}): PullInfo => ({
+  number: 5, state: "open", merged: false, mergedAt: null, title: "Work", headRef: "slot-101-fix", headSha: HEAD, baseRef: "main", headRepoId: 1, baseRepoId: 1, createdAt: null, updatedAt: "2027-01-12T09:00:00Z", ...over,
+})
+
+/** Puts a pending review for the base ticket and returns its id (the ticket is stored in the memory store too). */
+export async function seedPending(m: MemoryReviewStore, over: Partial<ReviewRow> = {}, ticket: Partial<ReviewTicket> = {}): Promise<string> {
+  m.tickets.set("t1", baseTicket(ticket))
+  const row = await m.store.upsertForGrade({ userId: "u1", ticketRunId: "t1", headSha: HEAD, gradeRunId: 900, gradeRunAttempt: 1, verdict: "approve", blockReason: null, status: "pending" })
+  Object.assign(m.rows.get(row.id)!, over)
+  return row.id
+}
+
+export function fakeReviewDeps(m: MemoryReviewStore, opts: { pull?: PullInfo | null; diff?: string | "too_large"; reviews?: PullReview[]; ai?: CallAiResult; env?: Record<string, string | undefined> } = {}) {
+  const calls = { approve: [] as { commitId: string; body: string | null }[], getPull: 0, getDiff: 0, listReviews: 0 }
+  const ai = vi.fn(async (params: CallAiParams): Promise<CallAiResult> => (void params, opts.ai ?? { kind: "ok", text: "Nice work.", callId: "call-1", provider: "anthropic" }))
+  const state = { pull: opts.pull === undefined ? openPr() : opts.pull, diff: opts.diff ?? DIFF, reviews: opts.reviews ?? [] }
+  const deps: ReviewDeps = {
+    live: true,
+    store: m.store,
+    github: {
+      async getPull() {
+        calls.getPull++
+        return state.pull
+      },
+      async getDiff() {
+        calls.getDiff++
+        return state.diff === "too_large" ? { kind: "too_large" } : { kind: "ok", text: state.diff }
+      },
+      async listReviews() {
+        calls.listReviews++
+        return state.reviews
+      },
+      async approve(_repo, _n, commitId, body) {
+        calls.approve.push({ commitId, body })
+        return 4242
+      },
+    },
+    bot: async () => ({ id: BOT_ID, slug: "reactantlab-test" }),
+    prompt: stubReviewPrompt,
+    callAi: ai,
+    env: opts.env ?? {},
+  }
+  return { deps, calls, ai, state }
+}
+
+export const hashOf = sha256Hex

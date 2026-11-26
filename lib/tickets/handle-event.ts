@@ -75,7 +75,7 @@ async function handlePush(deps: TicketDeps, loop: Loop, payload: Obj): Promise<v
   if (hasCommits && realAfter !== null) await deps.store.recordBranchHead(ticket.id, branch, realAfter)
 }
 
-const REAL_SHA = /^[0-9a-f]{40}([0-9a-f]{24})?$/
+export const REAL_SHA = /^[0-9a-f]{40}([0-9a-f]{24})?$/
 
 /** pull_request actions that can change what we know about a PR; others (labeled, assigned, review requests, ready_for_review, ...) carry no state we use. */
 const PR_SIGNALS = ["opened", "reopened", "synchronize", "edited", "closed"]

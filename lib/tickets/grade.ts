@@ -253,6 +253,13 @@ export async function processGradeRun(deps: TicketDeps, loop: Loop, initial: Tic
     return "ignored"
   }
 
+  // RL-09: the review record of this run. Never fails the grade (the hook logs its own errors; the reconcile repairs a missing record).
+  try {
+    await deps.reviews?.onGradeCounted({ ticket, userId: loop.run.user_id, result })
+  } catch (error) {
+    logError("review hook failed", error)
+  }
+
   const { kind, params } = activityFor(result)
   await deps.store.addActivity({
     user_id: loop.run.user_id,

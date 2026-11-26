@@ -1,0 +1,125 @@
+import "server-only"
+import { createAdminClient } from "@/lib/supabase/admin"
+import { DbError } from "@/lib/tickets/errors"
+import type { TestsResult, TicketStatus } from "@/lib/tickets/types"
+import type { ReviewRow, ReviewStore, ReviewTicket, ReviewViewRow } from "./types"
+
+type Db = ReturnType<typeof createAdminClient>
+
+const ROW_COLUMNS =
+  "id, user_id, ticket_run_id, head_sha, grade_run_id, grade_run_attempt, status, ai_outcome, diff_hash, reused_from, comment, rubric_scores, verdict, block_reason, github_review_id, ai_call_id, attempts, lease_until, lease_token, updated_at"
+/** The columns the screens read: no lease, hash or user id. */
+const VIEW_COLUMNS = "id, head_sha, grade_run_id, grade_run_attempt, status, verdict, block_reason, ai_outcome, comment, rubric_scores, github_review_id, updated_at"
+const TICKET_COLUMNS = "id, user_id, status, pr_number, head_sha, tests_result, tickets!inner(code), sprint_runs!inner(repo)"
+
+const fail = (what: string, error: { message: string }): never => {
+  throw new DbError(what, error.message)
+}
+
+// bigint comes back as a number from PostgREST (GitHub ids and run ids stay far below 2^53).
+const num = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v))
+
+function toViewRow(raw: Record<string, unknown>): ReviewViewRow {
+  const row = raw as unknown as ReviewViewRow
+  return { ...row, grade_run_id: num(raw.grade_run_id), grade_run_attempt: num(raw.grade_run_attempt), github_review_id: num(raw.github_review_id) }
+}
+
+function toRow(raw: unknown, what: string): ReviewRow {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw) || typeof (raw as { id?: unknown }).id !== "string") fail(what, { message: "unexpected result" })
+  return toViewRow(raw as Record<string, unknown>) as unknown as ReviewRow
+}
+
+const one = <T>(v: T | T[] | null | undefined): T | undefined => (Array.isArray(v) ? v[0] : (v ?? undefined))
+
+export function createSupabaseReviewStore(db: Db = createAdminClient(), now: () => Date = () => new Date()): ReviewStore {
+  return {
+    async upsertForGrade(i) {
+      const { data, error } = await db.rpc("review_upsert_for_grade", {
+        p_user_id: i.userId,
+        p_ticket_run_id: i.ticketRunId,
+        p_head_sha: i.headSha,
+        p_grade_run_id: i.gradeRunId,
+        p_grade_run_attempt: i.gradeRunAttempt,
+        p_verdict: i.verdict,
+        p_block_reason: i.blockReason,
+        p_status: i.status,
+      })
+      if (error) fail("review_upsert_for_grade", error)
+      return toRow(data, "review_upsert_for_grade")
+    },
+    async claim(id, leaseSeconds) {
+      const { data, error } = await db.rpc("claim_review", { p_id: id, p_lease_seconds: leaseSeconds })
+      if (error) fail("claim_review", error)
+      const first = Array.isArray(data) ? data[0] : data
+      return first ? toRow(first, "claim_review") : null
+    },
+    async update(id, leaseToken, patch) {
+      const { data, error } = await db
+        .from("reviews")
+        .update({ ...patch, updated_at: now().toISOString() })
+        .eq("id", id)
+        .eq("lease_token", leaseToken)
+        .eq("status", "pending")
+        .select("id")
+      if (error) fail("reviews update", error)
+      return (data ?? []).length > 0
+    },
+    async findReusable(ticketRunId, diffHash, excludeId) {
+      const { data, error } = await db
+        .from("reviews")
+        .select(ROW_COLUMNS)
+        .eq("ticket_run_id", ticketRunId)
+        .eq("diff_hash", diffHash)
+        .in("ai_outcome", ["ok", "reused"])
+        .not("comment", "is", null)
+        .neq("id", excludeId)
+        .order("updated_at", { ascending: false })
+        .limit(1)
+      if (error) fail("reviews select", error)
+      return data && data.length > 0 ? toRow(data[0], "reviews select") : null
+    },
+    async loadTicket(ticketRunId) {
+      const { data, error } = await db.from("ticket_runs").select(TICKET_COLUMNS).eq("id", ticketRunId).maybeSingle()
+      if (error) fail("ticket_runs select", error)
+      if (!data) return null
+      const raw = data as unknown as {
+        id: string
+        user_id: string
+        status: TicketStatus
+        pr_number: number | null
+        head_sha: string | null
+        tests_result: TestsResult | null
+        tickets: { code: string } | { code: string }[]
+        sprint_runs: { repo: string | null } | { repo: string | null }[]
+      }
+      const ticket: ReviewTicket = {
+        id: raw.id,
+        userId: raw.user_id,
+        code: one(raw.tickets)?.code ?? "",
+        status: raw.status,
+        prNumber: raw.pr_number,
+        headSha: raw.head_sha,
+        testsResult: raw.tests_result,
+        repo: one(raw.sprint_runs)?.repo ?? null,
+      }
+      return ticket
+    },
+    async listPendingIds(limit) {
+      // Values inside .or(...) are double-quoted: https://docs.postgrest.org/en/stable/references/api/tables_views.html#reserved-characters
+      const { data, error } = await db
+        .from("reviews")
+        .select("id")
+        .eq("status", "pending")
+        .or(`lease_until.is.null,lease_until.lt."${now().toISOString()}"`)
+        .order("updated_at", { ascending: true })
+        .limit(Math.max(1, Math.floor(limit)))
+      if (error) fail("reviews select", error)
+      return (data ?? []).map((r) => r.id as string)
+    },
+    async findForHead(ticketRunId, headSha) {
+      const { data, error } = await db.from("reviews").select(VIEW_COLUMNS).eq("ticket_run_id", ticketRunId).eq("head_sha", headSha).maybeSingle()
+      if (error) fail("reviews select", error)
+      return data ? toViewRow(data as unknown as Record<string, unknown>) : null
+    },
+  }
+}
