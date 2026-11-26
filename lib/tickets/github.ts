@@ -18,6 +18,8 @@ export type PullInfo = {
   baseRepoId: number | null
   /** `created_at` of the PR (https://docs.github.com/en/rest/pulls/pulls#list-pull-requests); null if GitHub did not return a valid one. Used only by the "only open PR" rule. */
   createdAt: string | null
+  /** The PR was opened by a GitHub App (`user.type` is "Bot", https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request): Kai's PR. */
+  byApp?: boolean
   /** `updated_at` of the PR: orders snapshots of one PR (https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request). Resolution: one second. */
   updatedAt: string
   /** Set by `withFreshPull` on a snapshot read again after a same-time conflict (see `LinkPrInput.expectedRevision`). Never comes from GitHub. */

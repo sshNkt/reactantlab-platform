@@ -48,6 +48,10 @@ export function feedEvent(row: ActivityRow): FeedEvent | null {
       const pr = num(p.pr)
       return make(pr === null || ticket === null ? null : activity.prOpened(pr, ticket), null)
     }
+    case "kai_pr_opened": {
+      const pr = num(p.pr)
+      return make(pr === null || ticket === null ? null : activity.kaiPrOpened(pr, ticket), null)
+    }
     case "pr_not_linked": {
       const pr = num(p.pr)
       const after = str(p.after)

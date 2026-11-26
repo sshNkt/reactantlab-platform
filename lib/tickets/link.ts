@@ -1,12 +1,12 @@
-import type { TicketDeps } from "./deps"
+import { isoNow, type TicketDeps } from "./deps"
 import { GithubRateLimitError, logError } from "./errors"
 import { DEFAULT_BRANCH } from "./github"
 import { byCode, prUrl, type Loop } from "./loop"
-import { ticketCodeFromBranch, ticketCodeFromTitle } from "./branch"
+import { ticketCodeFromBranch, ticketCodeFromTitle, ticketCodeOfBranch } from "./branch"
 import { expectedRevisionFor, SameTimeConflictError, withFreshPull } from "./observed"
 import { WORKING_STATUSES, type ExpectedRevision, type TicketRun } from "./types"
 
-export type PullRef = { number: number; title: string; headRef: string; headSha: string; baseRef: string; headRepoId: number | null; baseRepoId: number | null; /** `created_at` of the PR (null: unknown); only the only-open rule reads it. */ createdAt: string | null; /** `updated_at` of the PR snapshot. */ updatedAt: string; /** Revision of the row at the same-time conflict this snapshot was re-read after. */ expectedRevision?: ExpectedRevision }
+export type PullRef = { number: number; title: string; headRef: string; headSha: string; baseRef: string; headRepoId: number | null; baseRepoId: number | null; /** `created_at` of the PR (null: unknown); only the only-open rule reads it. */ createdAt: string | null; /** The PR was opened by a GitHub App (Kai): `user.type` is "Bot". Not counted by the only-open rule. */ byApp?: boolean; /** `updated_at` of the PR snapshot. */ updatedAt: string; /** Revision of the row at the same-time conflict this snapshot was re-read after. */ expectedRevision?: ExpectedRevision }
 
 /** Only PRs whose head branch is in the user's own repository count; PRs from forks of the public repository never do. */
 export const isOwnPull = (loop: Loop, pr: { headRepoId: number | null; baseRepoId: number | null }) =>
@@ -24,13 +24,13 @@ type Reason = "branch" | "title" | "only-open"
 type Match = { ticket: TicketRun; reason: Reason } | { ticket: null; reason: null }
 
 /**
- * By the branch `<prefix>-NNN-…`; the title (`<PREFIX>-NNN`) is read only when the branch carries no code of the project at all
+ * By the branch `<prefix>-NNN-…` (or the exact `branch_name` of a ticket with its own branch, e.g. Kai's); the title (`<PREFIX>-NNN`) is read only when the branch carries no code of the project at all
  * (CI picks the tests by the branch, so a branch with another code must not be bound by its title). A code that is not a ticket
  * of this sprint does not match.
  */
 export function matchByName(loop: Loop, pr: Pick<PullRef, "title" | "headRef">): Match {
   const prefix = loop.run.ticket_prefix
-  const branchCode = ticketCodeFromBranch(pr.headRef, prefix)
+  const branchCode = ticketCodeOfBranch(loop.tickets, pr.headRef, prefix)
   if (branchCode !== null) {
     const byBranch = byCode(loop, branchCode)
     return byBranch ? { ticket: byBranch, reason: "branch" } : { ticket: null, reason: null }
@@ -81,7 +81,7 @@ async function findTicket(deps: TicketDeps, loop: Loop, pr: PullRef): Promise<{ 
   // Without a known start of the run no PR can be judged "new": only-open is skipped (a code in the branch or title still links).
   const start = sprintStart(loop)
   if (start === null) return null
-  const open = (await deps.gh.listOpenPulls(loop.repo, 100)).filter((p) => isOwnPull(loop, p) && !namesOtherSprintTicket(loop, p) && createdInThisSprint(start, p))
+  const open = (await deps.gh.listOpenPulls(loop.repo, 100)).filter((p) => isOwnPull(loop, p) && !p.byApp && !namesOtherSprintTicket(loop, p) && createdInThisSprint(start, p))
   return open.length === 1 && open[0].number === pr.number ? { ticket: candidates[0], reason: "only-open" } : null
 }
 
@@ -147,15 +147,19 @@ export async function linkPullRequest(deps: TicketDeps, loop: Loop, pr: PullRef,
   // Why this ticket (branch, title, only-open): no payload, only the PR number, the ticket code and the rule.
   if (reason) console.info(`[tickets] linked PR #${pr.number} to ${ticket.code} by ${reason}`)
 
+  // Kai's PR (code_review ticket, opened by the App): it also counts as the step Branch (the branch exists because of it),
+  // and the feed line says who opened it. A PR of the same ticket opened by the student is an ordinary one.
+  const kai = pr.byApp === true && ticket.type === "code_review"
+  if (kai) await store.recordBranch(ticket.id, pr.headRef, isoNow(deps))
   if (announce) {
     await store.addActivity({
       user_id: loop.run.user_id,
       sprint_run_id: loop.run.id,
       ticket_run_id: ticket.id,
-      kind: "pr_opened",
+      kind: kai ? "kai_pr_opened" : "pr_opened",
       params: { pr: pr.number, ticket: ticket.code },
       url: prUrl(loop, pr.number),
-      dedupe_key: `pr_opened:${pr.number}`,
+      dedupe_key: kai ? `kai_pr_opened:${pr.number}` : `pr_opened:${pr.number}`,
     })
   }
   return { ...ticket, pr_number: pr.number, head_sha: pr.headSha }

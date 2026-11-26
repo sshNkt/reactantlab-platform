@@ -4,6 +4,7 @@ import { after } from "next/server"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { getInstallationClient } from "@/lib/github/server"
 import { createGradeGithub } from "@/lib/tickets/github-api"
+import { createKaiDeps } from "@/lib/tickets/kai-deps"
 import type { TicketDeps } from "@/lib/tickets/deps"
 import { DbError } from "@/lib/tickets/errors"
 import { reconcile } from "@/lib/tickets/reconcile"
@@ -50,6 +51,7 @@ function ticketDeps(): TicketDeps {
     store: createSupabaseTicketStore(),
     // The installation client is created on first use: a reconcile that skips GitHub mints no token.
     gh: createGradeGithub(() => getInstallationClient()),
+    kai: createKaiDeps(() => getInstallationClient()),
   }
 }
 

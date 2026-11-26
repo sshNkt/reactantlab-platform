@@ -45,11 +45,12 @@ function toRun(row: RunRow): SprintRunCtx {
 }
 
 const TICKET_RUN_COLUMNS =
-  "id, user_id, sprint_run_id, ticket_id, status, pr_number, head_sha, pr_branch, merged_head_sha, merged_pr_number, branch, read_at, branch_pushed_at, pushed_at, branch_heads, attempts, last_run_id, last_run_attempt, no_report_run_id, no_report_run_attempt, started_at, merged_at, tests_result, tickets!inner(code, position)"
-type TicketRunRow = Omit<TicketRun, "code" | "position" | "last_run_id" | "no_report_run_id"> & {
+  "id, user_id, sprint_run_id, ticket_id, status, pr_number, head_sha, pr_branch, merged_head_sha, merged_pr_number, branch, read_at, branch_pushed_at, pushed_at, branch_heads, attempts, last_run_id, last_run_attempt, no_report_run_id, no_report_run_attempt, started_at, merged_at, tests_result, tickets!inner(code, position, type, branch_name)"
+type TicketJoin = { code: string; position: number; type: string; branch_name: string }
+type TicketRunRow = Omit<TicketRun, "code" | "position" | "type" | "branch_name" | "last_run_id" | "no_report_run_id"> & {
   last_run_id: number | string | null
   no_report_run_id: number | string | null
-  tickets: { code: string; position: number } | { code: string; position: number }[]
+  tickets: TicketJoin | TicketJoin[]
 }
 
 function toTicketRun(row: TicketRunRow): TicketRun {
@@ -59,6 +60,8 @@ function toTicketRun(row: TicketRunRow): TicketRun {
     ...rest,
     code: t.code,
     position: t.position,
+    type: t.type,
+    branch_name: t.branch_name,
     last_run_id: last_run_id === null ? null : Number(last_run_id),
     no_report_run_id: no_report_run_id === null ? null : Number(no_report_run_id),
   }

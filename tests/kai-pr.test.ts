@@ -1,0 +1,257 @@
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { dashboardCopy } from "@/lib/copy"
+import { GithubRateLimitError } from "@/lib/tickets/errors"
+import { ensureKaiPull, ensureKaiPulls } from "@/lib/tickets/kai-pr"
+import { loadLoop } from "@/lib/tickets/loop"
+import { reconcile } from "@/lib/tickets/reconcile"
+import { BOT_EMAIL, fakeKai, KAI_FILES, MAIN_SHA } from "./stubs/kai"
+import { evMirrored, ev, openPull, pullPayload, pushPayload, passReport, world } from "./stubs/ticket-world"
+
+const BRANCH = "kai/cancel-booking"
+type World = ReturnType<typeof world>
+
+/** Sprint 2 of the student: SLOT-201 open, SLOT-202 (code_review, Kai's branch) locked. */
+async function sprint2() {
+  const w = world({ runs: [{ id: "sr1", sprint_id: "s2", sprint_position: 2 }] })
+  await w.start()
+  const k = fakeKai(w)
+  const deps = { ...w.deps, kai: k.deps }
+  return { w, k, deps, wk: { ...w, deps } }
+}
+
+/** SLOT-201 passes and is merged through the events: that opens SLOT-202. */
+async function mergeFirst(wk: { deps: World["deps"]; pulls: World["pulls"]; byCode: World["byCode"]; ticketRuns: World["ticketRuns"] }) {
+  await evMirrored(wk, "pull_request", "opened", pullPayload(5, "slot-201-work", "sha-5"))
+  passReport(wk, "SLOT-201", "sha-5", 905)
+  await evMirrored(wk, "pull_request", "closed", pullPayload(5, "slot-201-work", "sha-5", "Work", { merged: true, merged_at: "2027-01-12T10:00:00Z" }))
+}
+
+afterEach(() => vi.restoreAllMocks())
+
+describe("ensureKaiPull: creation", () => {
+  it("merging SLOT-201 opens SLOT-202 and Kai opens his PR: blobs, tree on main, commit by Kai, branch, PR, linked", async () => {
+    const { w, k, wk } = await sprint2()
+    await mergeFirst(wk)
+    expect(w.byCode("SLOT-201").status).toBe("done")
+
+    expect(k.calls.filter((c) => c === "createBlob")).toHaveLength(KAI_FILES.length)
+    expect(k.trees).toEqual([{ base: `tree-of-${MAIN_SHA}`, entries: KAI_FILES.map((f, i) => ({ path: f.path, sha: `blob-${i + 1}` })) }])
+    expect(k.commits).toEqual([{ message: "feat: cancel booking from booking page", tree: "tree-new", parent: MAIN_SHA, author: { name: "Kai", email: BOT_EMAIL } }])
+    expect(k.created).toEqual([
+      {
+        title: "SLOT-202: Cancel a booking from its page",
+        body: [
+          "Adds booking cancellation: a Cancel button on the booking page (`/my-bookings/{id}`) and `POST /api/bookings/{id}/cancel`.",
+          "I checked it by hand: after the click the booking shows Cancelled.",
+          "Can you review it and push your fixes straight to this branch?",
+        ].join("\n"),
+        head: BRANCH,
+        base: "main",
+      },
+    ])
+    // the order of the Git Data API: blobs -> tree -> commit -> ref -> PR
+    const order = k.calls.filter((c) => ["createBlob", "createTree", "createCommit", "createBranch", "createPull"].includes(c))
+    expect(order).toEqual(["createBlob", "createBlob", "createBlob", "createBlob", "createTree", "createCommit", "createBranch", "createPull"])
+
+    const t = w.byCode("SLOT-202")
+    expect(t.pr_number).toBe(50)
+    expect(t.status).toBe("in_progress")
+    expect(t.branch).toBe(BRANCH)
+    expect(t.branch_pushed_at).not.toBeNull() // Branch: Kai's PR
+    expect(t.pushed_at).toBeNull() // Push: the student's first push
+    expect(t.branch_heads[BRANCH]).toBe("c0".repeat(20))
+    const kai = w.activity.filter((a) => a.kind === "kai_pr_opened")
+    expect(kai).toHaveLength(1)
+    expect(kai[0].params).toEqual({ pr: 50, ticket: "SLOT-202" })
+    expect(w.activity.some((a) => a.kind === "pr_opened" && a.params.pr === 50)).toBe(false)
+    expect(w.activity.some((a) => a.kind === "branch_pushed")).toBe(false)
+  })
+
+  it("is repeated by the reconcile and by later events without creating anything again", async () => {
+    const { w, k, wk } = await sprint2()
+    await mergeFirst(wk)
+    const calls = k.calls.length
+    w.clock.now += 61_000
+    await reconcile(wk.deps, "u1")
+    await evMirrored(wk, "pull_request", "opened", pullPayload(50, BRANCH, w.pulls.get(50)!.headSha, w.pulls.get(50)!.title))
+    expect(k.created).toHaveLength(1)
+    expect(k.commits).toHaveLength(1)
+    expect(k.calls.length).toBe(calls) // the ticket has its PR: Kai is not asked again
+    expect(w.activity.filter((a) => a.kind === "kai_pr_opened")).toHaveLength(1)
+    expect(w.byCode("SLOT-202").pushed_at).toBeNull() // Kai's commit is not a push of the student
+  })
+
+  it("the reconcile alone opens the PR (the webhook was lost) and does not count Kai's commit as a push", async () => {
+    const { w, k, deps } = await sprint2()
+    const t201 = w.ticketRuns.get(w.byCode("SLOT-201").id)!
+    t201.status = "done"
+    await w.store.settleSprint("sr1")
+    expect(w.byCode("SLOT-202").status).toBe("open")
+    w.clock.now += 61_000
+    await reconcile(deps, "u1")
+    expect(k.created).toHaveLength(1)
+    expect(w.byCode("SLOT-202").pr_number).toBe(50)
+    expect(w.byCode("SLOT-202").pushed_at).toBeNull()
+    expect(w.activity.some((a) => a.kind === "branch_pushed")).toBe(false)
+  })
+})
+
+describe("ensureKaiPull: what already exists", () => {
+  async function opened() {
+    const s = await sprint2()
+    s.w.ticketRuns.get(s.w.byCode("SLOT-201").id)!.status = "done"
+    await s.w.store.settleSprint("sr1")
+    const loop = (await loadLoop(s.deps, (await s.w.store.getSprintRun("sr1"))!))!
+    return { ...s, loop, ticket: s.w.byCode("SLOT-202") }
+  }
+
+  it("the branch exists and the PR exists: nothing is created, the PR is linked", async () => {
+    const { w, k, deps, loop, ticket } = await opened()
+    w.branches.set(BRANCH, 1)
+    w.pulls.set(9, openPull(9, { headRef: BRANCH, title: "SLOT-202: Cancel a booking from its page", byApp: true }))
+    expect(await ensureKaiPull(deps, loop, ticket)).toBe("existing")
+    expect(k.calls).not.toContain("createBlob")
+    expect(k.calls).not.toContain("createBranch")
+    expect(k.calls).not.toContain("createPull")
+    expect(w.byCode("SLOT-202").pr_number).toBe(9)
+  })
+
+  it("the branch exists, the PR does not: only the PR is opened (the branch is not rewritten)", async () => {
+    const { w, k, deps, loop, ticket } = await opened()
+    w.branches.set(BRANCH, 2)
+    expect(await ensureKaiPull(deps, loop, ticket)).toBe("created")
+    expect(k.calls).not.toContain("createCommit")
+    expect(k.created).toHaveLength(1)
+    expect(w.byCode("SLOT-202").pr_number).toBe(50)
+  })
+
+  it("a closed PR of the branch is reused, not replaced by a second one", async () => {
+    const { w, k, deps, loop, ticket } = await opened()
+    w.branches.set(BRANCH, 1)
+    w.pulls.set(9, openPull(9, { headRef: BRANCH, state: "closed", byApp: true }))
+    expect(await ensureKaiPull(deps, loop, ticket)).toBe("closed")
+    expect(k.created).toHaveLength(0)
+    expect(w.byCode("SLOT-202").pr_number).toBeNull()
+  })
+
+  it("does nothing for a ticket that is not code_review, is locked, or has a PR; and without Kai's dependencies", async () => {
+    const { w, k, deps, loop } = await opened()
+    expect(await ensureKaiPull(deps, loop, w.byCode("SLOT-201"))).toBe("skipped")
+    expect(await ensureKaiPull({ ...deps, kai: undefined }, loop, w.byCode("SLOT-202"))).toBe("skipped")
+    expect(await ensureKaiPull(deps, loop, { ...w.byCode("SLOT-202"), pr_number: 3 })).toBe("skipped")
+    expect(await ensureKaiPull(deps, loop, { ...w.byCode("SLOT-202"), status: "locked" })).toBe("skipped")
+    expect(k.calls).toHaveLength(0)
+  })
+})
+
+describe("ensureKaiPull: errors", () => {
+  it("a failed step is thrown by ensureKaiPull and only logged by ensureKaiPulls (code and status, no message)", async () => {
+    const { w, k, deps } = await sprint2()
+    w.ticketRuns.get(w.byCode("SLOT-201").id)!.status = "done"
+    await w.store.settleSprint("sr1")
+    const loop = (await loadLoop(deps, (await w.store.getSprintRun("sr1"))!))!
+    k.fail.at = "createCommit"
+    await expect(ensureKaiPull(deps, loop, w.byCode("SLOT-202"))).rejects.toThrow()
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    await expect(ensureKaiPulls(deps, loop)).resolves.toBeUndefined()
+    expect(log).toHaveBeenCalledTimes(1)
+    expect(String(log.mock.calls[0][0])).toBe("[tickets] kai pr SLOT-202 failed github_http status=500")
+    expect(String(log.mock.calls[0])).not.toContain("secret")
+    expect(k.created).toHaveLength(0)
+    expect(w.byCode("SLOT-202").pr_number).toBeNull()
+    // the next round finishes the job
+    k.fail.at = null
+    await ensureKaiPulls(deps, loop)
+    expect(w.byCode("SLOT-202").pr_number).toBe(50)
+  })
+
+  it("the rate limit stops the round", async () => {
+    const { w, k, deps } = await sprint2()
+    w.ticketRuns.get(w.byCode("SLOT-201").id)!.status = "done"
+    await w.store.settleSprint("sr1")
+    const loop = (await loadLoop(deps, (await w.store.getSprintRun("sr1"))!))!
+    vi.mocked(k.github.getBranchSha).mockRejectedValueOnce(new GithubRateLimitError(429, 60))
+    await expect(ensureKaiPulls(deps, loop)).rejects.toBeInstanceOf(GithubRateLimitError)
+  })
+})
+
+describe("push of Kai's branch", () => {
+  async function withPr() {
+    const s = await sprint2()
+    await mergeFirst(s.wk)
+    return s
+  }
+  const push = (sender: Record<string, unknown>, after = "d1".repeat(20)) => pushPayload(BRANCH, { sender, after })
+
+  it("a push by the App (Kai creating the branch) is not a push: no step, no feed line; the head is remembered", async () => {
+    const { w, deps } = await withPr()
+    await ev({ deps }, "push", null, push({ type: "Bot", login: "reactantlab[bot]" }))
+    expect(w.byCode("SLOT-202").pushed_at).toBeNull()
+    expect(w.activity.some((a) => a.kind === "branch_pushed")).toBe(false)
+    expect(w.byCode("SLOT-202").branch_heads[BRANCH]).toBe("d1".repeat(20))
+  })
+
+  it("the first push of the student counts as Push and writes the feed line; Branch stays the time of Kai's PR", async () => {
+    const { w, deps } = await withPr()
+    const branchAt = w.byCode("SLOT-202").branch_pushed_at
+    w.clock.now += 60_000
+    await ev({ deps }, "push", null, push({ type: "User", login: "student" }))
+    const t = w.byCode("SLOT-202")
+    expect(t.pushed_at).not.toBeNull()
+    expect(t.branch_pushed_at).toBe(branchAt)
+    expect(w.activity.filter((a) => a.kind === "branch_pushed").map((a) => a.params)).toEqual([{ ticket: "SLOT-202", branch: BRANCH }])
+  })
+
+  it("a push to a branch of a template ticket by a Bot is still a push (only code_review is special)", async () => {
+    const { w, deps } = await sprint2()
+    await ev({ deps }, "push", null, pushPayload("slot-201-work", { sender: { type: "Bot" } }))
+    expect(w.byCode("SLOT-201").pushed_at).not.toBeNull()
+  })
+})
+
+describe("binding by branch_name", () => {
+  it("a PR from Kai's branch is bound to SLOT-202 even when the title has no code", async () => {
+    const { w, deps } = await sprint2()
+    w.ticketRuns.get(w.byCode("SLOT-201").id)!.status = "done"
+    await w.store.settleSprint("sr1")
+    await evMirrored({ deps, pulls: w.pulls }, "pull_request", "opened", pullPayload(7, BRANCH, "sha-7", "Cancel a booking"))
+    expect(w.byCode("SLOT-202").pr_number).toBe(7)
+    expect(w.activity.some((a) => a.kind === "pr_opened" && a.params.pr === 7)).toBe(true) // a student's PR: an ordinary line
+  })
+
+  it("the same branch name in a sprint without such a ticket binds nothing", async () => {
+    const w = world()
+    await w.start()
+    w.pulls.set(8, openPull(8, { headRef: "other-work", title: "Other" })) // two open PRs: the only-open rule does not apply
+    await evMirrored(w, "pull_request", "opened", pullPayload(7, BRANCH, "sha-7", "Cancel a booking"))
+    expect(w.ticketRuns.size).toBe(3)
+    expect([...w.ticketRuns.values()].every((t) => t.pr_number === null)).toBe(true)
+  })
+
+  it("the reconcile finds the PR of Kai's branch by the exact name", async () => {
+    const { w, deps } = await sprint2()
+    w.ticketRuns.get(w.byCode("SLOT-201").id)!.status = "done"
+    await w.store.settleSprint("sr1")
+    w.pulls.set(7, openPull(7, { headRef: BRANCH, title: "Cancel a booking", headSha: "sha-7" }))
+    w.clock.now += 61_000
+    await reconcile({ ...deps, kai: undefined }, "u1")
+    expect(w.byCode("SLOT-202").pr_number).toBe(7)
+  })
+
+  it("the reconcile counts a push to Kai's branch by the name (not Kai's own commit)", async () => {
+    const { w, deps } = await sprint2()
+    w.ticketRuns.get(w.byCode("SLOT-201").id)!.status = "done"
+    await w.store.settleSprint("sr1")
+    w.branches.set(BRANCH, 2)
+    w.clock.now += 61_000
+    await reconcile({ ...deps, kai: undefined }, "u1")
+    expect(w.byCode("SLOT-202").pushed_at).not.toBeNull()
+  })
+})
+
+describe("copy", () => {
+  it("the texts of Kai's PR are the approved ones", () => {
+    expect(dashboardCopy.kaiPr.title("SLOT-202")).toBe("SLOT-202: Cancel a booking from its page")
+    expect(dashboardCopy.kaiPr.body).toHaveLength(3)
+  })
+})

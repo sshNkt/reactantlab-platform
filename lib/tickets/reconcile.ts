@@ -1,8 +1,9 @@
 import { nowOf, type TicketDeps } from "./deps"
 import { GithubRateLimitError, logError } from "./errors"
 import { reconcileRunsFor } from "./grade"
-import { ticketCodeFromBranch } from "./branch"
+import { ticketCodeOfBranch } from "./branch"
 import { DEFAULT_BRANCH } from "./github"
+import { ensureKaiPulls } from "./kai-pr"
 import { isOwnPull, linkPullRequest, matchByName, unlinkAndRebind } from "./link"
 import { recordBranchPush } from "./push"
 import { loadLoop, type Loop } from "./loop"
@@ -16,8 +17,8 @@ export const RECONCILE_THROTTLE_SECONDS = 60
 const BRANCH_PAGES = 3
 /** Branches of one ticket compared with main, at most (names are free after `<prefix>-NNN-`). */
 const BRANCHES_PER_TICKET = 5
-/** Same set of characters as a safe ref in a compare URL: others are skipped. */
-const SAFE_BRANCH = /^[A-Za-z0-9._-]+$/
+/** Same set of characters as a safe ref in a compare URL: others are skipped. A slash is allowed (`kai/cancel-booking`), not at the ends and not as `..`. */
+const SAFE_BRANCH = /^(?!\/)(?!.*\.\.)(?!.*\/$)[A-Za-z0-9._/-]+$/
 
 /** Pages of 100 pull requests read when looking for a PR whose events were lost (newest update first). */
 const RECENT_PULLS_PAGES = 3
@@ -78,6 +79,11 @@ export async function reconcile(deps: TicketDeps, userId: string, options: Recon
         loop = { ...first, tickets: await deps.store.listTicketRuns(run.id) }
       })
     }
+    // Before the branches: Kai's own commit must be recorded as a known head before the branch scan looks at it.
+    await step("kai pr", async () => {
+      await ensureKaiPulls(deps, loop)
+      loop = { ...loop, tickets: await deps.store.listTicketRuns(run.id) }
+    })
     await step("branches", () => reconcileBranches(deps, loop))
     await reconcilePulls(deps, loop)
     await step("merged without passing", () => reconcileUnpassedMerges(deps, loop))
@@ -233,7 +239,7 @@ async function reconcileBranches(deps: TicketDeps, loop: Loop): Promise<void> {
   const branches = (await deps.gh.listBranches(loop.repo, BRANCH_PAGES)).filter((b) => SAFE_BRANCH.test(b.name))
   for (const ticket of tickets) {
     const changed = branches
-      .filter((b) => ticketCodeFromBranch(b.name, loop.run.ticket_prefix) === ticket.code)
+      .filter((b) => ticketCodeOfBranch(tickets, b.name, loop.run.ticket_prefix) === ticket.code)
       .slice(0, BRANCHES_PER_TICKET)
       .filter((b) => ticket.branch_heads[b.name] !== b.sha)
     if (changed.length === 0) continue

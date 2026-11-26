@@ -25,3 +25,19 @@ export function ticketCodeFromTitle(title: string | null | undefined, prefix: st
 export function branchName(ref: string): string {
   return ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : ref
 }
+
+/**
+ * Ticket of a branch by its exact name (`tickets.branch_name`), for tickets whose branch is not `<prefix>-NNN-…`
+ * (code_review: Kai's branch `kai/cancel-booking`). A ticket whose `branch_name` follows the template is never matched here:
+ * for it the template rule decides (any suffix after the number).
+ */
+export function ticketByCustomBranch<T extends { branch_name: string; code: string }>(tickets: readonly T[], ref: string | null | undefined, prefix: string | null | undefined): T | null {
+  if (!ref) return null
+  const name = branchName(ref)
+  return tickets.find((t) => t.branch_name === name && ticketCodeFromBranch(t.branch_name, prefix) === null) ?? null
+}
+
+/** Code of the ticket a branch belongs to: the template `<prefix>-NNN-…`, else the exact `branch_name` of a ticket. */
+export function ticketCodeOfBranch(tickets: readonly { branch_name: string; code: string }[], ref: string | null | undefined, prefix: string | null | undefined): string | null {
+  return ticketCodeFromBranch(ref, prefix) ?? ticketByCustomBranch(tickets, ref, prefix)?.code ?? null
+}

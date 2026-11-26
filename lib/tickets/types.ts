@@ -30,6 +30,10 @@ export type TicketRun = {
   ticket_id: string
   /** From `tickets.code`, e.g. SLOT-102. */
   code: string
+  /** From `tickets.type` (bugfix, feature, code_review). */
+  type: string
+  /** From `tickets.branch_name`: the ticket branch; for a ticket whose branch is not `<prefix>-NNN-…` (code_review) it is recognised by exact match. */
+  branch_name: string
   position: number
   status: TicketStatus
   pr_number: number | null
@@ -102,6 +106,7 @@ export type ActivityKind =
   | "joined"
   | "branch_pushed"
   | "pr_opened"
+  | "kai_pr_opened"
   | "pr_not_linked"
   | "tests_result"
   | "tests_build_failed"
