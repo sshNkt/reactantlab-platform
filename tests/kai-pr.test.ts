@@ -176,6 +176,57 @@ describe("ensureKaiPull: errors", () => {
   })
 })
 
+describe("ensureKaiPull: recovery of the recorded head", () => {
+  async function ready() {
+    const s = await sprint2()
+    s.w.ticketRuns.get(s.w.byCode("SLOT-201").id)!.status = "done"
+    await s.w.store.settleSprint("sr1")
+    const loop = (await loadLoop(s.deps, (await s.w.store.getSprintRun("sr1"))!))!
+    return { ...s, loop }
+  }
+
+  it("createBranch fails but the branch is there (someone else's head): its actual head is recorded, the error goes up", async () => {
+    const { w, k, deps, loop } = await ready()
+    vi.mocked(k.github.createBranch).mockImplementationOnce(async (_repo, branch) => {
+      w.branches.set(branch, 1)
+      w.branchShas.set(branch, "e5".repeat(20))
+      throw Object.assign(new Error("Server Error"), { status: 502 })
+    })
+    await expect(ensureKaiPull(deps, loop, w.byCode("SLOT-202"))).rejects.toMatchObject({ status: 502 })
+    expect(w.byCode("SLOT-202").branch_heads[BRANCH]).toBe("e5".repeat(20))
+  })
+
+  it("the re-read after createBranch fails (rate limit): one more read records the real head, the rate limit is rethrown", async () => {
+    const { w, k, deps, loop } = await ready()
+    const original = vi.mocked(k.github.getBranchSha).getMockImplementation()!
+    let created = false
+    vi.mocked(k.github.createBranch).mockImplementationOnce(async (_repo, branch) => {
+      w.branches.set(branch, 1)
+      w.branchShas.set(branch, "d4".repeat(20))
+      created = true
+      return "created" as const
+    })
+    let failed = false
+    vi.mocked(k.github.getBranchSha).mockImplementation(async (...args) => {
+      if (created && !failed && args[1] === BRANCH) {
+        failed = true
+        throw new GithubRateLimitError(429, 60) // the first re-read after createBranch
+      }
+      return original(...args)
+    })
+    await expect(ensureKaiPull(deps, loop, w.byCode("SLOT-202"))).rejects.toBeInstanceOf(GithubRateLimitError)
+    expect(w.byCode("SLOT-202").branch_heads[BRANCH]).toBe("d4".repeat(20))
+  })
+
+  it("createBranch fails and there is no branch: the record is left as it is and the original error goes up", async () => {
+    const { w, k, deps, loop } = await ready()
+    k.fail.at = "createBranch"
+    await expect(ensureKaiPull(deps, loop, w.byCode("SLOT-202"))).rejects.toMatchObject({ status: 500 })
+    expect(w.branches.has(BRANCH)).toBe(false)
+    expect(w.byCode("SLOT-202").branch_heads[BRANCH]).toBe("c0".repeat(20))
+  })
+})
+
 describe("ensureKaiPull: races", () => {
   it("a second run finds the ref, then gets 422 on the PR that the first one just opened: one PR, no error", async () => {
     const { w, k, deps } = await sprint2()

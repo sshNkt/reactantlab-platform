@@ -8,7 +8,6 @@ import { WORKING_STATUSES, type TicketRun } from "./types"
 
 const { kaiPr } = dashboardCopy
 
-/** A code_review ticket in work that has no PR yet: Kai has to open one. */
 /** ISO 8601 without milliseconds, rounded down to the second; null if `value` is not a date. */
 export function commitDate(value: string | null): string | null {
   if (value === null) return null
@@ -19,7 +18,18 @@ export function commitDate(value: string | null): string | null {
 
 const byPath = (a: { path: string }, b: { path: string }) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
 
+/** A code_review ticket in work that has no PR yet: Kai has to open one. */
 const needsKaiPull = (t: TicketRun) => t.type === "code_review" && WORKING_STATUSES.includes(t.status) && t.pr_number === null && t.merged_pr_number === null
+
+/** After a failure: one attempt to read the branch and record its real head if it differs from ours. Its own errors are swallowed: the caller rethrows the first one. */
+async function recordActualHead(deps: TicketDeps, ticket: TicketRun, repo: Loop["repo"], commit: string): Promise<void> {
+  try {
+    const actual = await deps.kai!.github.getBranchSha(repo, ticket.branch_name)
+    if (actual !== null && actual !== commit) await deps.store.recordBranchHead(ticket.id, ticket.branch_name, actual)
+  } catch {
+    // the original error is the one to report
+  }
+}
 
 export type KaiOutcome = "skipped" | "created" | "existing" | "closed"
 
@@ -35,6 +45,12 @@ export type KaiOutcome = "skipped" | "created" | "existing" | "closed"
  * between them the shas can differ, and only one of them becomes the branch: therefore the head recorded as known is the one the branch
  * has after `createBranch` (re-read), not necessarily our commit. The commit sha is also recorded BEFORE the branch exists, as a guard
  * against the push webhook. A ticket without `started_at` gives an error (no commit is made): the date must be stable.
+ * Known limit: for a few milliseconds (between recording our sha and the re-read after `createBranch`) a reconcile of a third process can
+ * see the sha of the losing commit as the recorded head; it then judges the branch head (the winner's) as changed. The window is closed by
+ * the re-read right after, and Kai's own commit is never counted as a push of the student by the actor check, so the effect is at most one late write.
+ * If `createBranch` or the re-read fails, one more read of the ref is tried and the real head recorded (so no sha the branch does not point at
+ * stays in the record); then the original error goes up. After a rate limit that read will fail as well and is skipped silently: the record keeps
+ * our sha, the next round finds no branch and repeats all steps (the commit is deterministic), so nothing is lost.
  * Without `deps.kai` nothing happens. Errors go up to the caller (`ensureKaiPulls` logs them: code and status only).
  */
 export async function ensureKaiPull(deps: TicketDeps, loop: Loop, ticket: TicketRun): Promise<KaiOutcome> {
@@ -59,10 +75,15 @@ export async function ensureKaiPull(deps: TicketDeps, loop: Loop, ticket: Ticket
     // webhook nor the reconcile can take Kai's commit for the student's push. If the branch was made by someone else meanwhile, the record
     // simply differs from its head and the reconcile treats that as a change, which is right.
     await deps.store.recordBranchHead(ticket.id, branch, commit)
-    await github.createBranch(repo, branch, commit)
-    // Whoever won the race, the branch points at ONE commit: record that one (ours may have lost, then the record would be taken for the student's push).
-    const actual = await github.getBranchSha(repo, branch)
-    if (actual !== null && actual !== commit) await deps.store.recordBranchHead(ticket.id, branch, actual)
+    try {
+      await github.createBranch(repo, branch, commit)
+      // Whoever won the race, the branch points at ONE commit: record that one (ours may have lost, then the record would be taken for the student's push).
+      const actual = await github.getBranchSha(repo, branch)
+      if (actual !== null && actual !== commit) await deps.store.recordBranchHead(ticket.id, branch, actual)
+    } catch (error) {
+      await recordActualHead(deps, ticket, repo, commit)
+      throw error
+    }
   }
 
   let pull = await github.findPullByHead(repo, branch)
