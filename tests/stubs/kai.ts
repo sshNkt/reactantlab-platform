@@ -24,7 +24,7 @@ export function fakeKai(w: World, opts: { first?: number } = {}) {
   let next = opts.first ?? 50
   const step = (name: string) => {
     calls.push(name)
-    if (fail.at === name) throw Object.assign(new Error("secret-token-in-message"), { status: 500 })
+    if (fail.at === name) throw Object.assign(new Error("boom at https://api.github.com/repos/o/r?access_token=abc123 with Bearer abc.def and ghs_ABC123"), { status: 500 })
   }
   const github: KaiGithub = {
     getBranchSha: vi.fn(async (_repo, branch) => {

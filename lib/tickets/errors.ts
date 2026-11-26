@@ -96,3 +96,26 @@ export function errorLine(where: string, e: unknown, prefix = "tickets"): string
 export function logError(where: string, e: unknown, prefix = "tickets"): void {
   console.error(errorLine(where, e, prefix))
 }
+
+/**
+ * A short description of an error for the log, safe to print: the class name and the message, with URLs (query strings and all), tokens,
+ * `Bearer` values and JWTs cut out, at most 200 characters. Never headers, request bodies or the `request` object of octokit errors.
+ */
+export function safeDetail(e: unknown): string {
+  const name = e instanceof Error ? e.name : typeof e
+  const raw = e instanceof Error ? e.message : ""
+  const message = raw
+    .replace(/https?:\/\/\S+/gi, "<url>")
+    .replace(/\b(Bearer|token|Basic)\s+\S+/gi, "$1 <redacted>")
+    .replace(/\b(gh[pousr]_|github_pat_)[A-Za-z0-9_]+/g, "<redacted>")
+    .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g, "<redacted>")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 200)
+  return message === "" ? `name=${name}` : `name=${name} message="${message}"`
+}
+
+/** `errorLine` plus `safeDetail`: for steps whose failures are otherwise just "unknown". */
+export function logErrorDetailed(where: string, e: unknown, prefix = "tickets"): void {
+  console.error(`${errorLine(where, e, prefix)} ${safeDetail(e)}`)
+}

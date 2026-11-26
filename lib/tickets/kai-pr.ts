@@ -1,6 +1,6 @@
 import { dashboardCopy } from "@/lib/copy"
 import type { TicketDeps } from "./deps"
-import { GithubRateLimitError, logError } from "./errors"
+import { GithubRateLimitError, logErrorDetailed } from "./errors"
 import { DEFAULT_BRANCH } from "./github"
 import { linkPullRequest } from "./link"
 import type { Loop } from "./loop"
@@ -81,7 +81,7 @@ export async function ensureKaiPulls(deps: TicketDeps, loop: Loop): Promise<void
       await ensureKaiPull(deps, { ...loop, tickets: await deps.store.listTicketRuns(loop.run.id) }, ticket)
     } catch (error) {
       if (error instanceof GithubRateLimitError) throw error
-      logError(`kai pr ${ticket.code} failed`, error)
+      logErrorDetailed(`kai pr ${ticket.code} failed`, error)
     }
   }
 }

@@ -1,6 +1,6 @@
 import type { TicketDeps } from "./deps"
 import type { PullAuthor } from "./github"
-import { logError } from "./errors"
+import { logErrorDetailed } from "./errors"
 
 /**
  * Is this GitHub user the bot user of OUR App (`<slug>[bot]`, the one that opens Kai's PR and pushes his branch)?
@@ -14,7 +14,7 @@ export async function isOurApp(deps: Pick<TicketDeps, "kai">, who: PullAuthor | 
     const bot = await deps.kai.bot()
     return who.id !== null ? who.id === bot.id : who.login === `${bot.slug}[bot]`
   } catch (error) {
-    logError("kai bot unknown", error)
+    logErrorDetailed("kai bot unknown", error)
     return false
   }
 }

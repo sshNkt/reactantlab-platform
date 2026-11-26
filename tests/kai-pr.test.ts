@@ -155,8 +155,9 @@ describe("ensureKaiPull: errors", () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {})
     await expect(ensureKaiPulls(deps, loop)).resolves.toBeUndefined()
     expect(log).toHaveBeenCalledTimes(1)
-    expect(String(log.mock.calls[0][0])).toBe("[tickets] kai pr SLOT-202 failed github_http status=500")
-    expect(String(log.mock.calls[0])).not.toContain("secret")
+    // the code and status, then a safe description: URLs, Bearer values and tokens are cut out
+    expect(String(log.mock.calls[0][0])).toBe('[tickets] kai pr SLOT-202 failed github_http status=500 name=Error message="boom at <url> with Bearer <redacted> and <redacted>"')
+    expect(String(log.mock.calls[0])).not.toMatch(/abc123|abc\.def|ghs_|api\.github/)
     expect(k.created).toHaveLength(0)
     expect(w.byCode("SLOT-202").pr_number).toBeNull()
     // the next round finishes the job
@@ -281,7 +282,7 @@ describe("push of Kai's branch", () => {
     const broken = { ...deps, kai: { ...deps.kai!, bot: async () => { throw Object.assign(new Error("token-xyz"), { status: 502 }) } } }
     await ev({ deps: broken }, "push", null, push(ours))
     expect(w.byCode("SLOT-202").pushed_at).not.toBeNull()
-    expect(String(log.mock.calls[0])).toBe("[tickets] kai bot unknown github_http status=502")
+    expect(String(log.mock.calls[0])).toBe('[tickets] kai bot unknown github_http status=502 name=Error message="token-xyz"')
   })
 
   it("a push to a branch of a template ticket by a Bot is still a push (only code_review is special)", async () => {
