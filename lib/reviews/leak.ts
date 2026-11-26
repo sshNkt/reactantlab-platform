@@ -1,11 +1,12 @@
 // Pure: detects code of the reference solution (from the reviewer notes) in the text the model wrote.
+import { diffCode } from "./diff.ts"
 
 /** Fragments shorter than this (normalized) are too common to mean anything. */
 const MIN_FRAGMENT = 15
 /** Length of the sliding window: a stretch of this many characters of a fragment in Ana's text, absent from the diff, is a leak. */
 const WINDOW = 15
 /**
- * A window counts only if it has at least one of these characters. Why: file paths, endpoints and column names (`lib/services.ts`,
+ * A window counts only if it has at least one of these characters (see hasCodeChar for brackets at its edge). Why: file paths, endpoints and column names (`lib/services.ts`,
  * `GET /api/services`, `services.isActive`) are in the reviewer notes too, but Ana must be able to name them; what makes code a solution
  * is the syntax around them (calls, comparisons, blocks).
  */
@@ -31,22 +32,25 @@ export function referenceFragments(notes: string | null): string[] {
   return [...new Set(found.filter((f) => !COMMAND.test(f.trim())).map(normalizeFragment).filter((f) => f.length >= MIN_FRAGMENT))]
 }
 
+/** A code character counts inside the window, or at its edge when it is not a bracket (a bracket at the edge is often just the end of a quoted name: `(services.isActive)`). */
+const hasCodeChar = (piece: string): boolean => CODE_CHARS.test(piece.slice(1, -1)) || /[=!<>{};]/.test(piece[0] + piece[piece.length - 1])
+
 /** Is a window of the fragment in `text` and not in the student's diff? */
 function leaksFragment(fragment: string, text: string, diff: string): boolean {
   for (let i = 0; i + WINDOW <= fragment.length; i++) {
     const piece = fragment.slice(i, i + WINDOW)
-    if (CODE_CHARS.test(piece) && text.includes(piece) && !diff.includes(piece)) return true
+    if (hasCodeChar(piece) && text.includes(piece) && !diff.includes(piece)) return true
   }
   return false
 }
 
 /**
  * True if any of the texts repeats a stretch of 15 characters (with a code character) of code from the reference solution that the student's diff does not have
- * (the whole diff counts: added, removed and context lines). Code that is already in the diff may be quoted by Ana.
+ * (the whole diff counts: added, removed and context lines, without the +/-/space markers, so code the student split over lines still matches). Code that is already in the diff may be quoted by Ana.
  */
 export function leaksReference(texts: ReadonlyArray<string>, notes: string | null, diff: string): boolean {
   const fragments = referenceFragments(notes)
   if (fragments.length === 0) return false
-  const own = squash(diff)
+  const own = squash(diffCode(diff))
   return texts.map(squash).some((text) => fragments.some((f) => leaksFragment(f, text, own)))
 }

@@ -140,6 +140,20 @@ describe("the reference solution does not leak", () => {
     expect(leaksReference(["write where(eq(services.isActive, true))"], notes, diff)).toBe(false)
   })
 
+  it("a bracket at the edge of the window is not a code character", () => {
+    const text = "Filter on the flag (services.isActive) in the shared query."
+    expect(run(text, "01-good")).not.toBeNull()
+    expect(run(text, "07-weak-filter-in-route")).not.toBeNull()
+    expect(run("Use eq(services.isActive, true) here.", "07-weak-filter-in-route")).toBeNull()
+  })
+
+  it("a fragment of the reference that the student wrote over several lines is not a leak", () => {
+    const fenced = "Reference:\n```ts\nexport const active = db\n  .select()\n  .from(services)\n```"
+    const diff = "diff --git a/lib/s.ts b/lib/s.ts\n--- a/lib/s.ts\n+++ b/lib/s.ts\n@@ -1,1 +1,4 @@\n+export const active = db\n+  .select()\n+  .from(services)\n"
+    expect(leaksReference(["Your active = db.select().from(services) is fine."], fenced, diff)).toBe(false)
+    expect(leaksReference(["Write active = db.select().from(services)."], fenced, "")).toBe(true)
+  })
+
   it("a path, an endpoint, a column name and a command are not a leak (diff 07 has none of them)", () => {
     for (const text of ["The column services.isActive is the flag.", "Look at lib/services.ts.", "Check GET /api/services too.", "Run npm test -- --ticket SLOT-101 first."]) {
       expect(run(text, "07-weak-filter-in-route")).not.toBeNull()

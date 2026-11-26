@@ -60,6 +60,10 @@ const isCurrentResult = (t: TicketRun): t is TicketRun & { tests_result: TestsRe
   (t.tests_result.pr_number ?? null) === t.pr_number &&
   t.pr_number !== null
 
+/** The stored grade pair is strictly older than the run of the result. */
+const isOlderGrade = (have: { grade_run_id: number | null; grade_run_attempt: number | null }, run: { id: number; attempt: number }): boolean =>
+  (have.grade_run_id ?? -1) < run.id || ((have.grade_run_id ?? -1) === run.id && (have.grade_run_attempt ?? -1) < run.attempt)
+
 export function createReviewHooks({ store, schedule }: ReviewHookOptions): ReviewHooks {
   const record = async (input: GradeCounted, what: string) => {
     try {
@@ -73,6 +77,13 @@ export function createReviewHooks({ store, schedule }: ReviewHookOptions): Revie
     onGradeCounted: (input) => record(input, "review record failed"),
     async ensureForTicket(ticket) {
       if (!isCurrentResult(ticket)) return
+      // A cheap select first: the RPC runs only when there is no record for this head or its grade pair is older than the result.
+      try {
+        const have = await store.findForHead(ticket.id, ticket.tests_result.head_sha)
+        if (have && !isOlderGrade(have, ticket.tests_result.run)) return
+      } catch (error) {
+        logError("review lookup failed", error, "reviews")
+      }
       await record({ ticket, userId: ticket.user_id, result: ticket.tests_result }, "review backfill failed")
     },
   }

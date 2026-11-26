@@ -74,6 +74,8 @@ export interface ReviewStore {
   claim(id: string, leaseSeconds: number): Promise<ReviewRow | null>
   /** One guarded write: where id, lease_token and status = 'pending'. False = no row matched (the lease was lost or a new grade reset the row). Sets updated_at. */
   update(id: string, leaseToken: string, patch: ReviewPatch): Promise<boolean>
+  /** Pushes `lease_until` (the pause before the next claim); guarded like `update` by id, lease_token and status = 'pending'. False = no row matched. */
+  setLeaseUntil(id: string, leaseToken: string, until: Date): Promise<boolean>
   /** Another review of the same ticket run with this diff hash, finished by the AI (ok or reused) with a comment. */
   findReusable(ticketRunId: string, diffHash: string, excludeId: string): Promise<ReviewRow | null>
   loadTicket(ticketRunId: string): Promise<ReviewTicket | null>
@@ -124,4 +126,6 @@ export type ReviewDeps = {
   prompt: ReviewPrompt
   callAi: (params: CallAiParams) => Promise<CallAiResult>
   env?: Record<string, string | undefined>
+  /** The clock of the backoff; the system clock when absent. */
+  now?: () => Date
 }

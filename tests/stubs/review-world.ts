@@ -77,6 +77,12 @@ export function memoryReviewStore(clock: { now: number } = { now: Date.parse("20
       Object.assign(r, patch, { updated_at: iso() })
       return true
     },
+    async setLeaseUntil(id, token, until) {
+      const r = rows.get(id)
+      if (!r || r.lease_token !== token || r.status !== "pending") return false
+      r.lease_until = until.toISOString()
+      return true
+    },
     async findReusable(ticketRunId, diffHash, excludeId) {
       const r = [...rows.values()].find((x) => x.ticket_run_id === ticketRunId && x.diff_hash === diffHash && x.id !== excludeId && (x.ai_outcome === "ok" || x.ai_outcome === "reused") && x.comment !== null)
       return r ? copy(r) : null
@@ -157,6 +163,7 @@ export function fakeReviewDeps(m: MemoryReviewStore, opts: { pull?: PullInfo | n
     prompt: stubReviewPrompt,
     callAi: ai,
     env: opts.env ?? {},
+    now: () => new Date(m.clock.now),
   }
   return { deps, calls, ai, state }
 }

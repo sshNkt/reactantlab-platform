@@ -2,7 +2,7 @@ import { WORKING_STATUSES } from "@/lib/tickets/types"
 import { logError } from "@/lib/tickets/errors"
 import { splitRepoName, type RepoRef } from "@/lib/tickets/github"
 import { decideAi } from "./ai-step"
-import { LEASE_SECONDS, MAX_DIFF_DOWNLOAD_BYTES } from "./config"
+import { CLAIM_BACKOFF_MINUTES, LEASE_SECONDS, MAX_CLAIMS, MAX_DIFF_DOWNLOAD_BYTES } from "./config"
 import type { ReviewDeps, ReviewPatch, ReviewRow, ReviewTicket } from "./types"
 
 type Target = { repo: RepoRef; pr: number }
@@ -20,23 +20,19 @@ async function currentTarget(deps: ReviewDeps, row: ReviewRow, ticket: ReviewTic
   return { repo, pr: ticket.prNumber }
 }
 
-/**
- * The approve is posted once: a stored id wins; else our own APPROVED review of exactly this commit that is on the PR already is adopted
- * (the worker may have died after the POST); else it is posted for `row.head_sha` (commit_id is always sent, see ReviewGithub.approve).
- */
-async function ensureApproved(deps: ReviewDeps, row: ReviewRow, target: Target, comment: string | null): Promise<number> {
-  if (row.github_review_id !== null) return row.github_review_id
+/** The id of our own APPROVED review of exactly this commit that is already on the PR (the worker may have died after the POST), else null. */
+async function findOwnApprove(deps: ReviewDeps, row: ReviewRow, target: Target): Promise<number | null> {
   const bot = await deps.bot()
   const reviews = await deps.github.listReviews(target.repo, target.pr)
-  const own = reviews.find((r) => r.state === "APPROVED" && r.commitId === row.head_sha && r.authorId === bot.id)
-  if (own) return own.id
-  return deps.github.approve(target.repo, target.pr, row.head_sha, comment)
+  return reviews.find((r) => r.state === "APPROVED" && r.commitId === row.head_sha && r.authorId === bot.id)?.id ?? null
 }
 
-async function processReview(id: string, deps: ReviewDeps): Promise<void> {
-  const row = await deps.store.claim(id, LEASE_SECONDS)
-  if (!row || row.lease_token === null) return
-  const token = row.lease_token
+/**
+ * The approve is posted once: a stored id wins (no request at all); else our own approve of this commit is adopted; else it is posted for
+ * `row.head_sha` (commit_id is always sent, see ReviewGithub.approve), without a body when Ana has no text.
+ * The lookups run BEFORE the AI result is written (they are reads); after that write, which is the last check of the lease, only the POST is left.
+ */
+async function processClaimed(row: ReviewRow, token: string, deps: ReviewDeps): Promise<void> {
   // Every write needs the lease and a pending row; false = a new grade reset the row (or the lease was lost): stop, nothing more is sent.
   const write = (patch: ReviewPatch) => deps.store.update(row.id, token, patch)
 
@@ -48,23 +44,59 @@ async function processReview(id: string, deps: ReviewDeps): Promise<void> {
   }
   const diff = await deps.github.getDiff(target.repo, target.pr, MAX_DIFF_DOWNLOAD_BYTES)
   const decision = await decideAi(deps, row, ticket, diff)
-  // The AI result is stored BEFORE any GitHub write; this write is also the last check of the lease before the approve.
+  const existing = row.github_review_id ?? (await findOwnApprove(deps, row, target))
   if (!(await write(decision.patch))) return
-  const reviewId = await ensureApproved(deps, row, target, decision.comment)
+  const reviewId = existing ?? (await deps.github.approve(target.repo, target.pr, row.head_sha, decision.comment))
   await write({ status: "done", github_review_id: reviewId })
+}
+
+const isFinished = (o: ReviewRow["ai_outcome"]): boolean => o === "ok" || o === "reused"
+
+/** Gives up: done, no approve. A text of Ana for the current diff (ok or reused) is kept; otherwise outcome "error" and no text. */
+async function giveUp(row: ReviewRow, token: string, deps: ReviewDeps): Promise<void> {
+  console.error(`[reviews] gave_up review=${row.id}`)
+  await deps.store.update(row.id, token, isFinished(row.ai_outcome) ? { status: "done" } : { status: "done", ai_outcome: "error", comment: null, rubric_scores: {} })
+}
+
+/** The pause after a failed claim number `attempts` (1-based), from the next claim on. */
+export const retryAfter = (attempts: number, now: Date): Date => {
+  const minutes = CLAIM_BACKOFF_MINUTES[Math.min(Math.max(attempts, 1), CLAIM_BACKOFF_MINUTES.length) - 1]
+  return new Date(now.getTime() + minutes * 60_000)
+}
+
+/** A caught failure of a claim: the last claim gives up, any other pushes the lease by the backoff. Never throws. */
+async function onFailure(row: ReviewRow, token: string, deps: ReviewDeps, error: unknown): Promise<void> {
+  logError("review failed", error, "reviews")
+  try {
+    if (row.attempts >= MAX_CLAIMS) await giveUp(row, token, deps)
+    else await deps.store.setLeaseUntil(row.id, token, retryAfter(row.attempts, deps.now?.() ?? new Date()))
+  } catch (e) {
+    logError("review failure handling failed", e, "reviews")
+  }
 }
 
 /**
  * Background review of one pending record. Never throws; logs only codes (no provider text, diff or comment).
- * Does nothing while the pipeline is off (REVIEW_PIPELINE_LIVE). A failure leaves the row pending with its lease: it is taken again
- * when the lease expires (the cron drain), and the claims are counted (MAX_ATTEMPTS).
+ * Does nothing while the pipeline is off (REVIEW_PIPELINE_LIVE). A caught failure leaves the row pending with a pause (CLAIM_BACKOFF_MINUTES);
+ * a worker that died without a catch is retried when its 180 s lease expires. After MAX_CLAIMS claims the review is given up (see giveUp).
+ * `claim_review` and `listPendingIds` look at lease_until, so the pause needs no migration.
  * Documentation: https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request , https://docs.github.com/en/rest/pulls/reviews
  */
 export async function runReview(id: string, deps: ReviewDeps): Promise<void> {
   if (!deps.live) return
+  let claimed: ReviewRow | null
   try {
-    await processReview(id, deps)
+    claimed = await deps.store.claim(id, LEASE_SECONDS)
   } catch (error) {
-    logError("review failed", error, "reviews")
+    logError("review claim failed", error, "reviews")
+    return
+  }
+  if (!claimed || claimed.lease_token === null) return
+  const token = claimed.lease_token
+  try {
+    if (claimed.attempts > MAX_CLAIMS) await giveUp(claimed, token, deps)
+    else await processClaimed(claimed, token, deps)
+  } catch (error) {
+    await onFailure(claimed, token, deps, error)
   }
 }

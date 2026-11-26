@@ -55,6 +55,18 @@ export function createSupabaseReviewStore(db: Db = createAdminClient(), now: () 
       if (error) fail("reviews update", error)
       return (data ?? []).length > 0
     },
+    async setLeaseUntil(id, leaseToken, until) {
+      // Same guard as `update`. Documentation: https://supabase.com/docs/reference/javascript/update
+      const { data, error } = await db
+        .from("reviews")
+        .update({ lease_until: until.toISOString(), updated_at: now().toISOString() })
+        .eq("id", id)
+        .eq("lease_token", leaseToken)
+        .eq("status", "pending")
+        .select("id")
+      if (error) fail("reviews update", error)
+      return (data ?? []).length > 0
+    },
     async findReusable(ticketRunId, diffHash, excludeId) {
       const { data, error } = await db
         .from("reviews")

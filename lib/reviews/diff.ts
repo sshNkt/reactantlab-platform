@@ -30,4 +30,13 @@ export function addedLines(diff: string): string {
     .join("\n")
 }
 
+/** The code lines of a diff without the markers: headers (diff --git, index, ---, +++, @@) dropped, the first character (+, - or space) of every other line removed. */
+export function diffCode(diff: string): string {
+  return diff
+    .split("\n")
+    .filter((l) => !/^(diff --git |index |--- |\+\+\+ |@@)/.test(l))
+    .map((l) => (/^[+\- ]/.test(l) ? l.slice(1) : l))
+    .join("\n")
+}
+
 export const byteLength = (text: string): number => new TextEncoder().encode(text).length

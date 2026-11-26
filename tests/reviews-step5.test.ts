@@ -1,0 +1,202 @@
+import { afterEach, describe, expect, it, vi } from "vitest"
+import type { CallAiResult } from "@/lib/ai/call-ai"
+import { CLAIM_BACKOFF_MINUTES, MAX_CLAIMS, REVIEW_PIPELINE_LIVE } from "@/lib/reviews/config"
+import { createReviewGithub } from "@/lib/reviews/github"
+import { createReviewHooks } from "@/lib/reviews/on-grade"
+import { retryAfter, runReview } from "@/lib/reviews/worker"
+import type { TicketRun } from "@/lib/tickets/types"
+import { BOT_ID, fakeReviewDeps, HEAD, HEAD2, memoryReviewStore, seedPending, testsResult } from "./stubs/review-world"
+
+afterEach(() => vi.restoreAllMocks())
+const quiet = () => {
+  vi.spyOn(console, "error").mockImplementation(() => undefined)
+}
+
+describe("the pipeline is on", () => {
+  it("REVIEW_PIPELINE_LIVE is true", () => expect(REVIEW_PIPELINE_LIVE).toBe(true))
+})
+
+describe("worker order: reads before the write of the AI result", () => {
+  it("bot and listReviews come before the update with the decision, and only the POST after it", async () => {
+    const m = memoryReviewStore()
+    const id = await seedPending(m)
+    const f = fakeReviewDeps(m)
+    const events: string[] = []
+    const { update } = m.store
+    m.store.update = async (...a) => {
+      events.push(`update:${a[2].status ?? a[2].ai_outcome}`)
+      return update(...a)
+    }
+    const bot = f.deps.bot
+    f.deps.bot = async () => (events.push("bot"), bot())
+    const list = f.deps.github.listReviews
+    f.deps.github.listReviews = async (...a) => (events.push("listReviews"), list(...a))
+    const approve = f.deps.github.approve
+    f.deps.github.approve = async (...a) => (events.push("approve"), approve(...a))
+    await runReview(id, f.deps)
+    expect(events).toEqual(["bot", "listReviews", "update:ok", "approve", "update:done"])
+    expect(f.calls.approve[0].commitId).toBe(HEAD)
+  })
+
+  it("with a stored github_review_id there are no requests for the approve", async () => {
+    const m = memoryReviewStore()
+    const id = await seedPending(m, { github_review_id: 9 })
+    const f = fakeReviewDeps(m)
+    const bot = vi.fn(f.deps.bot)
+    f.deps.bot = bot
+    await runReview(id, f.deps)
+    expect(bot).not.toHaveBeenCalled()
+    expect(f.calls.listReviews).toBe(0)
+    expect(f.calls.approve).toEqual([])
+  })
+
+  it("adopts our own approve of this commit found before the write", async () => {
+    const m = memoryReviewStore()
+    const id = await seedPending(m)
+    const f = fakeReviewDeps(m, { reviews: [{ id: 31, state: "APPROVED", commitId: HEAD, authorId: BOT_ID }] })
+    await runReview(id, f.deps)
+    expect(f.calls.approve).toEqual([])
+    expect(m.rows.get(id)).toMatchObject({ status: "done", github_review_id: 31 })
+  })
+})
+
+describe("failed claims: pause and giving up", () => {
+  it("retryAfter follows the table 5, 10, 20, 40, 80 minutes", () => {
+    const now = new Date("2027-01-12T10:00:00Z")
+    expect([1, 2, 3, 4, 5].map((n) => (retryAfter(n, now).getTime() - now.getTime()) / 60_000)).toEqual([...CLAIM_BACKOFF_MINUTES])
+    expect(MAX_CLAIMS).toBe(6)
+  })
+
+  it("every caught failure pushes lease_until by the pause of its claim number, then the 6th gives up without an approve", async () => {
+    quiet()
+    const m = memoryReviewStore()
+    const id = await seedPending(m)
+    const f = fakeReviewDeps(m)
+    f.deps.github.getDiff = async () => {
+      throw new Error("boom")
+    }
+    for (let n = 1; n <= 5; n++) {
+      const start = m.clock.now
+      await runReview(id, f.deps)
+      expect(m.rows.get(id)).toMatchObject({ attempts: n, status: "pending" })
+      expect(Date.parse(m.rows.get(id)!.lease_until!) - start).toBe(CLAIM_BACKOFF_MINUTES[n - 1] * 60_000)
+      // inside the pause the row is not claimed
+      m.clock.now = start + CLAIM_BACKOFF_MINUTES[n - 1] * 60_000 - 1000
+      await runReview(id, f.deps)
+      expect(m.rows.get(id)!.attempts).toBe(n)
+      m.clock.now = start + CLAIM_BACKOFF_MINUTES[n - 1] * 60_000 + 1000
+    }
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    await runReview(id, f.deps)
+    expect(m.rows.get(id)).toMatchObject({ attempts: 6, status: "done", ai_outcome: "error", comment: null })
+    expect(err).toHaveBeenCalledWith(`[reviews] gave_up review=${id}`)
+    expect(f.calls.approve).toEqual([])
+  })
+
+  it("a claim number above MAX_CLAIMS gives up at once, keeping a finished text of Ana", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    const m = memoryReviewStore()
+    const id = await seedPending(m, { attempts: MAX_CLAIMS, ai_outcome: "ok", comment: "kept" })
+    const f = fakeReviewDeps(m)
+    await runReview(id, f.deps)
+    expect(m.rows.get(id)).toMatchObject({ status: "done", ai_outcome: "ok", comment: "kept" })
+    expect(err).toHaveBeenCalledWith(`[reviews] gave_up review=${id}`)
+    expect(f.calls.getPull).toBe(0)
+    expect(f.calls.approve).toEqual([])
+  })
+})
+
+describe("approve without Ana's text", () => {
+  it.each([
+    [{ kind: "limit", reason: "review_limit" }],
+    [{ kind: "budget", scope: "user" }],
+    [{ kind: "error", code: "timeout" }],
+    [{ kind: "too_large" }],
+    [{ kind: "ok", text: "x", callId: "c", provider: "stub" }],
+  ] as const)("%j: the approve has no body", async (ai) => {
+    const m = memoryReviewStore()
+    const id = await seedPending(m)
+    const f = fakeReviewDeps(m, { ai })
+    await runReview(id, f.deps)
+    expect(f.calls.approve).toEqual([{ commitId: HEAD, body: null }])
+  })
+
+  it("the GitHub call leaves the body field out when there is none", async () => {
+    const params: Record<string, unknown>[] = []
+    const gh = createReviewGithub(async () => ({ request: async (_r: string, p: Record<string, unknown>) => (params.push(p), { data: { id: 1 } }) }) as never)
+    await gh.approve({ owner: "o", name: "r" }, 5, HEAD, null)
+    await gh.approve({ owner: "o", name: "r" }, 5, HEAD, "")
+    expect(params.every((p) => !("body" in p))).toBe(true)
+    expect(params[0]).toMatchObject({ event: "APPROVE", commit_id: HEAD })
+  })
+
+  it("the sixth review of a ticket run: the AI limit answers, the learner is approved without Ana", async () => {
+    const m = memoryReviewStore()
+    m.tickets.set("t1", { id: "t1", userId: "u1", code: "SLOT-101", status: "in_review", prNumber: 5, headSha: HEAD, testsResult: testsResult(), repo: "org/repo" })
+    let calls = 0
+    const f = fakeReviewDeps(m)
+    f.deps.callAi = async (): Promise<CallAiResult> =>
+      ++calls <= 5 ? { kind: "ok", text: "Nice.", callId: `c${calls}`, provider: "anthropic" } : { kind: "limit", reason: "review_limit" }
+    const diffs = ["a", "b", "c", "d", "e", "f"]
+    let last = ""
+    for (const [i, d] of diffs.entries()) {
+      const sha = i === 5 ? HEAD2 : HEAD
+      m.rows.clear()
+      m.tickets.set("t1", { ...m.tickets.get("t1")!, headSha: sha, testsResult: testsResult({ head_sha: sha }) })
+      f.state.pull = { ...f.state.pull!, headSha: sha }
+      const row = await m.store.upsertForGrade({ userId: "u1", ticketRunId: "t1", headSha: sha, gradeRunId: 900 + i, gradeRunAttempt: 1, verdict: "approve", blockReason: null, status: "pending" })
+      m.tickets.set("t1", { ...m.tickets.get("t1")!, testsResult: testsResult({ head_sha: sha, run: { id: 900 + i, attempt: 1, url: null, completed_at: "x" } }) })
+      f.state.diff = d
+      await runReview(row.id, f.deps)
+      last = row.id
+    }
+    expect(m.rows.get(last)).toMatchObject({ ai_outcome: "limit", comment: null, status: "done" })
+    expect(f.calls.approve.at(-1)).toEqual({ commitId: HEAD2, body: null })
+  })
+
+  it("a code_review ticket (SLOT-202) is done at once: no schedule, and the worker does not approve it", async () => {
+    const m = memoryReviewStore()
+    const schedule = vi.fn()
+    const hooks = createReviewHooks({ store: m.store, schedule })
+    await hooks.onGradeCounted({ ticket: { id: "t1", type: "code_review" }, userId: "u1", result: testsResult({ ticket: "SLOT-202" }) })
+    expect(schedule).not.toHaveBeenCalled()
+    const row = [...m.rows.values()][0]
+    expect(row).toMatchObject({ status: "done", verdict: "approve" })
+    m.tickets.set("t1", { id: "t1", userId: "u1", code: "SLOT-202", status: "in_review", prNumber: 5, headSha: HEAD, testsResult: testsResult(), repo: "org/repo" })
+    const f = fakeReviewDeps(m)
+    await runReview(row.id, f.deps)
+    expect(f.calls.approve).toEqual([])
+    expect(f.calls.getPull).toBe(0)
+  })
+})
+
+describe("reconcile: a cheap select before the upsert", () => {
+  const ticket = (run: { id: number; attempt: number }): TicketRun =>
+    ({ id: "t1", user_id: "u1", type: "feature", status: "in_review", pr_number: 5, head_sha: HEAD, tests_result: testsResult({ run: { ...run, url: null, completed_at: "x" } }) }) as unknown as TicketRun
+
+  it("calls the RPC only when there is no record or its grade pair is older", async () => {
+    const m = memoryReviewStore()
+    const upsert = vi.spyOn(m.store, "upsertForGrade")
+    const find = vi.spyOn(m.store, "findForHead")
+    const hooks = createReviewHooks({ store: m.store })
+    await hooks.ensureForTicket(ticket({ id: 900, attempt: 1 }))
+    expect(upsert).toHaveBeenCalledTimes(1)
+    await hooks.ensureForTicket(ticket({ id: 900, attempt: 1 }))
+    await hooks.ensureForTicket(ticket({ id: 899, attempt: 3 }))
+    expect(upsert).toHaveBeenCalledTimes(1)
+    expect(find).toHaveBeenCalledTimes(3)
+    await hooks.ensureForTicket(ticket({ id: 900, attempt: 2 }))
+    expect(upsert).toHaveBeenCalledTimes(2)
+    await hooks.ensureForTicket(ticket({ id: 901, attempt: 1 }))
+    expect(upsert).toHaveBeenCalledTimes(3)
+  })
+
+  it("a failing select does not stop the record", async () => {
+    quiet()
+    const m = memoryReviewStore()
+    vi.spyOn(m.store, "findForHead").mockRejectedValue(new Error("db"))
+    const hooks = createReviewHooks({ store: m.store })
+    await hooks.ensureForTicket(ticket({ id: 900, attempt: 1 }))
+    expect(m.rows.size).toBe(1)
+  })
+})
