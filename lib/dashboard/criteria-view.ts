@@ -66,7 +66,7 @@ export const ticketNumber = (code: string): string => code.slice(code.lastIndexO
  * Plaque instead of the summary for an error or a block ("Дополнения P6"). Only the block (tests or CI changed)
  * is a hard one (danger colour). Null when the report is missing or fine.
  */
-export function noticeOf(report: TestsResult | null, code: string, prefix: string): Notice | null {
+export function noticeOf(report: TestsResult | null, code: string, prefix: string, type?: string): Notice | null {
   if (!report) return null
   const { notices } = dashboardCopy.ticket
   if (report.block_reason) return { text: notices.testsOrCiChanged, hard: true }
@@ -75,7 +75,8 @@ export function noticeOf(report: TestsResult | null, code: string, prefix: strin
     case "build_failed":
       return { text: notices.buildFailed, hard: false }
     case "no_tests":
-      return { text: notices.noTests(prefix.toLowerCase(), ticketNumber(code)), hard: false }
+      // code_review: the branch is Kai's, the tests are chosen by the code in the PR title.
+      return { text: type === "code_review" ? notices.noTestsKai(code) : notices.noTests(prefix.toLowerCase(), ticketNumber(code)), hard: false }
     default:
       // no_report, server_failed, unknown_ticket, internal (and an error without a kind).
       return { text: notices.testsNotRun, hard: false }

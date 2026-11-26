@@ -14,18 +14,19 @@ const FILES_LIMIT = 3000
 const statusOf = (e: unknown): number | undefined =>
   typeof e === "object" && e !== null && "status" in e ? Number((e as { status: unknown }).status) : undefined
 
-type PullData = {
+export type PullData = {
   number: number
   state: string
   merged?: boolean
   merged_at?: string | null
   created_at?: string | null
   updated_at: string
+  user?: { id?: number; login?: string } | null
   title: string
   head: { ref: string; sha: string; repo?: { id: number } | null }
   base: { ref: string; repo?: { id: number } | null }
 }
-const toPull = (p: PullData): PullInfo => ({
+export const toPull = (p: PullData): PullInfo => ({
   number: p.number,
   state: p.state === "open" ? "open" : "closed",
   merged: p.merged === true || (p.merged_at ?? null) !== null,
@@ -38,6 +39,7 @@ const toPull = (p: PullData): PullInfo => ({
   baseRepoId: p.base.repo?.id ?? null,
   createdAt: typeof p.created_at === "string" && Number.isFinite(Date.parse(p.created_at)) ? p.created_at : null,
   updatedAt: p.updated_at,
+  author: { id: typeof p.user?.id === "number" ? p.user.id : null, login: typeof p.user?.login === "string" ? p.user.login : null },
 })
 
 /**

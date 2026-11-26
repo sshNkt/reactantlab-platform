@@ -1,9 +1,11 @@
 import { GRADED_EVENT } from "./github"
-import { branchName, ticketCodeFromBranch } from "./branch"
+import { branchName, ticketCodeOfBranch } from "./branch"
 import type { TicketDeps } from "./deps"
 import { recordBranchPush } from "./push"
 import { isGradeWorkflowPath, processGradeRunEvent } from "./grade"
 import { byCode, loadLoop, type Loop } from "./loop"
+import { isOurApp } from "./kai-author"
+import { ensureKaiPulls } from "./kai-pr"
 import { withFreshPull } from "./observed"
 import { applyPullState } from "./sync-pull"
 import { int, obj, str, type Obj } from "./payload"
@@ -27,8 +29,10 @@ export async function handleTicketEvent(deps: TicketDeps, event: string, action:
   if (!loop) return
 
   if (event === "push") return handlePush(deps, loop, payload)
-  if (event === "pull_request") return handlePullRequestEvent(deps, loop, action, obj(payload.pull_request))
-  return handleWorkflowRun(deps, loop, action, obj(payload.workflow_run))
+  if (event === "pull_request") await handlePullRequestEvent(deps, loop, action, obj(payload.pull_request))
+  else await handleWorkflowRun(deps, loop, action, obj(payload.workflow_run))
+  // A merge (or a late green run) may have opened a code_review ticket: Kai opens his PR there (idempotent, a no-op without one to open).
+  await ensureKaiPulls(deps, loop)
 }
 
 /**
@@ -38,7 +42,7 @@ export async function handleTicketEvent(deps: TicketDeps, event: string, action:
 async function handlePush(deps: TicketDeps, loop: Loop, payload: Obj): Promise<void> {
   const ref = str(payload.ref)
   if (!ref) return
-  const ticket = byCode(loop, ticketCodeFromBranch(ref, loop.run.ticket_prefix))
+  const ticket = byCode(loop, ticketCodeOfBranch(loop.tickets, ref, loop.run.ticket_prefix))
   if (!ticket || !(ticket.status === "open" || ticket.status === "in_progress" || ticket.status === "in_review")) return
 
   const branch = branchName(ref)
@@ -48,12 +52,24 @@ async function handlePush(deps: TicketDeps, loop: Loop, payload: Obj): Promise<v
     return
   }
   const hasCommits = Array.isArray(payload.commits) && payload.commits.length > 0
+  const after = str(payload.after)
+  const realAfter = after !== null && REAL_SHA.test(after) && !/^0+$/.test(after) ? after : null
+  // A push by OUR App (Kai creating his branch) is not the student's Push: no steps, no feed line. Only the head is remembered,
+  // so that the reconcile does not find that commit as "changed" and count it. The sender is compared with the bot user of our App
+  // (`sender.id`, `sender.login`; another bot's push counts as a push): https://docs.github.com/en/webhooks/webhook-events-and-payloads#push (common property `sender`).
+  const sender = obj(payload.sender)
+  // Safeguard independent of who the sender is: the head that is recorded for the branch already (Kai's commit, written before the
+  // branch was created) is not a new push. The reconcile skips an unchanged head the same way (reconcileBranches).
+  if (ticket.type === "code_review" && realAfter !== null && ticket.branch_heads[branch] === realAfter) return
+  if (ticket.type === "code_review" && (await isOurApp(deps, { id: int(sender.id), login: str(sender.login) }))) {
+    if (realAfter !== null) await deps.store.recordBranchHead(ticket.id, branch, realAfter)
+    return
+  }
   await recordBranchPush(deps, loop, ticket, branch, hasCommits)
   // `after` = the head sha of the branch after the push (https://docs.github.com/en/webhooks/webhook-events-and-payloads#push).
   // Written after the push, and only for a push with commits: the reconcile compares branches with this record, and a push that
   // carries no commits must stay visible to it. A sha that is not a real one (all zeros = deleted branch) is not recorded.
-  const after = str(payload.after)
-  if (hasCommits && after !== null && REAL_SHA.test(after) && !/^0+$/.test(after)) await deps.store.recordBranchHead(ticket.id, branch, after)
+  if (hasCommits && realAfter !== null) await deps.store.recordBranchHead(ticket.id, branch, realAfter)
 }
 
 const REAL_SHA = /^[0-9a-f]{40}([0-9a-f]{24})?$/

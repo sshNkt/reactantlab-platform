@@ -331,6 +331,8 @@ export const dashboardCopy = {
     joined: (repo: string) => `You joined ${repo}`,
     branchPushed: (branch: string) => `You pushed ${branch}`,
     prOpened: (pr: number, ticket: string) => `You opened PR #${pr} for ${ticket}`,
+    // RL-14: PR that Kai (the GitHub App) opened for a code_review ticket (ТЗ дашборд, «PR Kai в тикете code_review»).
+    kaiPrOpened: (pr: number, ticket: string) => `Kai opened PR #${pr} for ${ticket}`,
     prNotLinked: (pr: number, ticket: string, after: string) => `PR #${pr} isn't linked: ${ticket} opens after ${after}`,
     testsResult: (passed: number, total: number, ticket: string) => `Tests: ${passed} of ${total} passed on ${ticket}`,
     testsBuildFailed: (ticket: string) => `Tests couldn't run on ${ticket}: the project doesn't build`,
@@ -339,6 +341,17 @@ export const dashboardCopy = {
     merged: (ticket: string) => `${ticket} merged · ticket done`,
     mergedUnpassed: (pr: number) => `PR #${pr} merged without passing tests`,
     sprintDone: (sprint: number) => `Sprint ${sprint} is done.`,
+  },
+  // The PR that Kai opens in the student's repository (ТЗ дашборд, «PR Kai в тикете code_review», approved 2026-11-26). The body is three lines.
+  kaiPr: {
+    title: (code: string) => `${code}: Cancel a booking from its page`,
+    body: [
+      "Adds booking cancellation: a Cancel button on the booking page (`/my-bookings/{id}`) and `POST /api/bookings/{id}/cancel`.",
+      "I checked it by hand: after the click the booking shows Cancelled.",
+      "Can you review it and push your fixes straight to this branch?",
+    ],
+    commitMessage: "feat: cancel booking from booking page",
+    authorName: "Kai",
   },
   ticketStatus: {
     done: "Done",
@@ -361,6 +374,12 @@ export const dashboardCopy = {
     prHint: "Open a pull request for your branch on GitHub.",
     testsHint: "Tests run on every push. Results show up here.",
     mergeHint: "Tests passed. Merge the pull request on GitHub.",
+    // code_review tickets (RL-14): Kai opens the PR, the student gets his branch, fixes it and approves. Texts: ТЗ дашборд, «PR Kai в тикете code_review».
+    kaiHints: {
+      branch: "Kai is opening a pull request for this ticket. It shows up here in a minute.",
+      push: "Get Kai's branch, fix the failing criteria and push:",
+      merge: "Tests passed. Approve Kai's pull request on GitHub, then merge it.",
+    },
     prState: { open: "Open", merged: "Merged" },
     copy: "Copy",
     copied: "Copied",
@@ -376,6 +395,7 @@ export const dashboardCopy = {
       testsNotRun: "Tests didn't run. Push again or view logs on GitHub.",
       testsOrCiChanged:
         "This PR changes tests or CI settings. Revert the changes in .github/ and tests/, then push again.",
+      noTestsKai: (code: string) => `No tests ran for this ticket. Keep ${code} in the pull request title and push again.`,
       noTests: (prefix: string, number: string) => `No tests ran for this ticket. Name your branch ${prefix}-${number}-… and push again.`,
     },
     viewLogs: "View logs on GitHub",

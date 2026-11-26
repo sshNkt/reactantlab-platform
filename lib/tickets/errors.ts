@@ -16,11 +16,13 @@ export class GithubRateLimitError extends Error {
   }
 }
 
-/** A database read or write failed (the message of the driver stays inside the error and is never logged). */
+/** A database read or write failed. `what` is a fixed label of the place; the message (`what: detail`, with the text of the driver) is for the thrower and tests only: the log prints `code` and `what`. */
 export class DbError extends Error {
+  readonly what: string
   constructor(what: string, detail: string) {
     super(`${what}: ${detail}`)
     this.name = "DbError"
+    this.what = what
   }
 }
 
@@ -95,4 +97,28 @@ export function errorLine(where: string, e: unknown, prefix = "tickets"): string
 
 export function logError(where: string, e: unknown, prefix = "tickets"): void {
   console.error(errorLine(where, e, prefix))
+}
+
+/**
+ * A short description of an error for the log, safe to print: the class name and the message, with URLs (query strings and all), tokens,
+ * `Bearer` values and JWTs cut out, at most 200 characters. Never headers, request bodies or the `request` object of octokit errors.
+ */
+export function safeDetail(e: unknown): string {
+  if (e instanceof DbError) return `what="${e.what}"`
+  const name = e instanceof Error ? e.name : typeof e
+  const raw = e instanceof Error ? e.message : ""
+  const message = raw
+    .replace(/https?:\/\/\S+/gi, "<url>")
+    .replace(/\b(Bearer|token|Basic)\s+\S+/gi, "$1 <redacted>")
+    .replace(/\b(gh[pousr]_|github_pat_)[A-Za-z0-9_]+/g, "<redacted>")
+    .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g, "<redacted>")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 200)
+  return message === "" ? `name=${name}` : `name=${name} message="${message}"`
+}
+
+/** `errorLine` plus `safeDetail`: for steps whose failures are otherwise just "unknown". A `DbError` prints only its code and `what`. */
+export function logErrorDetailed(where: string, e: unknown, prefix = "tickets"): void {
+  console.error(`${errorLine(where, e, prefix)} ${safeDetail(e)}`)
 }

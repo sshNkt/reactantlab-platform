@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest"
 import { baseRepoName, startProject, type InviteStatus, type RunRecord, type StartStore } from "@/lib/projects/start-project"
 import { resendInvite } from "@/lib/projects/resend-invite"
 import { reconcileInvite } from "@/lib/projects/reconcile"
-import { getInviteState } from "@/lib/github/server"
+import { getInviteState, safeError } from "@/lib/github/server"
+import { DbError } from "@/lib/tickets/errors"
 
 type Call = { route: string; params: Record<string, unknown> }
 const T = { invited_at: null, invite_checked_at: null }
@@ -355,5 +356,21 @@ describe("startProject: ticket runs", () => {
     const result = await startProject("u1", base(failing.store, fakeGh().gh, { ensureTicketRuns: async () => Promise.reject(new Error("db down")) }))
     expect(result).toMatchObject({ ok: true })
     spy.mockRestore()
+  })
+
+  it("a DbError of the ticket runs step is logged by its label only, never with the driver text", async () => {
+    const { store } = fakeStore()
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    const ensureTicketRuns = async () => Promise.reject(new DbError("ticket_runs insert", 'duplicate key value violates unique constraint "ticket_runs_pkey"'))
+    const result = await startProject("u1", base(store, fakeGh().gh, { ensureTicketRuns }))
+    expect(result).toMatchObject({ ok: true })
+    const logged = spy.mock.calls.map((c) => c.join(" ")).join("\n")
+    spy.mockRestore()
+    expect(logged).toContain('db_error what="ticket_runs insert"')
+    expect(logged).not.toMatch(/duplicate|violates|constraint|pkey/)
+  })
+
+  it("safeError prints only the label for a DbError", () => {
+    expect(safeError(new DbError("users select", "connection to server at 10.0.0.1 failed"))).toBe('db_error what="users select"')
   })
 })

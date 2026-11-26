@@ -50,6 +50,8 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[]; now?: 
   const revisions = new Map<string, number>()
   const revisionOf = (id: string) => revisions.get(id) ?? 0
 
+  /** `tickets.type` and `tickets.branch_name`: SLOT-202 is the code_review ticket with Kai's branch, all others follow the template. */
+  const contentOf = (code: string) => (code === "SLOT-202" ? { type: "code_review", branch_name: "kai/cancel-booking" } : { type: "feature", branch_name: `${code.toLowerCase()}-work` })
   const codeOf = (ticketId: string) => Object.values(sprintTickets).flat().find((t) => t.id === ticketId)!
   const sorted = (runId: string) => [...ticketRuns.values()].filter((t) => t.sprint_run_id === runId).sort((a, b) => a.position - b.position)
   const active = (list: SprintRunCtx[]) => list.filter((r) => r.completed_at === null).sort((a, b) => a.sprint_position - b.sprint_position)[0] ?? null
@@ -141,7 +143,7 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[]; now?: 
         const t = codeOf(r.ticket_id)
         const id = `tr${++seq}`
         ticketRuns.set(id, {
-          id, user_id: r.user_id, sprint_run_id: r.sprint_run_id, ticket_id: r.ticket_id, code: t.code, position: t.position,
+          id, user_id: r.user_id, sprint_run_id: r.sprint_run_id, ticket_id: r.ticket_id, code: t.code, position: t.position, ...contentOf(t.code),
           status: r.status, pr_number: null, head_sha: null, pr_branch: null, merged_head_sha: null, merged_pr_number: null, branch: null, branch_heads: {}, read_at: null, branch_pushed_at: null, pushed_at: null, attempts: 0,
           last_run_id: null, last_run_attempt: null, no_report_run_id: null, no_report_run_attempt: null, started_at: r.started_at, merged_at: null, tests_result: null,
         })

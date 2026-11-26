@@ -1,4 +1,5 @@
 import { dashboardCopy } from "@/lib/copy"
+import { ticketCommands } from "@/lib/dashboard/ticket-commands"
 import { stepHint } from "@/lib/dashboard/step-hint"
 import { criteriaRows, noticeOf } from "@/lib/dashboard/criteria-view"
 import type { TicketItem } from "@/lib/dashboard/load-sprint"
@@ -28,16 +29,12 @@ export function TicketScreen({ ticket, opensAfter, repo, ticketPrefix }: Props) 
   const repoUrl = repoUrlFromName(repo)
   const report = currentReport(ticket)
   const steps = stepsOf(ticket, !locked)
-  const hint = stepHint(currentStepKey(steps), ticket.branchName)
+  const hint = stepHint(currentStepKey(steps), ticket.branchName, ticket.type)
 
-  const commands = [
-    ...(repoUrl ? [{ id: "clone", command: `git clone ${repoUrl}.git` }] : []),
-    { id: "checkout", command: `git checkout -b ${ticket.branchName}` },
-    { id: "push", command: `git push -u origin ${ticket.branchName}` },
-  ]
+  const commands = ticketCommands(ticket.type, ticket.branchName, repoUrl)
   // A PR merged without passing tests: the ticket is open again and has no PR until a new one is linked.
   const mergedUnpassed = ticket.mergedUnpassedPr !== null && ticket.pr_number === null && ticket.status !== "done"
-  const notice = mergedUnpassed ? { text: dashboardCopy.ticket.notices.mergedUnpassed, hard: false } : noticeOf(report, ticket.code, ticketPrefix)
+  const notice = mergedUnpassed ? { text: dashboardCopy.ticket.notices.mergedUnpassed, hard: false } : noticeOf(report, ticket.code, ticketPrefix, ticket.type)
   const summary =
     report && !notice ? { passed: report.passed, total: report.total, completedAt: report.run.completed_at, attempt: ticket.attempts } : null
   const logsHref = report?.run.url?.startsWith("https://github.com/") ? report.run.url : null
