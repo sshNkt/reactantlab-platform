@@ -58,6 +58,9 @@ async function handlePush(deps: TicketDeps, loop: Loop, payload: Obj): Promise<v
   // so that the reconcile does not find that commit as "changed" and count it. The sender is compared with the bot user of our App
   // (`sender.id`, `sender.login`; another bot's push counts as a push): https://docs.github.com/en/webhooks/webhook-events-and-payloads#push (common property `sender`).
   const sender = obj(payload.sender)
+  // Safeguard independent of who the sender is: the head that is recorded for the branch already (Kai's commit, written before the
+  // branch was created) is not a new push. The reconcile skips an unchanged head the same way (reconcileBranches).
+  if (ticket.type === "code_review" && realAfter !== null && ticket.branch_heads[branch] === realAfter) return
   if (ticket.type === "code_review" && (await isOurApp(deps, { id: int(sender.id), login: str(sender.login) }))) {
     if (realAfter !== null) await deps.store.recordBranchHead(ticket.id, branch, realAfter)
     return

@@ -246,6 +246,29 @@ describe("push of Kai's branch", () => {
     expect(w.activity.filter((a) => a.kind === "branch_pushed").map((a) => a.params)).toEqual([{ ticket: "SLOT-202", branch: BRANCH }])
   })
 
+  it("the head recorded for the branch (Kai's commit) is not a push, whoever the sender is or whether the bot is known", async () => {
+    const { w, deps } = await withPr()
+    const kaiHead = w.byCode("SLOT-202").branch_heads[BRANCH]
+    const broken = { ...deps, kai: { ...deps.kai!, bot: async () => { throw new Error("down") } } }
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    await ev({ deps: broken }, "push", null, push({ type: "User", login: "student" }, kaiHead))
+    expect(w.byCode("SLOT-202").pushed_at).toBeNull()
+    expect(w.activity.some((a) => a.kind === "branch_pushed")).toBe(false)
+  })
+
+  it("the reconcile does not count the recorded head either, and counts a newer one", async () => {
+    const { w, deps } = await withPr()
+    w.branches.set(BRANCH, 1)
+    w.branchShas.set(BRANCH, w.byCode("SLOT-202").branch_heads[BRANCH])
+    w.clock.now += 61_000
+    await reconcile({ ...deps, kai: undefined }, "u1")
+    expect(w.byCode("SLOT-202").pushed_at).toBeNull()
+    w.branchShas.set(BRANCH, "e2".repeat(20))
+    w.clock.now += 61_000
+    await reconcile({ ...deps, kai: undefined }, "u1")
+    expect(w.byCode("SLOT-202").pushed_at).not.toBeNull()
+  })
+
   it("a push by another bot is a push of the ticket as before (only OUR App is skipped)", async () => {
     const { w, deps } = await withPr()
     await ev({ deps }, "push", null, push({ type: "Bot", id: 49699333, login: "dependabot[bot]" }))
