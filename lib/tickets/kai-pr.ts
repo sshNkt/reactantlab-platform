@@ -45,12 +45,16 @@ export type KaiOutcome = "skipped" | "created" | "existing" | "closed"
  * between them the shas can differ, and only one of them becomes the branch: therefore the head recorded as known is the one the branch
  * has after `createBranch` (re-read), not necessarily our commit. The commit sha is also recorded BEFORE the branch exists, as a guard
  * against the push webhook. A ticket without `started_at` gives an error (no commit is made): the date must be stable.
- * Known limit: for a few milliseconds (between recording our sha and the re-read after `createBranch`) a reconcile of a third process can
- * see the sha of the losing commit as the recorded head; it then judges the branch head (the winner's) as changed. The window is closed by
- * the re-read right after, and Kai's own commit is never counted as a push of the student by the actor check, so the effect is at most one late write.
+ * Known limit 1: for a few milliseconds (between recording the sha of the losing commit and recording the real head after `createBranch`)
+ * a reconcile of a third process (`reconcileBranches`, which does not look at the actor: it compares `branch_heads[name] !== sha` and
+ * `aheadBy > 0`) can count Kai's commit as a push of the student: step Branch/Push and the feed line `branch_pushed`, once per branch.
+ * The webhook is protected (the guard by the recorded head, `handle-event.ts` and `isOurApp` by sender); the reconcile is not. Accepted.
  * If `createBranch` or the re-read fails, one more read of the ref is tried and the real head recorded (so no sha the branch does not point at
- * stays in the record); then the original error goes up. After a rate limit that read will fail as well and is skipped silently: the record keeps
- * our sha, the next round finds no branch and repeats all steps (the commit is deterministic), so nothing is lost.
+ * stays in the record); then the original error goes up. Two cases when that read fails too (for example a rate limit):
+ * (a) the branch was not created: the next round repeats all steps, the commit is deterministic, nothing is lost;
+ * (b) the branch was created, but re-reading or recording the real head failed: the next round skips the steps (the branch exists). If our
+ * commit won, the record equals the head, no harm. If it lost (main moved between attempts) and our write landed after the winner's, the
+ * record keeps a foreign sha, and the nearest reconcile counts a false Push once. Known limit (needs a race, a moved main and a failure together).
  * Without `deps.kai` nothing happens. Errors go up to the caller (`ensureKaiPulls` logs them: code and status only).
  */
 export async function ensureKaiPull(deps: TicketDeps, loop: Loop, ticket: TicketRun): Promise<KaiOutcome> {
