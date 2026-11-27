@@ -38,7 +38,7 @@ async function lastApprove(deps: ReviewDeps, row: ReviewRow, token: string): Pro
 
 /**
  * After a failed last approve: the approve may have gone out while the write of "done" failed. Our own approve of the current target is looked up;
- * found = the row is closed as done with its id (no gave_up). Any failure of the check (or of this write) = null: the row is given up as before.
+ * found = the row is closed as done with its id (no gave_up). Any failure of the check (or of this write) = false: the row is given up as before.
  */
 async function approvedAlready(deps: ReviewDeps, row: ReviewRow, token: string): Promise<boolean> {
   try {

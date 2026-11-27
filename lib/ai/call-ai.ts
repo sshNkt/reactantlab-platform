@@ -96,14 +96,22 @@ function warnIfThreshold(deps: AiDeps, before: number, costUsd: number): void {
 type Reserved = { id: string; before: number; purpose: AiPurpose; estimatedCostUsd: number }
 
 /**
- * What a settled call costs. With usage: computed from it (the stub is free, its usage is fictional). Without usage (a failure after the request
- * was started: timeout, broken connection, any AiClientError): a review is journaled at the estimate of its reservation, so such a failure
- * still counts toward the per-ticket limit of 5 (reserve_ai_call counts error rows with cost_usd > 0) and the budgets; chat and the stub stay 0.
+ * Error codes of a review that is journaled at the reservation estimate when there is no usage: the request went out but no answer came back
+ * (our deadline or the SDK timeout, a broken connection). The provider may have processed and billed it even though the response never reached us.
+ * An explicit provider answer with an error (http_<status>, 4xx, 529), provider_error, unknown and anything else are not billed: cost 0.
  */
-function costOf(deps: AiDeps, reserved: Reserved, model: ModelId, usage: AiResponse["usage"] | null): number {
+const BILLABLE_WITHOUT_RESPONSE_CODES: readonly string[] = ["timeout", "connection"]
+
+/**
+ * What a settled call costs. With usage: computed from it (the stub is free, its usage is fictional). Without usage: a review is journaled at
+ * the estimate of its reservation only when the code is in BILLABLE_WITHOUT_RESPONSE_CODES (request sent, no answer), so such a failure counts
+ * toward the per-ticket limit of 5 (reserve_ai_call counts error rows with cost_usd > 0) and the budgets. Any other failure, chat and the stub: 0.
+ */
+function costOf(deps: AiDeps, reserved: Reserved, model: ModelId, usage: AiResponse["usage"] | null, code: string | null): number {
   if (deps.client.provider === "stub") return 0
   if (usage) return computeCostUsd(model, usage)
-  return reserved.purpose === "review" ? reserved.estimatedCostUsd : 0
+  if (reserved.purpose !== "review" || code === null) return 0
+  return BILLABLE_WITHOUT_RESPONSE_CODES.includes(code) ? reserved.estimatedCostUsd : 0
 }
 
 async function settle(
@@ -115,7 +123,7 @@ async function settle(
 ): Promise<void> {
   const latencyMs = Math.max(0, Math.round(deps.now() - startedAt))
   const usage = outcome.res?.usage ?? null
-  const costUsd = costOf(deps, reserved, model, usage)
+  const costUsd = costOf(deps, reserved, model, usage, outcome.ok ? null : outcome.code)
   await deps.store.finish({
     id: reserved.id,
     status: outcome.ok ? "ok" : "error",

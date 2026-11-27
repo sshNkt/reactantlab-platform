@@ -109,11 +109,22 @@ describe("callAi failures never throw", () => {
     expect(await callAi(params(), s.deps)).toEqual({ kind: "error", code: "http_529" })
     expect(s.finishes[0]).toMatchObject({ status: "error", errorCode: "http_529", inputTokens: null })
   })
-  it("review: a failure without usage is journaled at the estimate of the reservation (counts toward the limit and the budgets)", async () => {
+  it("review: a connection failure without usage is journaled at the estimate (counts toward the limit and the budgets)", async () => {
+    const s = setup({ client: { complete: async () => { throw new AiClientError("connection") } } })
+    await callAi(params(), s.deps)
+    expect(s.reserves[0].estimatedCostUsd).toBeGreaterThan(0)
+    expect(s.finishes[0]).toMatchObject({ errorCode: "connection", costUsd: s.reserves[0].estimatedCostUsd })
+  })
+  it("review: an explicit provider error (http_529) is journaled at 0", async () => {
     const s = setup({ client: { complete: async () => { throw new AiClientError("http_529") } } })
     await callAi(params(), s.deps)
     expect(s.reserves[0].estimatedCostUsd).toBeGreaterThan(0)
-    expect(s.finishes[0].costUsd).toBe(s.reserves[0].estimatedCostUsd)
+    expect(s.finishes[0]).toMatchObject({ errorCode: "http_529", costUsd: 0 })
+  })
+  it("review: http_401 is journaled at 0", async () => {
+    const s = setup({ client: { complete: async () => { throw new AiClientError("http_401") } } })
+    await callAi(params(), s.deps)
+    expect(s.finishes[0]).toMatchObject({ errorCode: "http_401", costUsd: 0 })
   })
   it("review: a timeout is journaled at the estimate", async () => {
     vi.useFakeTimers()
