@@ -1,0 +1,94 @@
+name: ci
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  code:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      # placeholder, not a secret
+      NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
+      # placeholder, not a secret
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ci-placeholder-not-a-key
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      # actions/setup-node v7.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+  migrations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      # supabase/setup-cli v3.2.0
+      - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13
+        with:
+          version: 3.1.0
+
+      - name: Start local database and apply all migrations
+        # On a clean runner, db start applies every migration from supabase/migrations
+        # in order and fails on the first error; seed.sql does not exist, the CLI only warns.
+        run: supabase db start
+
+      - name: Check that every migration file is recorded
+        env:
+          # Default local Supabase CLI database URL (well-known local password), not a secret.
+          LOCAL_DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: |
+          set -euo pipefail
+          files=$(find supabase/migrations -maxdepth 1 -name '*.sql' | wc -l)
+          applied=$(psql "$LOCAL_DB_URL" -At -c 'select count(*) from supabase_migrations.schema_migrations')
+          echo "migration files: $files, applied: $applied"
+          if [ "$files" -eq 0 ] || [ "$files" -ne "$applied" ]; then
+            echo "Migration count mismatch" >&2
+            exit 1
+          fi
+
+      - name: Stop local database
+        if: always()
+        run: supabase stop --no-backup
