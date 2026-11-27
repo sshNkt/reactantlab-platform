@@ -1,6 +1,8 @@
 import { getDashboardSession } from "@/lib/dashboard/session"
 import { currentTicket, loadSprintView, reconcileForScreen, type TicketItem } from "@/lib/dashboard/load-sprint"
 import { TicketScreen } from "@/components/dashboard/ticket/ticket-screen"
+import { TicketLive } from "@/components/dashboard/ticket/ticket-live"
+import { ticketStatusOf } from "@/lib/dashboard/ticket-status"
 import { PageTitle } from "@/components/dashboard/shared/page-title"
 import { errorLine } from "@/lib/tickets/errors"
 import { dashboardCopy } from "@/lib/copy"
@@ -32,7 +34,20 @@ export default async function TicketPage({ searchParams }: Props) {
   // Without an AI key the chat block is hidden entirely. A locked ticket has no chat; a Done one keeps its history, read-only.
   const chat = chatEnabled() && ticket.status !== "locked" ? await loadChat(ticket.id) : undefined
   const review = ticket.status !== "locked" && ticket.pr_number !== null ? await loadReview(ticket) : undefined
-  return <TicketScreen ticket={ticket} opensAfter={opensAfter} repo={view.run.repo} ticketPrefix={view.run.ticket_prefix} chat={chat} review={review} now={new Date()} />
+  // RL-31: the same functions as the status endpoint, so the client starts without a request. Locked and done tickets are not followed.
+  const status = ticketStatusOf(ticket, review?.state ?? { kind: "none" }, review?.recorded ?? true)
+  const followed = ticket.status !== "locked" && ticket.status !== "done"
+  // Known gap, accepted (RL-31 review): if `loadReview` fails the page counts the review as "none, recorded", while the endpoint may see
+  // "pending", so polling may not start (under-polling) until the next load or tab return. It never loops: the client compares polls only with polls.
+  return (
+    <>
+      {/* Invariant: `key` is the ticket run id. `TicketLive` keeps its state (last fingerprint, waiting, in-flight check) per ticket, so
+          moving between tickets (`/app/ticket?ticket=...`) must remount it; without the key the old ticket's state would carry over
+          (a false refresh and "Results updated", or the new ticket not polled). */}
+      {followed ? <TicketLive key={ticket.id} code={ticket.code} initialWaiting={status.waiting} initialFingerprint={status.fingerprint} /> : null}
+      <TicketScreen ticket={ticket} opensAfter={opensAfter} repo={view.run.repo} ticketPrefix={view.run.ticket_prefix} chat={chat} review={review} now={new Date()} />
+    </>
+  )
 }
 
 /** The chat must not take the ticket page down: on a database error the block is simply not shown. */

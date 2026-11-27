@@ -55,7 +55,8 @@ export async function currentReview(store: Pick<ReviewStore, "findForHead">, tic
 }
 
 export type EarlierReview = { id: string; at: string; detail: ReviewDetail }
-export type ReviewScreen = { state: ReviewCardState; earlier: EarlierReview[] }
+/** `recorded`: a review row exists for the current head (false until the record of the counted run is written). */
+export type ReviewScreen = { state: ReviewCardState; earlier: EarlierReview[]; recorded: boolean }
 
 /** Earlier reviews shown folded: at most this many. */
 export const EARLIER_LIMIT = 10
@@ -71,5 +72,5 @@ export async function loadReviewScreen(store: Pick<ReviewStore, "findForHead" | 
     const detail = toReviewDetail(r.rubricScores)
     return detail ? [{ id: r.id, at: r.updatedAt, detail }] : []
   })
-  return { state: cardStateOf(current), earlier }
+  return { state: cardStateOf(current), earlier, recorded: current !== null }
 }
