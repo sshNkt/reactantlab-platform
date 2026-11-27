@@ -11,7 +11,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   code:
@@ -70,12 +70,10 @@ jobs:
         with:
           version: 3.1.0
 
-      - name: Start local database
+      - name: Start local database and apply all migrations
+        # On a clean runner, db start applies every migration from supabase/migrations
+        # in order and fails on the first error; seed.sql does not exist, the CLI only warns.
         run: supabase db start
-
-      - name: Apply all migrations from scratch
-        # Local target by default; --no-seed because supabase/seed.sql does not exist.
-        run: supabase db reset --no-seed
 
       - name: Check that every migration file is recorded
         env:
