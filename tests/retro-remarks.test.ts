@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { anaRemark, buildRemarks, kaiRemark, noorRemark, reviewFacts, type RemarkTicket, type ReviewFactRow } from "@/lib/retro/remarks"
 import { countQuestions } from "@/lib/retro/facts"
 
-const t = (code: string, position: number, over: Partial<RemarkTicket> = {}): RemarkTicket => ({ code, position, redRuns: 0, hasFinalReview: true, firstReviewHadNotes: false, blocked: false, ...over })
+const t = (code: string, position: number, over: Partial<RemarkTicket> = {}): RemarkTicket => ({ code, position, type: "feature", redRuns: 0, hasFinalReview: true, firstReviewHadNotes: false, blocked: false, ...over })
 
 describe("Ana", () => {
   it("1: a block comes first, with the first blocked ticket, even when other reviews had notes", () => {
@@ -46,6 +46,12 @@ describe("Kai", () => {
   })
   it("2: n = 1 has its own text", () => {
     expect(kaiRemark([t("SLOT-101", 1), t("SLOT-102", 2, { redRuns: 1 })])).toBe("1 red run this sprint, and it ended green. That's normal.")
+  })
+  it("red runs on a code_review ticket (PR of Kai) do not count", () => {
+    const review = t("SLOT-202", 2, { type: "code_review", redRuns: 5 })
+    expect(kaiRemark([t("SLOT-201", 1), review])).toContain("Not a single red run")
+    expect(kaiRemark([t("SLOT-201", 1, { redRuns: 1 }), review])).toBe("1 red run this sprint, and it ended green. That's normal.")
+    expect(kaiRemark([t("SLOT-201", 1, { redRuns: 3 }), review])).toContain("SLOT-201 took 3 red runs.")
   })
   it("3: no red runs", () => {
     expect(kaiRemark([t("SLOT-101", 1)])).toBe("Not a single red run this sprint. Keep running the tests before you push.")

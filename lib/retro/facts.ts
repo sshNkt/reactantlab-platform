@@ -5,7 +5,7 @@ import { DbError } from "@/lib/tickets/errors"
 import { reviewFacts, type RemarkTicket, type ReviewFactRow } from "./remarks"
 
 type Db = ReturnType<typeof createAdminClient>
-export type RunRef = { id: string; code: string; position: number; head_sha: string | null }
+export type RunRef = { id: string; code: string; position: number; type: string; head_sha: string | null }
 
 const fail = (what: string, error: { message: string; code?: string }): never => {
   throw new DbError(what, error.message, error.code)
@@ -56,6 +56,6 @@ export async function loadRemarkTickets(db: Db, userId: string, runs: RunRef[]):
   const facts = reviewFacts(runs.map((r) => ({ ticketRunId: r.id, headSha: r.head_sha })), reviews)
   return runs.map((r) => {
     const f = facts.get(r.id)
-    return { code: r.code, position: r.position, redRuns: red.get(r.id) ?? 0, hasFinalReview: f?.hasFinalReview ?? false, firstReviewHadNotes: f?.firstReviewHadNotes ?? false, blocked: f?.blocked ?? false }
+    return { code: r.code, position: r.position, type: r.type, redRuns: red.get(r.id) ?? 0, hasFinalReview: f?.hasFinalReview ?? false, firstReviewHadNotes: f?.firstReviewHadNotes ?? false, blocked: f?.blocked ?? false }
   })
 }

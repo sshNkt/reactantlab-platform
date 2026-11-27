@@ -13,6 +13,8 @@ export type RemarkTicket = {
   code: string
   /** `tickets.position`. */
   position: number
+  /** `tickets.type`; a `code_review` ticket (PR of Kai) does not count for Kai's reply, as in the memory of RL-11. */
+  type: string
   /** Counted grade runs of the ticket with status failed (blocked, error and no_report runs are not counted). */
   redRuns: number
   /** The ticket has a final review of Ana (the AI one, at the merged head); only then `firstReviewHadNotes` is set. */
@@ -38,8 +40,9 @@ export function anaRemark(tickets: ReadonlyArray<RemarkTicket>): string {
   return reviewed.length > 0 ? remarks.ana.clean : remarks.ana.none
 }
 
-/** Kai: a ticket with 3+ red runs (the most; on a tie the smaller position), else red runs in total (1 has its own text), else none. */
-export function kaiRemark(tickets: ReadonlyArray<RemarkTicket>): string {
+/** Kai (tickets of type code_review are left out): a ticket with 3+ red runs (the most; on a tie the smaller position), else red runs in total (1 has its own text), else none. */
+export function kaiRemark(all: ReadonlyArray<RemarkTicket>): string {
+  const tickets = all.filter((t) => t.type !== "code_review")
   const worst = [...tickets].sort((a, b) => b.redRuns - a.redRuns || a.position - b.position)[0]
   if (worst && worst.redRuns >= KAI_MANY_RED_RUNS) return remarks.kai.many(worst.code, worst.redRuns)
   const total = tickets.reduce((sum, t) => sum + t.redRuns, 0)

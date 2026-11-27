@@ -39,7 +39,7 @@ export async function loadRetro(userId: string): Promise<RetroPageData> {
   if (completedAt === null || tickets.length === 0 || !tickets.every((t) => t.status === "done")) return { finished: false }
 
   const db = createAdminClient()
-  const refs: RunRef[] = tickets.map((t) => ({ id: t.id, code: t.code, position: t.position, head_sha: t.head_sha }))
+  const refs: RunRef[] = tickets.map((t) => ({ id: t.id, code: t.code, position: t.position, type: t.type, head_sha: t.head_sha }))
   const [runRow, sprintRow, feedbackRow, questions, remarkTickets] = await Promise.all([
     db.from("sprint_runs").select("created_at").eq("id", run.id).single(),
     db.from("sprints").select("title").eq("id", run.sprint_id).single(),
