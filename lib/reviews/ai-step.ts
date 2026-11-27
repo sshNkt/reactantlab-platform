@@ -46,13 +46,15 @@ export async function decideAi(deps: ReviewDeps, row: ReviewRow, ticket: ReviewT
   const content = await deps.store.loadTicketContent(row.ticket_run_id)
   if (!content) return withoutText("error", hash)
   const previous = await deps.store.findPreviousAnalysis(row.ticket_run_id, row.id)
+  // `deps.memory` (loadMemoryBlock) never throws: a failed read is an empty memory.
+  const memory = (await deps.memory?.(row.user_id)) ?? ""
 
   const result = await deps.callAi({
     purpose: "review",
     userId: row.user_id,
     sprintRunId: ticket.sprintRunId,
     ticketRunId: row.ticket_run_id,
-    ...deps.prompt.build({ ticket: content, diff: reviewDiff, previous }),
+    ...deps.prompt.build({ ticket: content, diff: reviewDiff, previous, memory }),
   })
   return interpret(deps, result, hash, { reviewNotes: content.reviewNotes, diff: reviewDiff, previous: previous !== null })
 }

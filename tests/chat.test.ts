@@ -26,7 +26,10 @@ function setup(opts: { ticket?: ChatTicket | null; history?: ChatHistoryItem[]; 
     getTicket: vi.fn(async (userId, id) => (opts.ticket === undefined ? (userId === "u1" && id === TR ? TICKET : null) : opts.ticket)),
     getKaiVoice: async () => (opts.voice === undefined ? "Warm, dry humour." : opts.voice),
     listHistory: async () => opts.history ?? [],
-    addExchange: async (r) => void added.push(r),
+    addExchange: async (r) => {
+      added.push(r)
+      return "m1"
+    },
     usedMessages: async () => opts.used ?? 1,
     hasChatInFlight: async () => opts.inFlight ?? false,
     recentTestRuns: async () => [],

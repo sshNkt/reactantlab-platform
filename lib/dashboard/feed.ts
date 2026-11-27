@@ -9,9 +9,15 @@ export type ActivityRow = {
   params: unknown
   url: string | null
   created_at: string
+  /** `memory_noted` rows: the note the event is about (`activity.memory_id`). Without it, or deleted, the event is not shown. */
+  memory?: { note: string; deleted_at: string | null } | null
 }
 
 export type FeedEvent = { id: string; text: string; href: string | null; at: string }
+
+/** Names of the teammates the feed may print: from the white list, never from the stored text. */
+const MEMORY_PERSONAS: Record<string, string> = { ana: "Ana", kai: "Kai", noor: "Noor" }
+const lowerFirst = (text: string): string => text.charAt(0).toLowerCase() + text.slice(1)
 
 const str = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null)
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null)
@@ -82,9 +88,19 @@ export function feedEvent(row: ActivityRow): FeedEvent | null {
       return make(ticket === null ? null : activity.reviewApproved(ticket), null)
     case "standup_posted":
       return make(activity.standupPosted, "/app/standup")
+    case "memory_noted": {
+      const persona = MEMORY_PERSONAS[str(p.persona) ?? ""]
+      const note = row.memory && row.memory.deleted_at === null ? str(row.memory.note) : null
+      return make(persona === undefined || note === null ? null : activity.memoryNoted(persona, lowerFirst(note)), "/app/team")
+    }
     default:
       return null
   }
+}
+
+/** Second guard after the query (loadActivity already leaves out the events of deleted notes before its limit): drops an event whose note is gone or deleted. */
+export function visibleActivity(rows: ReadonlyArray<ActivityRow>): ActivityRow[] {
+  return rows.filter((r) => r.kind !== "memory_noted" || (r.memory != null && r.memory.deleted_at === null))
 }
 
 export const FEED_LIMIT = 8

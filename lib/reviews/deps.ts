@@ -2,6 +2,7 @@ import "server-only"
 import { callAi } from "@/lib/ai/call-ai"
 import type { InstallationClient } from "@/lib/github/server"
 import { resolveAppBot } from "@/lib/tickets/kai-bot"
+import { loadMemoryBlock } from "@/lib/memory/load"
 import { anaReviewPrompt } from "./ana-prompt"
 import { REVIEW_PIPELINE_LIVE } from "./config"
 import { createReviewGithub } from "./github"
@@ -24,6 +25,7 @@ export function createReviewWorkerDeps(getClient: () => Promise<InstallationClie
     github: createReviewGithub(shared),
     bot: () => resolveAppBot(shared),
     prompt: anaReviewPrompt,
+    memory: (userId) => loadMemoryBlock("ana", userId),
     callAi: (params) => callAi(params),
   }
 }

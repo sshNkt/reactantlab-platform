@@ -7,6 +7,7 @@ import { ensureKaiPulls } from "./kai-pr"
 import { isOwnPull, linkPullRequest, matchByName, unlinkAndRebind } from "./link"
 import { recordBranchPush } from "./push"
 import { loadLoop, type Loop } from "./loop"
+import { ensureMemorySafe } from "@/lib/memory/ensure"
 import { ensureStandupsSafe } from "./standups"
 import { handleMergedPull } from "./merge"
 import { withFreshPull } from "./observed"
@@ -94,6 +95,8 @@ export async function reconcile(deps: TicketDeps, userId: string, options: Recon
     })
     // A ticket that a merge (or the settle above) opened: its standup. Idempotent, never throws.
     await ensureStandupsSafe(deps, run.id)
+    // RL-11: the team memory of the user, recomputed from the history (heals a write that failed at the merge). Idempotent, never throws.
+    await ensureMemorySafe(deps.memory, { userId: run.user_id, sprintRunId: run.id })
     return { ran: true }
   } catch (error) {
     // The GitHub rate limit is not a failure of this run: it goes up, so that the sweep stops and the screen does not go on.

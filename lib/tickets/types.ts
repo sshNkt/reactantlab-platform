@@ -117,6 +117,7 @@ export type ActivityKind =
   | "sprint_done"
   | "standup_posted"
   | "review_approved"
+  | "memory_noted"
 
 export type NewActivity = {
   user_id: string

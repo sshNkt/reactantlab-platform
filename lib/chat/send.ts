@@ -3,8 +3,11 @@ import { callAi, type CallAiParams, type CallAiResult } from "@/lib/ai/call-ai"
 import { TICKET_LIMITS } from "@/lib/ai/config"
 import { errorLine } from "@/lib/tickets/errors"
 import { HISTORY_MAX_MESSAGES, MAX_MESSAGE_CHARS } from "./limits"
+import { loadMemoryBlock } from "@/lib/memory/load"
+import { rememberChatQuestion } from "@/lib/memory/chat"
+import { createSupabaseMemoryStore } from "@/lib/memory/store"
 import { buildChatRequest } from "./prompt"
-import type { ChatStore } from "./store"
+import type { ChatStore, ChatTicket } from "./store"
 
 export type SendOutcome =
   | { status: "ok"; userText: string; kaiText: string; messagesLeft: number }
@@ -26,22 +29,40 @@ export type SendDeps = {
   call: (params: CallAiParams) => Promise<CallAiResult>
   enabled: () => boolean
   log: { error(line: string): void }
+  /** RL-11: Kai's memory block for the prompt. Must not throw (loadMemoryBlock turns a failed read into ""); absent = no memory. */
+  memory?: (userId: string) => Promise<string>
+  /** RL-11: the question was saved (the id of the student's message); writes Kai's note about a red criterion. Must not throw. Absent = nothing is remembered. */
+  remember?: (input: { ticket: ChatTicket; messageId: string }) => Promise<void>
 }
 
-export const defaultSendDeps = (store: ChatStore, enabled: () => boolean): SendDeps => ({ store, call: (p) => callAi(p), enabled, log: console })
+export const defaultSendDeps = (store: ChatStore, enabled: () => boolean): SendDeps => ({
+  store,
+  call: (p) => callAi(p),
+  enabled,
+  log: console,
+  memory: (userId) => loadMemoryBlock("kai", userId),
+  remember: async ({ ticket, messageId }) => {
+    await rememberChatQuestion(
+      createSupabaseMemoryStore(),
+      { userId: ticket.userId, sprintRunId: ticket.sprintRunId, ticketRunId: ticket.id, code: ticket.code, criteria: ticket.criteria, messageId },
+      (error) => console.error(errorLine("chat memory failed", error, "memory")),
+    )
+  },
+})
 
 /**
  * The pair is saved after a paid answer: one retry, and if that fails too the answer is still shown (the call is already
  * spent and journaled) and the log line names the journal row; only the code and the id are logged.
  */
-async function saveExchange(deps: SendDeps, row: Parameters<ChatStore["addExchange"]>[0], callId: string): Promise<void> {
+async function saveExchange(deps: SendDeps, row: Parameters<ChatStore["addExchange"]>[0], callId: string): Promise<string | null> {
   try {
-    await deps.store.addExchange(row)
+    return (await deps.store.addExchange(row)) ?? null
   } catch {
     try {
-      await deps.store.addExchange(row)
+      return (await deps.store.addExchange(row)) ?? null
     } catch (error) {
       deps.log.error(`${errorLine("chat save failed", error, "chat")} call_id=${callId}`)
+      return null
     }
   }
 }
@@ -74,8 +95,8 @@ export async function sendChatMessage(deps: SendDeps, input: { userId: string; t
     // Done = `ticket_runs.status === "done"`. Refused before the in-flight check, the context and callAi (reserve), so no budget is spent.
     if (ticket.status === "done") return { status: "closed" }
     if (await deps.store.hasChatInFlight(ticket.id)) return { status: "error" }
-    const [voice, history] = await Promise.all([deps.store.getKaiVoice(), deps.store.listHistory(ticket.id, HISTORY_MAX_MESSAGES)])
-    const request = buildChatRequest({ voice, ticket, history, message: text })
+    const [voice, history, memory] = await Promise.all([deps.store.getKaiVoice(), deps.store.listHistory(ticket.id, HISTORY_MAX_MESSAGES), (deps.memory?.(input.userId) ?? Promise.resolve(""))])
+    const request = buildChatRequest({ voice, ticket, history, message: text, memory })
     const result = await deps.call({
       purpose: "chat",
       userId: input.userId,
@@ -92,7 +113,15 @@ export async function sendChatMessage(deps: SendDeps, input: { userId: string; t
         // The stub's text ("[stub] AI is not configured.") is not an answer; with a key present it should not happen.
         if (result.provider === "stub") return { status: "error" }
         const kaiText = result.text.trim()
-        await saveExchange(deps, { userId: input.userId, ticketRunId: ticket.id, userText: text, kaiText }, result.callId)
+        const messageId = await saveExchange(deps, { userId: input.userId, ticketRunId: ticket.id, userText: text, kaiText }, result.callId)
+        // Only after the question was saved. A failure of the memory never changes the answer.
+        if (messageId && deps.remember) {
+          try {
+            await deps.remember({ ticket, messageId })
+          } catch {
+            // logged by the hook itself
+          }
+        }
         return { status: "ok", userText: text, kaiText, messagesLeft: left(await deps.store.usedMessages(ticket.id)) }
       }
       default:

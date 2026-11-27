@@ -1,5 +1,6 @@
 import type { GradeGithub } from "./github"
 import type { AppBot, KaiFile, KaiGithub } from "./kai-github"
+import type { MemoryStore } from "@/lib/memory/ensure"
 import type { StandupWriter } from "@/lib/standup/ensure"
 import type { ReviewHooks } from "@/lib/reviews/on-grade"
 import type { TicketStore } from "./store"
@@ -17,6 +18,8 @@ export type TicketDeps = {
   onRedRun?: (ticketRunId: string, userId: string) => Promise<void>
   /** RL-09: writes the review record of a counted grade run (and starts the worker where the caller wants it). Absent: no reviews are recorded. */
   reviews?: ReviewHooks
+  /** RL-11: the team memory is recomputed from the history when a ticket closes (and by the reconcile). Absent: no notes are written. */
+  memory?: MemoryStore
   now?: () => Date
 }
 

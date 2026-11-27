@@ -5,7 +5,7 @@ import type { ChatStore } from "./store"
 export const TWO_RED_RUNS_KEY = "two_red_runs"
 
 /** Red = status `failed`, the same sign the hook uses; rows written before `status` was stored fall back to passed < total. */
-const isRed = (r: { passed: number; total: number; status: string | null }): boolean => (r.status !== null ? r.status === "failed" : r.passed < r.total)
+export const isRedRun = (r: { passed: number; total: number; status: string | null }): boolean => (r.status !== null ? r.status === "failed" : r.passed < r.total)
 
 /**
  * "Two red runs in a row": the two newest counted runs of the ticket (feed rows `tests_result`, one per counted run, newest first)
@@ -15,6 +15,6 @@ const isRed = (r: { passed: number; total: number; status: string | null }): boo
  */
 export async function offerHelpAfterSecondRed(store: Pick<ChatStore, "recentTestRuns" | "addKaiNote">, ticketRunId: string, userId: string): Promise<boolean> {
   const runs = await store.recentTestRuns(ticketRunId, 2)
-  if (runs.length < 2 || !runs.every(isRed)) return false
+  if (runs.length < 2 || !runs.every(isRedRun)) return false
   return store.addKaiNote({ userId, ticketRunId, text: dashboardCopy.ticket.twoRedRuns, dedupeKey: TWO_RED_RUNS_KEY })
 }

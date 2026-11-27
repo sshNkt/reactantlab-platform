@@ -1,4 +1,5 @@
 import { DEFAULT_BRANCH } from "./github"
+import { ensureMemorySafe } from "@/lib/memory/ensure"
 import { isoNow, type TicketDeps } from "./deps"
 import type { Loop } from "./loop"
 import type { TicketRun } from "./types"
@@ -27,5 +28,7 @@ export async function handleMergedPull(deps: TicketDeps, loop: Loop, ticket: Tic
     return "ignored"
   }
   if (outcome === "ignored") console.info(`[tickets] pr #${pr.number} merged: ${ticket.code} is not in work`)
+  // RL-11: the ticket is closed (now or by an earlier call): the memory is recomputed from the history. Also on already_done, so that a failed write is repaired by a repeat. Never throws.
+  if (outcome === "done" || outcome === "already_done") await ensureMemorySafe(deps.memory, { userId: ticket.user_id, sprintRunId: ticket.sprint_run_id })
   return outcome === "already_done" ? "done" : outcome
 }

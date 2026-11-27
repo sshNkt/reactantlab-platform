@@ -14,7 +14,7 @@ import { ensureTicketRuns } from "@/lib/tickets/start"
 import { createSupabaseTicketStore } from "@/lib/tickets/supabase-store"
 import type { SprintRunCtx, TicketRun } from "@/lib/tickets/types"
 import { aiTipOf, asTestsResult, parseCriteria, type TicketCriterion } from "./criteria-view"
-import type { ActivityRow } from "./feed"
+import { visibleActivity, type ActivityRow } from "./feed"
 import { guardedReconcile } from "./reconcile-guard"
 import { TICKET_CONTENT_COLUMNS } from "./ticket-columns"
 
@@ -134,16 +134,24 @@ export const loadSprintMeta = cache(async (sprintId: string): Promise<{ title: s
   return { title: data.title as string, goal: data.goal as string }
 })
 
-/** The user's last events, newest first. */
+/**
+ * The user's last events, newest first. Events of deleted notes are left out in the query, before the limit, so that the feed still shows
+ * a full list (`visibleActivity` is the second guard for a note that is gone).
+ */
 export async function loadActivity(userId: string, limit: number): Promise<ActivityRow[]> {
-  const { data, error } = await createAdminClient()
+  const db = createAdminClient()
+  const deleted = await db.from("memories").select("id").eq("user_id", userId).not("deleted_at", "is", null)
+  if (deleted.error) throw new DbError("memories select", deleted.error.message)
+  const ids = (deleted.data ?? []).map((r) => r.id as string).filter((id) => /^[0-9a-f-]{36}$/i.test(id))
+  let query = db
     .from("activity")
-    .select("id, kind, params, url, created_at")
+    .select("id, kind, params, url, created_at, memory:memories(note, deleted_at)")
     .eq("user_id", userId)
-    .order("created_at", { ascending: false })
-    .limit(limit)
+  // https://postgrest.org/en/stable/references/api/tables_views.html#logical-operators (or, is, not.in): a row without a note is kept.
+  if (ids.length > 0) query = query.or(`memory_id.is.null,memory_id.not.in.(${ids.join(",")})`)
+  const { data, error } = await query.order("created_at", { ascending: false }).limit(limit)
   if (error) throw new DbError("activity select", error.message)
-  return (data ?? []) as ActivityRow[]
+  return visibleActivity((data ?? []) as unknown as ActivityRow[])
 }
 
 /** The ticket being worked on: the first that is not done; the last one if all are done. */

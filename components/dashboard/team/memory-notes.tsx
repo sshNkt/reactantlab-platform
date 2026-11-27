@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
+import { deleteMemoryNoteAction } from "@/app/app/team/actions"
 import { Button } from "@/components/ui/button"
 import { dashboardCopy } from "@/lib/copy"
 import { formatShortDate } from "@/lib/dashboard/format-date"
@@ -11,10 +12,11 @@ const { team } = dashboardCopy
 
 const DOT = { strength: "bg-success", "work-on": "bg-warning" } as const
 
-/** Notes a teammate remembers. Delete asks for confirmation; local state only (nothing is saved yet). */
+/** Notes a teammate remembers. Delete asks for confirmation, removes the note at once and puts it back (with an error text) if the server refuses. */
 export function MemoryNotes({ notes: initial }: { notes: ReadonlyArray<MemoryNote> }) {
   const [notes, setNotes] = useState(initial)
   const [confirming, setConfirming] = useState<string | null>(null)
+  const [failed, setFailed] = useState<string | null>(null)
 
   const deleteButtons = useRef(new Map<string, HTMLButtonElement>())
   const emptyRef = useRef<HTMLParagraphElement>(null)
@@ -30,11 +32,24 @@ export function MemoryNotes({ notes: initial }: { notes: ReadonlyArray<MemoryNot
   }, [notes, confirming])
 
   const remove = (id: string) => {
-    const index = notes.findIndex((note) => note.id === id)
-    const rest = notes.filter((note) => note.id !== id)
+    const before = notes
+    const index = before.findIndex((note) => note.id === id)
+    const rest = before.filter((note) => note.id !== id)
     focusAfter.current = (rest[index] ?? rest[index - 1])?.id ?? "empty"
     setNotes(rest)
     setConfirming(null)
+    setFailed(null)
+    // Optimistic: the note is put back where it was if the server did not delete it.
+    void deleteMemoryNoteAction(id).then(
+      (result) => result.ok || restore(before, id),
+      () => restore(before, id),
+    )
+  }
+
+  const restore = (before: ReadonlyArray<MemoryNote>, id: string) => {
+    focusAfter.current = id
+    setNotes((now) => (now.some((note) => note.id === id) ? now : before.filter((note) => note.id === id || now.some((n) => n.id === note.id))))
+    setFailed(id)
   }
 
   if (notes.length === 0) {
@@ -49,6 +64,11 @@ export function MemoryNotes({ notes: initial }: { notes: ReadonlyArray<MemoryNot
     <ul className="flex flex-col gap-3">
       {notes.map((note) => (
         <li key={note.id} className="flex flex-col gap-2 rounded-md border border-border bg-bg p-3">
+          {failed === note.id ? (
+            <p role="alert" className="text-body-sm text-danger">
+              {team.deleteError}
+            </p>
+          ) : null}
           <div className="flex items-start gap-2">
             <span aria-hidden="true" className={cn("mt-2 size-2 shrink-0 rounded-full", DOT[note.kind])} />
             <div className="flex min-w-0 flex-col">
@@ -58,7 +78,8 @@ export function MemoryNotes({ notes: initial }: { notes: ReadonlyArray<MemoryNot
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="font-mono text-mono-sm text-ink-muted">
-              {note.ticket} · {formatShortDate(note.date)}
+              {note.ticket ? `${note.ticket} · ` : ""}
+              {formatShortDate(note.date)}
             </p>
             {confirming === note.id ? (
               <div role="group" aria-label={team.confirmDelete} className="flex flex-wrap items-center gap-2">

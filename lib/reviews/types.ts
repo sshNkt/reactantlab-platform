@@ -119,7 +119,7 @@ export interface ReviewGithub {
   approve(repo: RepoRef, number: number, commitId: string, body: string | null): Promise<number>
 }
 
-export type ReviewPromptInput = { ticket: TicketContent; diff: string; previous: PreviousReview | null }
+export type ReviewPromptInput = { ticket: TicketContent; diff: string; previous: PreviousReview | null; /** The memory block of Ana (RL-11), ready for `system`; absent or empty = none. */ memory?: string }
 export type ReviewAnalysis = { comment: string; rubricScores: RubricScores }
 
 /** The prompt of Ana's review and the reading of the answer. Implementation: ./ana-prompt.ts. */
@@ -138,6 +138,8 @@ export type ReviewDeps = {
   /** The bot user of our App: only its own approve counts as already posted. */
   bot: () => Promise<AppBot>
   prompt: ReviewPrompt
+  /** RL-11: Ana's memory block for the student's `system`. Must not throw (loadMemoryBlock turns a failed read into ""); absent = no memory. */
+  memory?: (userId: string) => Promise<string>
   callAi: (params: CallAiParams) => Promise<CallAiResult>
   env?: Record<string, string | undefined>
   /** The clock of the backoff; the system clock when absent. */
