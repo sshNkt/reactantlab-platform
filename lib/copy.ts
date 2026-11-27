@@ -446,6 +446,10 @@ export const dashboardCopy = {
     // RL-09 step 0, approved by the owner 2026-11-26 (ТЗ дашборд, «Тикет»): a Done ticket's chat is read-only.
     chatClosed: "This ticket is done. Ask Kai on your current ticket.",
     chatError: "Kai couldn't answer just now. Try again in a minute.",
+    // RL-32, approved by the owner 2026-11-27 (ТЗ дашборд, «Тикет»): the line under a sent message, the mark and the button of a message that did not go.
+    kaiTyping: "Kai is typing…",
+    notSent: "Not sent.",
+    retry: "Retry",
     twoRedRuns: "Two red runs in a row — happens to everyone. Want to go through the failing test together? Ask me here.",
     // RL-09 (ТЗ дашборд, «Тикет»), approved by the owner 2026-11-27.
     reviewing: "Ana is reviewing your pull request…",
