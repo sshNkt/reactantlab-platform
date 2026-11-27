@@ -1,6 +1,7 @@
 import type { GradeGithub } from "./github"
 import type { AppBot, KaiFile, KaiGithub } from "./kai-github"
 import type { StandupWriter } from "@/lib/standup/ensure"
+import type { ReviewHooks } from "@/lib/reviews/on-grade"
 import type { TicketStore } from "./store"
 
 /** What Kai needs to open his PR in a student's repository. Absent: the ticket loop works without it (no PR is created). */
@@ -14,6 +15,8 @@ export type TicketDeps = {
   standups?: StandupWriter
   /** RL-10: called after a red (failed) grade run was counted; the chat adds Kai's offer after the second red run in a row. */
   onRedRun?: (ticketRunId: string, userId: string) => Promise<void>
+  /** RL-09: writes the review record of a counted grade run (and starts the worker where the caller wants it). Absent: no reviews are recorded. */
+  reviews?: ReviewHooks
   now?: () => Date
 }
 

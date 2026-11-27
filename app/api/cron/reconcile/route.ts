@@ -5,12 +5,15 @@ import { reconcileAll } from "@/lib/tickets/reconcile-all"
 import { getInstallationClient } from "@/lib/github/server"
 import { createGradeGithub } from "@/lib/tickets/github-api"
 import { createRl10Deps } from "@/lib/chat/hooks"
+import { drainPendingReviews } from "@/lib/reviews/drain"
+import { createReviewRecorder, createReviewWorkerDeps } from "@/lib/reviews/deps"
 import { createKaiDeps } from "@/lib/tickets/kai-deps"
 import { createSupabaseTicketStore } from "@/lib/tickets/supabase-store"
 
 // The answer is 202 at once; the sweep runs in `after`, inside this limit too: https://nextjs.org/docs/app/api-reference/functions/after#duration
-// The sweep budget (SWEEP_BUDGET_MS = 45 s) stays below this limit: https://nextjs.org/docs/app/api-reference/file-conventions/route-segment-config/maxDuration
-export const maxDuration = 60
+// The sweep budget (SWEEP_BUDGET_MS = 45 s) plus one pending review (RL-09: a Sonnet call of up to 62 s plus GitHub calls) stays below this limit:
+// https://nextjs.org/docs/app/api-reference/file-conventions/route-segment-config/maxDuration
+export const maxDuration = 150
 
 export async function POST(request: Request): Promise<Response> {
   return handleCron(request, {
@@ -19,7 +22,16 @@ export async function POST(request: Request): Promise<Response> {
     sweep: async () => {
       // One client per sweep (not per GitHub call); the installation token lives about an hour, a sweep at most 60 s.
       const client = await getInstallationClient()
-      return reconcileAll({ store: createSupabaseTicketStore(), gh: createGradeGithub(async () => client), kai: createKaiDeps(async () => client), ...createRl10Deps() })
+      // Reviews created by the sweep stay pending (no schedule): the drain below, and later sweeps, run them.
+      const counts = await reconcileAll({
+        store: createSupabaseTicketStore(),
+        gh: createGradeGithub(async () => client),
+        kai: createKaiDeps(async () => client),
+        ...createRl10Deps(),
+        reviews: createReviewRecorder(),
+      })
+      await drainPendingReviews(createReviewWorkerDeps(async () => client))
+      return counts
     },
   })
 }

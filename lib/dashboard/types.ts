@@ -3,13 +3,11 @@ export type PersonaKey = "ana" | "kai" | "noor"
 
 export type RubricKey = "edgeCases" | "structure" | "readability" | "robustness" | "fitsCodebase"
 export type RubricLevel = "good" | "improve" | "attention"
-export type ReviewView = {
-  status: "approved" | "changes-requested"
-  at: string
+/** Ana's analysis of one review as the screen shows it (from `reviews.rubric_scores`, checked: lib/reviews/screen.ts). */
+export type ReviewDetail = {
   summary: string
+  remarks: ReadonlyArray<{ rubric: RubricKey; text: string }>
   rubrics: ReadonlyArray<{ key: RubricKey; level: RubricLevel; comment: string }>
-  /** Hard block (changed tests or CI, secret in code, diff outside the ticket): red banner above the rubrics. */
-  block?: { explanation: string }
 }
 
 export type StandupLine = { persona: PersonaKey; text: string }

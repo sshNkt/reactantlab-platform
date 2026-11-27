@@ -15,9 +15,13 @@ describe("review_notes stays on the server", () => {
     expect(TICKET_CONTENT_COLUMNS).not.toContain("*")
   })
 
-  it("is not mentioned in app, components or lib", () => {
+  // The one place that reads it: the review prompt loader (service role). It must stay a server-only module.
+  const LOADER = join("lib", "reviews", "supabase-store.ts")
+
+  it("is not mentioned in app, components or lib, except in the server-only loader of the review prompt", () => {
     const hits = ["app", "components", "lib"].flatMap(walk).filter((f) => readFileSync(f, "utf8").includes("review_notes"))
-    expect(hits).toEqual([])
+    expect(hits).toEqual([LOADER])
+    expect(readFileSync(LOADER, "utf8")).toContain('import "server-only"')
   })
 
   it("no query of the tickets table selects everything", () => {

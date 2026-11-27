@@ -12,6 +12,8 @@ export type SendOutcome =
   | { status: "invalid" }
   /** Not the user's ticket run, or it is locked. */
   | { status: "forbidden" }
+  /** The ticket is Done (merged): its chat is read-only. Nothing is reserved or called. */
+  | { status: "closed" }
   /** AI is off (no key): the chat does not exist. */
   | { status: "disabled" }
   | { status: "limit" }
@@ -69,6 +71,8 @@ export async function sendChatMessage(deps: SendDeps, input: { userId: string; t
   try {
     const ticket = await deps.store.getTicket(input.userId, input.ticketRunId)
     if (!ticket || ticket.status === "locked") return { status: "forbidden" }
+    // Done = `ticket_runs.status === "done"`. Refused before the in-flight check, the context and callAi (reserve), so no budget is spent.
+    if (ticket.status === "done") return { status: "closed" }
     if (await deps.store.hasChatInFlight(ticket.id)) return { status: "error" }
     const [voice, history] = await Promise.all([deps.store.getKaiVoice(), deps.store.listHistory(ticket.id, HISTORY_MAX_MESSAGES)])
     const request = buildChatRequest({ voice, ticket, history, message: text })

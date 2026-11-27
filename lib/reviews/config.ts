@@ -1,0 +1,30 @@
+/** Lease of one worker claim (claim_review): a live claim blocks other workers; it is above the AI timeout (60 s + 2 s) and the GitHub calls. */
+export const LEASE_SECONDS = 180
+/**
+ * `reviews.attempts` counts claims since the last grade update, and claim_review has already counted the current one. The AI is
+ * called only while attempts <= MAX_ATTEMPTS: after three claims that did not finish (the worker died or GitHub failed each time),
+ * the fourth claim and later ones do not call the AI (ai_outcome "error") and only finish the approve by the tests.
+ */
+export const MAX_ATTEMPTS = 3
+/**
+ * Claims in all, whatever the reason (the AI limit above is only about the AI call). A claim that ends with a caught error leaves the row
+ * pending with `lease_until` pushed by CLAIM_BACKOFF_MINUTES[attempts - 1]; after the MAX_CLAIMS-th failed claim the review is given up:
+ * done, ai_outcome "error", no approve, a loud log line `[reviews] gave_up review=<id>`.
+ */
+export const MAX_CLAIMS = 6
+/** Pause before the next claim after a failed claim number n = 1..5 (index n - 1), in minutes. */
+export const CLAIM_BACKOFF_MINUTES = [5, 10, 20, 40, 80] as const
+/** The diff of the PR is downloaded up to this size (bytes of the response); above it GitHub's diff is not read at all (ai_outcome "too_large"). */
+export const MAX_DIFF_DOWNLOAD_BYTES = 200_000
+/** What is sent to the AI: the diff without lock files above this size (bytes) is not sent (ai_outcome "too_large", the learner is approved by the tests). */
+export const MAX_REVIEW_DIFF_BYTES = 60_000
+/** Pages of 100 reviews read when looking for the bot's own approve. */
+export const REVIEW_LIST_PAGES = 3
+/** Pending reviews the cron run works through after the sweep. */
+export const DRAIN_LIMIT = 1
+/**
+ * The pipeline is on (RL-09 step 5): `runReview` and the drain work on pending rows, and the bot posts the approve after the tests.
+ * Without ANTHROPIC_API_KEY the AI client is the stub: the approve is still posted (by the tests alone) and a loud error is logged once.
+ * Switching it off (false) makes `runReview` and the drain return at once; pending rows wait.
+ */
+export const REVIEW_PIPELINE_LIVE = true

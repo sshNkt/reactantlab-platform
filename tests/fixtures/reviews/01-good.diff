@@ -1,0 +1,14 @@
+diff --git a/lib/services.ts b/lib/services.ts
+index 3f2a1b7..9c4d0e2 100644
+--- a/lib/services.ts
++++ b/lib/services.ts
+@@ -1,7 +1,7 @@
+-import { asc } from "drizzle-orm"
++import { asc, eq } from "drizzle-orm"
+ import { db } from "@/db"
+ import { services } from "@/db/schema"
+ 
+ export async function listServices() {
+-  return db.select().from(services).orderBy(asc(services.name))
++  return db.select().from(services).where(eq(services.isActive, true)).orderBy(asc(services.name))
+ }

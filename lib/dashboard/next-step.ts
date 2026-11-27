@@ -13,8 +13,12 @@ export type SprintProgress = {
     total: number
     /** The current report is a block (tests or CI changed). */
     blocked?: boolean
-    /** Ana has left a review on this ticket. No review exists yet (RL-09): the screen passes false. */
-    hasReview?: boolean
+    /** The bot approved the current head (a stored GitHub review id, PR open and not merged): Home state 8. */
+    approved?: boolean
+    /** The number of the open PR (the "Merge on GitHub" link). */
+    pr?: number | null
+    /** The review row of the current head was closed with close_reason = 'gave_up'. */
+    reviewGaveUp?: boolean
     /** The standup of this ticket exists and the user has not opened the Standup screen (RL-10). */
     standupUnread?: boolean
   } | null
@@ -37,7 +41,8 @@ export type NextStep =
   | { key: "see-results"; code: string; failed: number; total: number }
   | { key: "tests-running"; code: string }
   | { key: "tests-passed"; code: string }
-  | { key: "review-left"; code: string }
+  | { key: "approved"; code: string; pr: number | null }
+  | { key: "review-gave-up"; code: string }
   | { key: "tests-error"; code: string }
   | { key: "tests-blocked"; code: string }
   | { key: "retro"; sprint: number }
@@ -50,9 +55,9 @@ export const LAST_SPRINT_POSITION = 2
 
 /**
  * The single "next step" of Home (ТЗ дашборд, states 1-10).
- *   5 (standup unread, ticket has no test results yet): "Your team is waiting at standup." / Join standup.   8 (approved, not merged): does not occur, there is no approve yet.
+ *   5 (standup unread, ticket has no test results yet): "Your team is waiting at standup." / Join standup.   8: the bot approved the current head, the PR is not merged -> "Ana approved SLOT-NNN. You can merge." / Merge on GitHub.
  *   6: ticket without PR -> Continue / Open ticket.
- *   7: with a PR: running -> "Tests are running"; green -> "passed the tests" (or "Ana left a review" when there is one);
+ *   7: with a PR: running -> "Tests are running"; green -> state 8 "Ana approved SLOT-NNN. You can merge." when the bot approved, "Ana couldn't review this commit" when the review gave up, else "passed the tests";
  *      error -> "Tests didn't run" / See results; block -> its own text / See results;
  *      failed -> "Tests failed: N of M" / See results (N = failed criteria, M = criteria that ran).
  *   9: sprint done -> Open retro; 10: the last sprint done -> View your work.
@@ -76,7 +81,8 @@ export function pickNextStep({ accessStatus, inviteStatus, progress }: NextStepI
     case "running":
       return { key: "tests-running", code: ticket.code }
     case "passed":
-      return { key: ticket.hasReview ? "review-left" : "tests-passed", code: ticket.code }
+      if (ticket.approved) return { key: "approved", code: ticket.code, pr: ticket.pr ?? null }
+      return { key: ticket.reviewGaveUp ? "review-gave-up" : "tests-passed", code: ticket.code }
     case "error":
       return { key: ticket.blocked ? "tests-blocked" : "tests-error", code: ticket.code }
     default:

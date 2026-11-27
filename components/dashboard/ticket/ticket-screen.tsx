@@ -5,6 +5,7 @@ import { criteriaRows, noticeOf } from "@/lib/dashboard/criteria-view"
 import type { TicketItem } from "@/lib/dashboard/load-sprint"
 import { currentReport, currentStepKey, isHardBlock, stepsOf, testsStateOf, typeKeyOf, uiStatusOf } from "@/lib/dashboard/ticket-view"
 import { repoUrlFromName } from "@/lib/projects/repo-url"
+import type { ReviewScreen } from "@/lib/reviews/read"
 import { AiTip } from "./ai-tip"
 import { Commands } from "./commands"
 import { Criteria } from "./criteria"
@@ -12,6 +13,7 @@ import { KaiChat, type ChatView } from "./kai-chat"
 import { MarkRead } from "./mark-read"
 import { PrBlock } from "./pr-block"
 import { ProgressSteps } from "./progress-steps"
+import { ReviewSection } from "./review-section"
 import { TicketHeader } from "./ticket-header"
 
 type Props = {
@@ -24,10 +26,14 @@ type Props = {
   ticketPrefix: string
   /** Chat with Kai: messages and counter. Undefined = the chat is hidden (no AI key). */
   chat?: ChatView
+  /** Ana's review (card state and earlier reviews), loaded on the server. Undefined = nothing to show (not loaded or none). */
+  review?: ReviewScreen
+  /** The time of the render, for the relative times. */
+  now?: Date
 }
 
 /** Ticket screen: wide left column, sticky right column (AI tip when set, Commands). One column on mobile. */
-export function TicketScreen({ ticket, opensAfter, repo, ticketPrefix, chat }: Props) {
+export function TicketScreen({ ticket, opensAfter, repo, ticketPrefix, chat, review, now = new Date() }: Props) {
   const locked = ticket.status === "locked"
   const repoUrl = repoUrlFromName(repo)
   const report = currentReport(ticket)
@@ -74,7 +80,8 @@ export function TicketScreen({ ticket, opensAfter, repo, ticketPrefix, chat }: P
               testsHard={isHardBlock(report)}
               merged={ticket.status === "done"}
             />
-            {/* Review of Ana: no block at all until a real review exists (RL-06, RL-09). */}
+            {/* Review of Ana: no block at all until there is something to show (RL-06, RL-09). */}
+            {review ? <ReviewSection state={review.state} earlier={review.earlier} now={now} /> : null}
           </>
         ) : null}
       </div>
@@ -83,7 +90,7 @@ export function TicketScreen({ ticket, opensAfter, repo, ticketPrefix, chat }: P
         <aside className="flex w-full flex-col gap-4 lg:sticky lg:top-20 lg:w-80 lg:shrink-0 lg:self-start">
           {ticket.aiTip ? <AiTip text={ticket.aiTip} repoUrl={repoUrl} /> : null}
           <Commands commands={commands} codespaceHref={repoUrl} />
-          {chat ? <KaiChat ticketRunId={ticket.id} initial={chat} /> : null}
+          {chat ? <KaiChat ticketRunId={ticket.id} initial={chat} closed={ticket.status === "done"} /> : null}
         </aside>
       )}
     </div>

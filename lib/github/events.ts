@@ -82,6 +82,8 @@ export type WebhookDeps = {
    * parses an artifact and can take longer than GitHub waits for an answer. Without it the event is handled before answering.
    */
   defer?: (task: () => Promise<void>) => void
+  /** Called after the delivery was marked processed (not on failure): the route starts the review workers it collected (RL-09). Never fails the delivery. */
+  afterProcessed?: () => void
 }
 
 /** Events answered at once and handled after the response (see `WebhookDeps.defer`). */
@@ -144,6 +146,11 @@ export async function handleWebhook(request: Request, deps: WebhookDeps): Promis
         if (!(await store.markProcessed(deliveryId, claim.token))) {
           // The claim expired and another handler took the delivery over; the work is idempotent, so this is only a note.
           console.info(`[github-webhook] claim taken over before processed mark event=${event} delivery=${deliveryId}`)
+        }
+        try {
+          deps.afterProcessed?.()
+        } catch (error) {
+          console.error(`[github-webhook] after-processed failed event=${event} delivery=${deliveryId} ${codeText(error)}`)
         }
       } catch (error) {
         await store.releaseClaim(deliveryId, claim.token).catch(() => {

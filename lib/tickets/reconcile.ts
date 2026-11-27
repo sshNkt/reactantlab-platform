@@ -88,6 +88,10 @@ export async function reconcile(deps: TicketDeps, userId: string, options: Recon
     await step("branches", () => reconcileBranches(deps, loop))
     await reconcilePulls(deps, loop)
     await step("merged without passing", () => reconcileUnpassedMerges(deps, loop))
+    // RL-09: the review record of a result that has none (lost hook, redelivery). Idempotent; an error does not stop the reconcile.
+    await step("reviews", async () => {
+      for (const ticket of await deps.store.listTicketRuns(run.id)) await deps.reviews?.ensureForTicket(ticket)
+    })
     // A ticket that a merge (or the settle above) opened: its standup. Idempotent, never throws.
     await ensureStandupsSafe(deps, run.id)
     return { ran: true }

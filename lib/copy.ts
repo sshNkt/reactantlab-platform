@@ -303,12 +303,13 @@ export const dashboardCopy = {
     openTicket: "Open ticket",
     testsRunning: (ticket: string) => `Tests are running on ${ticket}.`,
     testsPassed: (ticket: string) => `${ticket} passed the tests.`,
-    reviewLeft: (ticket: string) => `Ana left a review on ${ticket}.`,
     testsDidntRun: (ticket: string) => `Tests didn't run on ${ticket}.`,
     testsBlocked: "The tests didn't run: this pull request changes test or CI files. Restore them and push again.",
     testsFailed: (failed: number, total: number) => `Tests failed: ${failed} of ${total}`,
     seeResults: "See results",
-    approved: "Ana approved SLOT-102. You can merge.",
+    approved: (ticket: string) => `Ana approved ${ticket}. You can merge.`,
+    // Same line as dashboardCopy.ticket.reviewGaveUp (ТЗ дашборд, "Ревью Ana не состоялось"): Home, state "the review did not happen".
+    reviewGaveUp: "Ana couldn't review this commit. Push a new commit to try again.",
     mergeOnGithub: "Merge on GitHub",
     sprintDone: (sprint: number) => `Sprint ${sprint} is done.`,
     openRetro: "Open retro",
@@ -343,6 +344,8 @@ export const dashboardCopy = {
     sprintDone: (sprint: number) => `Sprint ${sprint} is done.`,
     // RL-10 (ТЗ дашборд, лента: «Standup»).
     standupPosted: "Ana posted today's standup",
+    // RL-09 (ТЗ дашборд, лента: «Ревью»): only the approve is written, never "requested changes".
+    reviewApproved: (ticket: string) => `Ana approved ${ticket}`,
   },
   // The PR that Kai opens in the student's repository (ТЗ дашборд, «PR Kai в тикете code_review», approved 2026-11-26). The body is three lines.
   kaiPr: {
@@ -423,8 +426,14 @@ export const dashboardCopy = {
     chatLimit: "Kai is busy. Try the spec or the tests.",
     // RL-10, approved by the owner 2026-11-26 (ТЗ дашборд, «Тикет»).
     chatEmpty: "Stuck on the spec, a test or an error? Ask Kai.",
+    // RL-09 step 0, approved by the owner 2026-11-26 (ТЗ дашборд, «Тикет»): a Done ticket's chat is read-only.
+    chatClosed: "This ticket is done. Ask Kai on your current ticket.",
     chatError: "Kai couldn't answer just now. Try again in a minute.",
     twoRedRuns: "Two red runs in a row — happens to everyone. Want to go through the failing test together? Ask me here.",
+    // RL-09 (ТЗ дашборд, «Тикет»), approved by the owner 2026-11-27.
+    reviewing: "Ana is reviewing your pull request…",
+    reviewGaveUp: "Ana couldn't review this commit. Push a new commit to try again.",
+    reviewTooBig: "This change is too big to review. Smaller pull requests are easier to review.",
     reviewLimit: "Ana has reviewed this ticket 5 times. Get the tests green — the bot will approve on passing tests.",
     aiOffline: "The AI team is offline for now. Tests and merges still work.",
     messagesLeft: "messages left",

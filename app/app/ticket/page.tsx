@@ -1,5 +1,5 @@
 import { getDashboardSession } from "@/lib/dashboard/session"
-import { currentTicket, loadSprintView, reconcileForScreen } from "@/lib/dashboard/load-sprint"
+import { currentTicket, loadSprintView, reconcileForScreen, type TicketItem } from "@/lib/dashboard/load-sprint"
 import { TicketScreen } from "@/components/dashboard/ticket/ticket-screen"
 import { PageTitle } from "@/components/dashboard/shared/page-title"
 import { errorLine } from "@/lib/tickets/errors"
@@ -7,6 +7,8 @@ import { dashboardCopy } from "@/lib/copy"
 import { chatEnabled } from "@/lib/chat/enabled"
 import { loadChatView } from "@/lib/chat/load"
 import { createSupabaseChatStore } from "@/lib/chat/store"
+import { loadReviewScreen } from "@/lib/reviews/read"
+import { createSupabaseReviewStore } from "@/lib/reviews/supabase-store"
 
 type Props = { searchParams: Promise<{ ticket?: string | string[] }> }
 
@@ -27,9 +29,10 @@ export default async function TicketPage({ searchParams }: Props) {
   }
   const index = view.tickets.indexOf(ticket)
   const opensAfter = ticket.status === "locked" ? (view.tickets[index - 1]?.code ?? null) : null
-  // Without an AI key the chat block is hidden entirely. A locked ticket has no chat.
+  // Without an AI key the chat block is hidden entirely. A locked ticket has no chat; a Done one keeps its history, read-only.
   const chat = chatEnabled() && ticket.status !== "locked" ? await loadChat(ticket.id) : undefined
-  return <TicketScreen ticket={ticket} opensAfter={opensAfter} repo={view.run.repo} ticketPrefix={view.run.ticket_prefix} chat={chat} />
+  const review = ticket.status !== "locked" && ticket.pr_number !== null ? await loadReview(ticket) : undefined
+  return <TicketScreen ticket={ticket} opensAfter={opensAfter} repo={view.run.repo} ticketPrefix={view.run.ticket_prefix} chat={chat} review={review} now={new Date()} />
 }
 
 /** The chat must not take the ticket page down: on a database error the block is simply not shown. */
@@ -38,6 +41,16 @@ async function loadChat(ticketRunId: string) {
     return await loadChatView(createSupabaseChatStore(), ticketRunId)
   } catch (error) {
     console.error(errorLine("chat load failed", error, "chat"))
+    return undefined
+  }
+}
+
+/** Like the chat: a failure of the review block does not take the ticket page down. Only narrow selects, never the comment of the PR or the reviewer notes. */
+async function loadReview(ticket: TicketItem) {
+  try {
+    return await loadReviewScreen(createSupabaseReviewStore(), ticket)
+  } catch (error) {
+    console.error(errorLine("review load failed", error, "reviews"))
     return undefined
   }
 }

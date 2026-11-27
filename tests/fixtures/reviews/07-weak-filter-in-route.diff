@@ -1,0 +1,12 @@
+diff --git a/app/api/services/route.ts b/app/api/services/route.ts
+index 5d2e8a1..b7f3c90 100644
+--- a/app/api/services/route.ts
++++ b/app/api/services/route.ts
+@@ -3,5 +3,6 @@ import { listServices } from "@/lib/services"
+ 
+ export async function GET() {
+   const services = await listServices()
+-  return NextResponse.json(services)
++  const active = services.filter((service) => service.isActive)
++  return NextResponse.json(active)
+ }

@@ -21,12 +21,14 @@ type PanelProps = {
   text: string
   pending: boolean
   problem: Problem
+  /** Done ticket: history only, no field, no button, no counter. */
+  closed: boolean
   onText: (value: string) => void
   onSubmit: () => void
 }
 
 /** The chat itself: header, messages, notice, form, counter. Presentational; the state lives in KaiChat (shared by the desktop and the mobile copy). */
-function ChatPanel({ messages, messagesLeft, text, pending, problem, onText, onSubmit }: PanelProps) {
+function ChatPanel({ messages, messagesLeft, text, pending, problem, closed, onText, onSubmit }: PanelProps) {
   const fieldId = useId()
   const endRef = useRef<HTMLLIElement>(null)
   const limitReached = messagesLeft <= 0 || problem === "limit"
@@ -57,7 +59,7 @@ function ChatPanel({ messages, messagesLeft, text, pending, problem, onText, onS
         <span className="text-body-sm text-ink-muted">{copy.personas.kai.role}</span>
       </div>
       {messages.length === 0 ? (
-        <p className="text-body-sm text-ink-muted">{ticket.chatEmpty}</p>
+        closed ? null : <p className="text-body-sm text-ink-muted">{ticket.chatEmpty}</p>
       ) : (
         <ol role="log" aria-label={ticket.askKai} className="flex max-h-72 flex-col gap-2 overflow-y-auto">
           {messages.map((message) => (
@@ -75,34 +77,40 @@ function ChatPanel({ messages, messagesLeft, text, pending, problem, onText, onS
           <li ref={endRef} aria-hidden="true" />
         </ol>
       )}
-      {limitReached ? <p className="text-body-sm text-ink-muted">{ticket.chatLimit}</p> : null}
-      {problem === "budget" ? <p className="text-body-sm text-ink-muted">{ticket.aiOffline}</p> : null}
-      {problem === "error" ? (
-        <p role="alert" className="text-body-sm text-danger">
-          {ticket.chatError}
-        </p>
-      ) : null}
-      <form onSubmit={submit} aria-busy={pending} className="flex items-end gap-2">
-        <textarea
-          id={fieldId}
-          rows={2}
-          value={text}
-          maxLength={MAX_MESSAGE_CHARS}
-          disabled={blocked}
-          readOnly={pending}
-          aria-label={ticket.chatPlaceholder}
-          placeholder={ticket.chatPlaceholder}
-          onChange={(event) => onText(event.target.value)}
-          onKeyDown={onKeyDown}
-          className="min-h-10 min-w-0 flex-1 resize-none rounded-sm border border-border-control bg-surface-raised px-3 py-2 text-body-sm text-ink placeholder:text-ink-subtle disabled:opacity-50"
-        />
-        <Button type="submit" size="icon" disabled={!canSend} aria-label={dashboardCopy.retro.send} title={dashboardCopy.retro.send}>
-          {pending ? <Loader2 aria-hidden="true" strokeWidth={1.5} className="animate-spin motion-reduce:animate-none" /> : <Send aria-hidden="true" strokeWidth={1.5} />}
-        </Button>
-      </form>
-      <p role="status" className="text-caption text-ink-muted">
-        {messagesLeft} {ticket.messagesLeft}
-      </p>
+      {closed ? (
+        <p className="text-body-sm text-ink-muted">{ticket.chatClosed}</p>
+      ) : (
+        <>
+          {limitReached ? <p className="text-body-sm text-ink-muted">{ticket.chatLimit}</p> : null}
+          {problem === "budget" ? <p className="text-body-sm text-ink-muted">{ticket.aiOffline}</p> : null}
+          {problem === "error" ? (
+            <p role="alert" className="text-body-sm text-danger">
+              {ticket.chatError}
+            </p>
+          ) : null}
+          <form onSubmit={submit} aria-busy={pending} className="flex items-end gap-2">
+            <textarea
+              id={fieldId}
+              rows={2}
+              value={text}
+              maxLength={MAX_MESSAGE_CHARS}
+              disabled={blocked}
+              readOnly={pending}
+              aria-label={ticket.chatPlaceholder}
+              placeholder={ticket.chatPlaceholder}
+              onChange={(event) => onText(event.target.value)}
+              onKeyDown={onKeyDown}
+              className="min-h-10 min-w-0 flex-1 resize-none rounded-sm border border-border-control bg-surface-raised px-3 py-2 text-body-sm text-ink placeholder:text-ink-subtle disabled:opacity-50"
+            />
+            <Button type="submit" size="icon" disabled={!canSend} aria-label={dashboardCopy.retro.send} title={dashboardCopy.retro.send}>
+              {pending ? <Loader2 aria-hidden="true" strokeWidth={1.5} className="animate-spin motion-reduce:animate-none" /> : <Send aria-hidden="true" strokeWidth={1.5} />}
+            </Button>
+          </form>
+          <p role="status" className="text-caption text-ink-muted">
+            {messagesLeft} {ticket.messagesLeft}
+          </p>
+        </>
+      )}
     </section>
   )
 }
@@ -112,7 +120,7 @@ function ChatPanel({ messages, messagesLeft, text, pending, problem, onText, onS
  * A message goes to the server action and is shown only with Kai's answer; on a failure the text stays in the field and nothing is kept.
  * Without a key the screen does not render this component at all.
  */
-export function KaiChat({ ticketRunId, initial }: { ticketRunId: string; initial: ChatView }) {
+export function KaiChat({ ticketRunId, initial, closed = false }: { ticketRunId: string; initial: ChatView; closed?: boolean }) {
   const [messages, setMessages] = useState<ReadonlyArray<ChatMessage>>(initial.messages)
   const [messagesLeft, setMessagesLeft] = useState(initial.messagesLeft)
   const [text, setText] = useState("")
@@ -149,7 +157,7 @@ export function KaiChat({ ticketRunId, initial }: { ticketRunId: string; initial
     }
   }
 
-  const panel = { messages, messagesLeft, text, pending, problem, onText: setText, onSubmit: () => void submit() }
+  const panel = { messages, messagesLeft, text, pending, problem, closed, onText: setText, onSubmit: () => void submit() }
   return (
     <>
       <div className="hidden lg:block">

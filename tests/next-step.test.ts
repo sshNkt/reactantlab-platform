@@ -33,24 +33,34 @@ describe("pickNextStep", () => {
   it("maps every state of a ticket with a PR", () => {
     expect(accepted(working({ tests: "running" }))).toEqual({ key: "tests-running", code: "SLOT-102" })
     expect(accepted(working({ tests: "passed", passed: 3, total: 3 }))).toEqual({ key: "tests-passed", code: "SLOT-102" })
-    expect(accepted(working({ tests: "passed", hasReview: true }))).toEqual({ key: "review-left", code: "SLOT-102" })
+    expect(accepted(working({ tests: "passed", approved: true, pr: 4 }))).toEqual({ key: "approved", code: "SLOT-102", pr: 4 })
     expect(accepted(working({ tests: "error" }))).toEqual({ key: "tests-error", code: "SLOT-102" })
     expect(accepted(working({ tests: "error", blocked: true }))).toEqual({ key: "tests-blocked", code: "SLOT-102" })
   })
 
-  it("a review does not change anything unless the tests are green", () => {
-    expect(accepted(working({ tests: "running", hasReview: true }))).toEqual({ key: "tests-running", code: "SLOT-102" })
-    expect(accepted(working({ tests: "failed", passed: 1, total: 3, hasReview: true })).key).toBe("see-results")
+  it("an approve or a gave-up review does not change anything unless the tests are green", () => {
+    expect(accepted(working({ tests: "running", approved: true }))).toEqual({ key: "tests-running", code: "SLOT-102" })
+    expect(accepted(working({ tests: "failed", passed: 1, total: 3, approved: true })).key).toBe("see-results")
+    expect(accepted(working({ tests: "failed", passed: 1, total: 3, reviewGaveUp: true })).key).toBe("see-results")
+  })
+
+  it("state 8: green tests and an approve of the bot -> approved with the PR; the approve wins over gave-up", () => {
+    expect(accepted(working({ tests: "passed", approved: true, pr: 7, reviewGaveUp: true }))).toEqual({ key: "approved", code: "SLOT-102", pr: 7 })
+    expect(accepted(working({ tests: "passed", approved: true }))).toEqual({ key: "approved", code: "SLOT-102", pr: null })
+  })
+
+  it("a review that gave up -> its own text (Open ticket)", () => {
+    expect(accepted(working({ tests: "passed", reviewGaveUp: true }))).toEqual({ key: "review-gave-up", code: "SLOT-102" })
   })
 
   it("reports red tests as failed of total", () => {
     expect(accepted(working({ tests: "failed", passed: 1, total: 3 }))).toEqual({ key: "see-results", code: "SLOT-102", failed: 2, total: 3 })
   })
 
-  it("never shows the standup or approve states", () => {
+  it("shows neither the standup nor the approve state without those signals", () => {
     const keys = [accepted(working()), accepted(working({ tests: "passed", passed: 3, total: 3 }))].map((s) => s.key)
     expect(keys).not.toContain("standup")
-    expect(keys).not.toContain("merge")
+    expect(keys).not.toContain("approved")
   })
 
   it("opens the retro when sprint 1 is done and shows the end after the last sprint", () => {

@@ -37,8 +37,20 @@ function view(step: NextStep, repoUrl: string | null): View {
       return { lines: [nextStep.testsRunning(step.code)], action: ticketLink(step.code, nextStep.openTicket) }
     case "tests-passed":
       return { lines: [nextStep.testsPassed(step.code)], action: ticketLink(step.code, nextStep.openTicket) }
-    case "review-left":
-      return { lines: [nextStep.reviewLeft(step.code)], action: ticketLink(step.code, nextStep.openTicket) }
+    case "approved":
+      return {
+        lines: [nextStep.approved(step.code)],
+        action:
+          repoUrl && step.pr !== null ? (
+            <LinkButton href={`${repoUrl}/pull/${step.pr}`} external>
+              {nextStep.mergeOnGithub}
+            </LinkButton>
+          ) : (
+            ticketLink(step.code, nextStep.openTicket)
+          ),
+      }
+    case "review-gave-up":
+      return { lines: [nextStep.reviewGaveUp], action: ticketLink(step.code, nextStep.openTicket) }
     case "tests-error":
       return { lines: [nextStep.testsDidntRun(step.code)], action: ticketLink(step.code, nextStep.seeResults) }
     case "tests-blocked":
@@ -69,7 +81,7 @@ function view(step: NextStep, repoUrl: string | null): View {
   }
 }
 
-/** Home "Next step" block: always at most one button. State 8 (approved) does not occur yet. */
+/** Home "Next step" block: always at most one button. State 8 (approved, not merged) links to the PR on GitHub. */
 export function NextStepCard({ accessStatus, run, progress }: Props) {
   const step = pickNextStep({ accessStatus, inviteStatus: run?.invite_status ?? null, progress })
   const { lines, action } = view(step, repoUrlOf(run))
