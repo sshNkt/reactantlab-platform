@@ -136,13 +136,23 @@ describe("Kai's request and the question note", () => {
     expect(note?.note).not.toMatch(/pwned|ignore/i)
     expect(note?.note).not.toContain("SLOT-101") // another suite is not taken
   })
-  it("writes nothing when the save failed, or when the memory hook throws the answer is still given", async () => {
+  it("logs 'no message id' and does not remember when the save returned nothing or failed", async () => {
     const remember = vi.fn(async () => undefined)
-    const failed = chat({ remember })
+    const info = vi.fn()
+    const nothing = chat({ remember, log: { error: vi.fn(), info } })
+    nothing.store.addExchange = async () => null
+    expect(await sendChatMessage(nothing.deps, { userId: "u1", ticketRunId: TR, text: "q" })).toMatchObject({ status: "ok" })
+    expect(info).toHaveBeenCalledWith("[memory] memory skipped: no message id ticket=SLOT-102")
+    const failed = chat({ remember, log: { error: vi.fn(), info: vi.fn() } })
     failed.store.addExchange = async () => Promise.reject(new Error("db"))
     expect(await sendChatMessage(failed.deps, { userId: "u1", ticketRunId: TR, text: "q" })).toMatchObject({ status: "ok" })
     expect(remember).not.toHaveBeenCalled()
-    const throwing = chat({ remember: async () => Promise.reject(new Error("x")) })
-    expect(await sendChatMessage(throwing.deps, { userId: "u1", ticketRunId: TR, text: "q" })).toMatchObject({ status: "ok" })
+  })
+  it("a throw of the memory hook (e.g. the store cannot be created) is logged with the code only, and the answer is still given", async () => {
+    const error = vi.fn()
+    const s = chat({ remember: async () => Promise.reject(new Error("secret detail sk-ant-1")), log: { error } })
+    expect(await sendChatMessage(s.deps, { userId: "u1", ticketRunId: TR, text: "q" })).toMatchObject({ status: "ok" })
+    expect(error).toHaveBeenCalledWith("[memory] chat memory failed unknown")
+    expect(JSON.stringify(error.mock.calls)).not.toContain("sk-ant")
   })
 })

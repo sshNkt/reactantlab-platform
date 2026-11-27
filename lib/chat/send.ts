@@ -28,7 +28,7 @@ export type SendDeps = {
   store: ChatStore
   call: (params: CallAiParams) => Promise<CallAiResult>
   enabled: () => boolean
-  log: { error(line: string): void }
+  log: { error(line: string): void; info?(line: string): void }
   /** RL-11: Kai's memory block for the prompt. Must not throw (loadMemoryBlock turns a failed read into ""); absent = no memory. */
   memory?: (userId: string) => Promise<string>
   /** RL-11: the question was saved (the id of the student's message); writes Kai's note about a red criterion. Must not throw. Absent = nothing is remembered. */
@@ -45,7 +45,7 @@ export const defaultSendDeps = (store: ChatStore, enabled: () => boolean): SendD
     await rememberChatQuestion(
       createSupabaseMemoryStore(),
       { userId: ticket.userId, sprintRunId: ticket.sprintRunId, ticketRunId: ticket.id, code: ticket.code, criteria: ticket.criteria, messageId },
-      (error) => console.error(errorLine("chat memory failed", error, "memory")),
+      console,
     )
   },
 })
@@ -115,11 +115,15 @@ export async function sendChatMessage(deps: SendDeps, input: { userId: string; t
         const kaiText = result.text.trim()
         const messageId = await saveExchange(deps, { userId: input.userId, ticketRunId: ticket.id, userText: text, kaiText }, result.callId)
         // Only after the question was saved. A failure of the memory never changes the answer.
-        if (messageId && deps.remember) {
-          try {
-            await deps.remember({ ticket, messageId })
-          } catch {
-            // logged by the hook itself
+        if (deps.remember) {
+          if (!messageId) deps.log.info?.(`[memory] memory skipped: no message id ticket=${ticket.code}`)
+          else {
+            try {
+              await deps.remember({ ticket, messageId })
+            } catch (error) {
+              // e.g. the memory store could not be created: the answer is still given.
+              deps.log.error(errorLine("chat memory failed", error, "memory"))
+            }
           }
         }
         return { status: "ok", userText: text, kaiText, messagesLeft: left(await deps.store.usedMessages(ticket.id)) }

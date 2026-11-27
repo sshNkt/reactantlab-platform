@@ -205,8 +205,30 @@ describe("Kai: a question while a criterion is red", () => {
     expect(await rememberChatQuestion(store, { ...base, criteria: [{ text: "a", state: "passed" }] })).toBe(false)
     expect(calls).toHaveLength(1)
     const seen: unknown[] = []
-    expect(await rememberChatQuestion({ upsert: async () => Promise.reject(new Error("db")) }, { ...base, criteria: rows }, (e) => seen.push(e))).toBe(false)
-    expect(seen).toHaveLength(1)
+    expect(await rememberChatQuestion({ upsert: async () => Promise.reject(new Error("db")) }, { ...base, criteria: rows }, { error: (l) => seen.push(l) })).toBe(false)
+    expect(seen).toEqual(["[memory] chat memory failed unknown"])
     expect(await rememberChatQuestion({ upsert: async () => "deleted" as const }, { ...base, criteria: rows })).toBe(false)
+  })
+  it("logs one line per quiet exit, with the ticket code and the message id only", async () => {
+    const info: string[] = []
+    const log = { info: (l: string) => void info.push(l), error: () => {} }
+    const store = { upsert: async () => "inserted" as const }
+    const base = { userId: "u", sprintRunId: "sr", ticketRunId: "tr", code: "SLOT-102", messageId: "m1" }
+    await rememberChatQuestion(store, { ...base, criteria: [{ text: "Secret criterion", state: "not-run" }, { text: "b", state: "not-run" }] }, log)
+    await rememberChatQuestion(store, { ...base, criteria: [] }, log)
+    await rememberChatQuestion(store, { ...base, criteria: [{ text: "Secret criterion", state: "passed" }, { text: "b", state: "skipped" }] }, log)
+    await rememberChatQuestion({ upsert: async () => "deleted" as const }, { ...base, criteria: rows }, log)
+    expect(info).toEqual([
+      "[memory] memory skipped: no current report ticket=SLOT-102 message=m1",
+      "[memory] memory skipped: no current report ticket=SLOT-102 message=m1",
+      "[memory] memory skipped: no red criterion ticket=SLOT-102 message=m1",
+      "[memory] memory skipped: topic deleted ticket=SLOT-102 message=m1",
+    ])
+    expect(info.join()).not.toContain("Secret")
+    // a written note and a store without `info` log nothing / do not fail
+    info.length = 0
+    expect(await rememberChatQuestion(store, { ...base, criteria: rows }, log)).toBe(true)
+    expect(info).toEqual([])
+    await expect(rememberChatQuestion(store, { ...base, criteria: [] }, { error: () => {} })).resolves.toBe(false)
   })
 })
