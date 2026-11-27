@@ -6,17 +6,22 @@ import { Button } from "@/components/ui/button"
 import { dashboardCopy } from "@/lib/copy"
 import { formatShortDate } from "@/lib/dashboard/format-date"
 import type { MemoryNote } from "@/lib/dashboard/types"
+import { noRemovals, removeNote, restoreNote, visibleNotes, type RemovalState } from "@/lib/memory/removal"
 import { cn } from "@/lib/utils"
 
 const { team } = dashboardCopy
 
 const DOT = { strength: "bg-success", "work-on": "bg-warning" } as const
 
-/** Notes a teammate remembers. Delete asks for confirmation, removes the note at once and puts it back (with an error text) if the server refuses. */
-export function MemoryNotes({ notes: initial }: { notes: ReadonlyArray<MemoryNote> }) {
-  const [notes, setNotes] = useState(initial)
+/**
+ * Notes a teammate remembers. The list comes from the props on every render (a page that stays open shows new notes); the state holds only
+ * what was done in this tab. Delete asks for confirmation, removes the note at once and puts it back (with an error text) if the server refuses.
+ */
+export function MemoryNotes({ notes: fromServer }: { notes: ReadonlyArray<MemoryNote> }) {
+  const [removal, setRemoval] = useState<RemovalState>(noRemovals)
   const [confirming, setConfirming] = useState<string | null>(null)
-  const [failed, setFailed] = useState<string | null>(null)
+  const notes = visibleNotes(fromServer, removal)
+  const failed = removal.failed
 
   const deleteButtons = useRef(new Map<string, HTMLButtonElement>())
   const emptyRef = useRef<HTMLParagraphElement>(null)
@@ -29,27 +34,24 @@ export function MemoryNotes({ notes: initial }: { notes: ReadonlyArray<MemoryNot
     focusAfter.current = null
     if (target === "empty") emptyRef.current?.focus()
     else deleteButtons.current.get(target)?.focus()
-  }, [notes, confirming])
+  }, [removal, confirming])
 
-  const remove = (id: string) => {
-    const before = notes
-    const index = before.findIndex((note) => note.id === id)
-    const rest = before.filter((note) => note.id !== id)
-    focusAfter.current = (rest[index] ?? rest[index - 1])?.id ?? "empty"
-    setNotes(rest)
-    setConfirming(null)
-    setFailed(null)
-    // Optimistic: the note is put back where it was if the server did not delete it.
-    void deleteMemoryNoteAction(id).then(
-      (result) => result.ok || restore(before, id),
-      () => restore(before, id),
-    )
+  const restore = (id: string) => {
+    focusAfter.current = id
+    setRemoval((state) => restoreNote(state, id))
   }
 
-  const restore = (before: ReadonlyArray<MemoryNote>, id: string) => {
-    focusAfter.current = id
-    setNotes((now) => (now.some((note) => note.id === id) ? now : before.filter((note) => note.id === id || now.some((n) => n.id === note.id))))
-    setFailed(id)
+  const remove = (id: string) => {
+    const index = notes.findIndex((note) => note.id === id)
+    const rest = notes.filter((note) => note.id !== id)
+    focusAfter.current = (rest[index] ?? rest[index - 1])?.id ?? "empty"
+    setRemoval((state) => removeNote(state, id))
+    setConfirming(null)
+    // Optimistic: the note is put back where it was if the server did not delete it.
+    void deleteMemoryNoteAction(id).then(
+      (result) => result.ok || restore(id),
+      () => restore(id),
+    )
   }
 
   if (notes.length === 0) {
