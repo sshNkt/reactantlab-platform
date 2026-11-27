@@ -1,3 +1,4 @@
+import { ensureMemorySafe } from "@/lib/memory/ensure"
 import { deriveStatus } from "@/lib/grading/derive-status"
 import { DEFAULT_BRANCH, GRADED_EVENT } from "./github"
 import { isoNow, type TicketDeps } from "./deps"
@@ -259,6 +260,8 @@ export async function processGradeRun(deps: TicketDeps, loop: Loop, initial: Tic
   } catch (error) {
     logError("review hook failed", error)
   }
+  // RL-11: a blocked run (tests or CI changed) is a note of Ana. Recomputed from the review record; never throws.
+  if (result.block_reason) await ensureMemorySafe(deps.memory, { userId: loop.run.user_id, sprintRunId: loop.run.id })
 
   const { kind, params } = activityFor(result)
   await deps.store.addActivity({
@@ -342,6 +345,8 @@ export async function processMergedGradeRun(deps: TicketDeps, loop: Loop, merged
     console.info(`[tickets] late grade run ${run.id}/${run.attempt} for ${ticket.code}: ${outcome}`)
     return "ignored"
   }
+  // RL-11: the late pass closed the ticket (the second way a ticket is closed): the memory is recomputed. Never throws.
+  await ensureMemorySafe(deps.memory, { userId: loop.run.user_id, sprintRunId: loop.run.id })
   return "counted"
 }
 

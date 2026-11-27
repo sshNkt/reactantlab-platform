@@ -15,8 +15,8 @@ const VIEW_COLUMNS = "id, head_sha, grade_run_id, grade_run_attempt, status, ver
 const CONTENT_COLUMNS = "tickets!inner(code, title, description, acceptance_criteria, review_notes)"
 const TICKET_COLUMNS = "id, user_id, sprint_run_id, status, pr_number, head_sha, tests_result, tickets!inner(code), sprint_runs!inner(repo, repo_id)"
 
-const fail = (what: string, error: { message: string }): never => {
-  throw new DbError(what, error.message)
+const fail = (what: string, error: { message: string; code?: string }): never => {
+  throw new DbError(what, error.message, error.code)
 }
 
 const one = <T>(v: T | T[] | null | undefined): T | undefined => (Array.isArray(v) ? v[0] : (v ?? undefined))

@@ -14,7 +14,7 @@ export type StandupLine = { persona: PersonaKey; text: string }
 export type StandupView = { id: string; day: number; sprint: number; date: string; lines: ReadonlyArray<StandupLine> }
 
 export type NoteKind = "strength" | "work-on"
-export type MemoryNote = { id: string; persona: PersonaKey; kind: NoteKind; text: string; ticket: string; date: string }
+export type MemoryNote = { id: string; persona: PersonaKey; kind: NoteKind; text: string; /** Code of the source ticket; null when the ticket run is gone. */ ticket: string | null; date: string }
 
 export type RetroView = {
   sprint: number

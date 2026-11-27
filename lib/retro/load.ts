@@ -30,9 +30,9 @@ export async function loadRetro(userId: string): Promise<RetroPageData> {
     db.from("sprints").select("title").eq("id", run.sprint_id).single(),
     db.from("retro_feedback").select("skipped").eq("sprint_run_id", run.id).maybeSingle(),
   ])
-  if (runRow.error) throw new DbError("sprint_runs select", runRow.error.message)
-  if (sprintRow.error) throw new DbError("sprints select", sprintRow.error.message)
-  if (feedbackRow.error) throw new DbError("retro_feedback select", feedbackRow.error.message)
+  if (runRow.error) throw new DbError("sprint_runs select", runRow.error.message, runRow.error.code)
+  if (sprintRow.error) throw new DbError("sprints select", sprintRow.error.message, sprintRow.error.code)
+  if (feedbackRow.error) throw new DbError("retro_feedback select", feedbackRow.error.message, feedbackRow.error.code)
 
   const view = buildRetroView({
     sprintPosition: run.sprint_position,

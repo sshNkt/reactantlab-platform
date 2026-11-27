@@ -34,7 +34,8 @@ Answer with one JSON object and nothing else: no markdown, no code fence, no tex
 All five keys of "rubrics" are required.`
 
 /** Tag names of our own blocks. A `<` that opens one of them (in any case, with spaces or a slash) in student data is replaced, see `neutralize`. */
-const OUR_TAGS = ["pr_diff", "previous_review", "reviewer_notes"]
+// "team_memory" is the memory block of RL-11 (MEMORY_TAG in lib/memory/prompt.ts; not imported here: this file stays pure for scripts/review-eval.ts).
+export const OUR_TAGS = ["pr_diff", "previous_review", "reviewer_notes", "team_memory"]
 const TAG_START = new RegExp(`<(?=\\s*/?\\s*(?:${OUR_TAGS.join("|")})(?![\\w-]))`, "gi")
 
 /** Text that is not ours cannot close or open our blocks: only a `<` that starts one of our tags is replaced, the rest of the code (JSX, generics) is left alone. */
@@ -68,9 +69,10 @@ export type ReviewRequest = { cacheablePrefix: string; system: string; messages:
 
 /**
  * The request for Ana's review. `diff` is already without lock files (see filterLockfiles).
- * `system` is empty: RL-11 will put the team memory there (variable per student, so after the cache point).
+ * `system` is the team memory block of Ana (RL-11; variable per student, so after the cache point), already built and neutralised by
+ * lib/memory/prompt.ts; empty when there is none.
  */
-export function buildReviewRequest(input: { ticket: TicketContent; diff: string; previous: PreviousReview | null }): ReviewRequest {
+export function buildReviewRequest(input: { ticket: TicketContent; diff: string; previous: PreviousReview | null; memory?: string }): ReviewRequest {
   const blocks = [...(input.previous ? [previousBlock(input.previous)] : []), diffBlock(input.diff)]
-  return { cacheablePrefix: reviewPrefix(input.ticket), system: "", messages: [{ role: "user", content: blocks.join("\n\n") }] }
+  return { cacheablePrefix: reviewPrefix(input.ticket), system: input.memory ?? "", messages: [{ role: "user", content: blocks.join("\n\n") }] }
 }

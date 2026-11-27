@@ -87,10 +87,14 @@ export function buildMessages(history: ReadonlyArray<ChatHistoryItem>, message: 
 
 export type ChatRequest = { cacheablePrefix: string; system: string; messages: AiMessage[] }
 
-/** `voice` is `personas.voice` of Kai (null when the persona row has none). */
-export function buildChatRequest(input: { voice: string | null; ticket: ChatTicketContext; history: ReadonlyArray<ChatHistoryItem>; message: string }): ChatRequest {
+/**
+ * `voice` is `personas.voice` of Kai (null when the persona row has none). `memory` is the team memory block of Kai (RL-11, built and
+ * neutralised by lib/memory/prompt.ts; empty or absent = none); it goes after the ticket, in `system`, never in the cacheable prefix.
+ * Text of the student cannot forge its tag: every `<` of student data is replaced (`plain`).
+ */
+export function buildChatRequest(input: { voice: string | null; ticket: ChatTicketContext; history: ReadonlyArray<ChatHistoryItem>; message: string; memory?: string }): ChatRequest {
   const cacheablePrefix = input.voice ? `${KAI_INSTRUCTION}\n\nYour voice:\n${input.voice}` : KAI_INSTRUCTION
-  const system = ticketSection(input.ticket)
+  const system = input.memory ? `${ticketSection(input.ticket)}\n\n${input.memory}` : ticketSection(input.ticket)
   const last = lastUserContent(testOutputBlock(input.ticket), input.message)
   return { cacheablePrefix, system, messages: buildMessages(input.history, last, cacheablePrefix.length + system.length) }
 }

@@ -14,7 +14,7 @@ export function createSupabaseEventStore(db = createAdminClient()): EventStore {
         p_payload: e.payload,
         p_lease_seconds: leaseSeconds,
       })
-      if (error) throw new DbError("claim_github_event", error.message)
+      if (error) throw new DbError("claim_github_event", error.message, error.code)
       const r = data as { status?: unknown; token?: unknown } | null
       if (r?.status === "claimed" && typeof r.token === "string") return { status: "claimed", token: r.token }
       if (r?.status === "processed") return { status: "processed" }
@@ -23,7 +23,7 @@ export function createSupabaseEventStore(db = createAdminClient()): EventStore {
     },
     async releaseClaim(deliveryId, token) {
       const { error } = await db.from("github_events").update({ claimed_at: null, claim_token: null }).eq("delivery_id", deliveryId).eq("claim_token", token).is("processed_at", null)
-      if (error) throw new DbError("github_events release", error.message)
+      if (error) throw new DbError("github_events release", error.message, error.code)
     },
     async markProcessed(deliveryId, token) {
       const { data, error } = await db
@@ -32,12 +32,12 @@ export function createSupabaseEventStore(db = createAdminClient()): EventStore {
         .eq("delivery_id", deliveryId)
         .eq("claim_token", token)
         .select("id")
-      if (error) throw new DbError("github_events update", error.message)
+      if (error) throw new DbError("github_events update", error.message, error.code)
       return (data?.length ?? 0) > 0
     },
     async findRunsByRepoId(repoId) {
       const { data, error } = await db.from("sprint_runs").select("id, user_id, sprints!inner(position)").eq("repo_id", repoId)
-      if (error) throw new DbError("sprint_runs select", error.message)
+      if (error) throw new DbError("sprint_runs select", error.message, error.code)
       // Explicit order: the run of the lowest sprint position first (sprint 1 and 2 share the repository).
       const position = (r: { sprints: { position: number } | { position: number }[] }) => (Array.isArray(r.sprints) ? r.sprints[0] : r.sprints).position
       return [...((data ?? []) as unknown as { id: string; user_id: string; sprints: { position: number } | { position: number }[] }[])]
@@ -46,7 +46,7 @@ export function createSupabaseEventStore(db = createAdminClient()): EventStore {
     },
     async getGithubId(userId) {
       const { data, error } = await db.from("users").select("github_id").eq("id", userId).maybeSingle()
-      if (error) throw new DbError("users select", error.message)
+      if (error) throw new DbError("users select", error.message, error.code)
       return data ? Number(data.github_id) : null
     },
     async markInviteAccepted(userId, repoId) {
@@ -55,7 +55,7 @@ export function createSupabaseEventStore(db = createAdminClient()): EventStore {
         .update({ invite_status: "accepted" })
         .eq("user_id", userId)
         .eq("repo_id", repoId)
-      if (error) throw new DbError("sprint_runs update", error.message)
+      if (error) throw new DbError("sprint_runs update", error.message, error.code)
     },
   }
 }

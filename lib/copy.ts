@@ -346,6 +346,23 @@ export const dashboardCopy = {
     standupPosted: "Ana posted today's standup",
     // RL-09 (ТЗ дашборд, лента: «Ревью»): only the approve is written, never "requested changes".
     reviewApproved: (ticket: string) => `Ana approved ${ticket}`,
+    // RL-11 (ТЗ дашборд, «Память команды»): the note starts with a lower-case letter (done in lib/dashboard/feed.ts).
+    memoryNoted: (persona: string, note: string) => `${persona} noted: ${note}`,
+  },
+  // RL-11: texts of the team memory notes (ТЗ дашборд, «Память команды», approved by the owner 27.11.2026). Only these templates, ticket codes,
+  // numbers and our own criterion names go into a note: never a student's text.
+  memory: {
+    rubrics: {
+      edge_cases: { workOn: "Check edge cases: empty and boundary inputs slip through", strength: "You handle edge cases well" },
+      structure: { workOn: "Keep functions small: some of yours do too much", strength: "You structure code cleanly" },
+      readability: { workOn: "Use clearer names to make your code easier to follow", strength: "You write code that's easy to read" },
+      robustness: { workOn: "Add error handling and input checks", strength: "You handle errors and bad input well" },
+      fits_codebase: { workOn: "Follow the project conventions more closely", strength: "Your code fits the project conventions" },
+    },
+    blockTestsOrCiModified: "You changed test or CI files in a PR. Leave them as they are",
+    redRuns: (n: number, ticket: string) => `${n} red runs on ${ticket}: run the tests locally before you push`,
+    chatRed: (criterion: string, ticket: string) => `You got stuck on "${criterion}" in ${ticket}: read the expected and got lines first`,
+    firstTry: (ticket: string) => `You shipped ${ticket} on the first try`,
   },
   // The PR that Kai opens in the student's repository (ТЗ дашборд, «PR Kai в тикете code_review», approved 2026-11-26). The body is three lines.
   kaiPr: {
@@ -458,6 +475,8 @@ export const dashboardCopy = {
     delete: "Delete",
     confirmDelete: "Delete this note?",
     cancel: "Cancel",
+    // RL-11 (ТЗ дашборд, Команда): the note comes back in place.
+    deleteError: "Couldn't delete this note. Try again.",
     askKai: "Ask Kai",
   },
   retro: {

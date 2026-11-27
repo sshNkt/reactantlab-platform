@@ -38,7 +38,7 @@ export function createSupabaseStartStore(db = createAdminClient()): StartStore {
       .eq("user_id", userId)
       .eq("sprint_id", sprintId)
       .maybeSingle()
-    if (error) throw new DbError("sprint_runs select", error.message)
+    if (error) throw new DbError("sprint_runs select", error.message, error.code)
     return data ? toRecord(data as RunRow) : null
   }
 
@@ -49,7 +49,7 @@ export function createSupabaseStartStore(db = createAdminClient()): StartStore {
         .select("github_login, access_status")
         .eq("id", userId)
         .maybeSingle()
-      if (error) throw new DbError("users select", error.message)
+      if (error) throw new DbError("users select", error.message, error.code)
       return data
     },
     async getSprint() {
@@ -59,7 +59,7 @@ export function createSupabaseStartStore(db = createAdminClient()): StartStore {
         .eq("position", FIRST_SPRINT)
         .eq("projects.name", PROJECT_NAME)
         .maybeSingle()
-      if (error) throw new DbError("sprints select", error.message)
+      if (error) throw new DbError("sprints select", error.message, error.code)
       if (!data) return null
       const project = data.projects as unknown as { name: string; template_repo: string }
       return { id: data.id, projectName: project.name, templateRepo: project.template_repo }
@@ -72,7 +72,7 @@ export function createSupabaseStartStore(db = createAdminClient()): StartStore {
         .select(RUN_COLUMNS)
         .single()
       if (!error) return { run: toRecord(data as RunRow) }
-      if (error.code !== UNIQUE_VIOLATION) throw new DbError("sprint_runs insert", error.message)
+      if (error.code !== UNIQUE_VIOLATION) throw new DbError("sprint_runs insert", error.message, error.code)
       // Either this user's parallel start won (unique user_id + sprint_id) or the owner trigger refused the name.
       const existing = await findRun(row.user_id, row.sprint_id)
       return existing ? { run: existing } : { conflict: true }
@@ -84,7 +84,7 @@ export function createSupabaseStartStore(db = createAdminClient()): StartStore {
         .eq("id", runId)
         .select(RUN_COLUMNS)
         .single()
-      if (error) throw new DbError("sprint_runs update", error.message)
+      if (error) throw new DbError("sprint_runs update", error.message, error.code)
       return toRecord(row as RunRow) as RunView
     },
     async setInviteStatus(userId, repoId, status, opts) {
@@ -93,7 +93,7 @@ export function createSupabaseStartStore(db = createAdminClient()): StartStore {
         .update({ invite_status: status, ...(opts?.invitedAt ? { invited_at: opts.invitedAt } : {}) })
         .eq("user_id", userId)
         .eq("repo_id", repoId)
-      if (error) throw new DbError("sprint_runs update", error.message)
+      if (error) throw new DbError("sprint_runs update", error.message, error.code)
     },
     async touchInviteChecked(userId, repoId, at) {
       const { error } = await db
@@ -101,7 +101,7 @@ export function createSupabaseStartStore(db = createAdminClient()): StartStore {
         .update({ invite_checked_at: at })
         .eq("user_id", userId)
         .eq("repo_id", repoId)
-      if (error) throw new DbError("sprint_runs update", error.message)
+      if (error) throw new DbError("sprint_runs update", error.message, error.code)
     },
   }
 }

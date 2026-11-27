@@ -30,8 +30,8 @@ export interface ChatStore {
   getKaiVoice(): Promise<string | null>
   /** The last `limit` messages of the ticket, oldest first. */
   listHistory(ticketRunId: string, limit: number): Promise<ChatHistoryItem[]>
-  /** The student's message and Kai's answer, in one insert, in this order. */
-  addExchange(row: { userId: string; ticketRunId: string; userText: string; kaiText: string }): Promise<void>
+  /** The student's message and Kai's answer, in one insert, in this order. Returns the id of the student's message (null if the store did not return it). */
+  addExchange(row: { userId: string; ticketRunId: string; userText: string; kaiText: string }): Promise<string | null>
   /** Successful chat calls of the ticket (the limit counts them). */
   usedMessages(ticketRunId: string): Promise<number>
   /** A chat call of the ticket that was reserved and not finished (and is not stale). */
@@ -46,8 +46,8 @@ export interface ChatStore {
 export const CHAT_TICKET_COLUMNS =
   "id, user_id, sprint_run_id, status, pr_number, head_sha, merged_head_sha, merged_pr_number, tests_result, tickets!inner(code, title, description, acceptance_criteria)"
 
-const fail = (what: string, error: { message: string }): never => {
-  throw new DbError(what, error.message)
+const fail = (what: string, error: { message: string; code?: string }): never => {
+  throw new DbError(what, error.message, error.code)
 }
 const one = <T>(v: T | T[] | null | undefined): T | null => (Array.isArray(v) ? (v[0] ?? null) : (v ?? null))
 
@@ -100,11 +100,16 @@ export function createSupabaseChatStore(db: Db = createAdminClient()): ChatStore
     },
     async addExchange(row) {
       const at = Date.now()
-      const { error } = await db.from("chat_messages").insert([
-        { user_id: row.userId, ticket_run_id: row.ticketRunId, role: "user", content: row.userText, created_at: new Date(at).toISOString() },
-        { user_id: row.userId, ticket_run_id: row.ticketRunId, role: "kai", content: row.kaiText, created_at: new Date(at + 1).toISOString() },
-      ])
+      const { data, error } = await db
+        .from("chat_messages")
+        .insert([
+          { user_id: row.userId, ticket_run_id: row.ticketRunId, role: "user", content: row.userText, created_at: new Date(at).toISOString() },
+          { user_id: row.userId, ticket_run_id: row.ticketRunId, role: "kai", content: row.kaiText, created_at: new Date(at + 1).toISOString() },
+        ])
+        .select("id, role")
       if (error) fail("chat_messages insert", error)
+      const mine = (data ?? []).find((m) => m.role === "user")
+      return typeof mine?.id === "string" ? mine.id : null
     },
     async usedMessages(ticketRunId) {
       const { count, error } = await db
