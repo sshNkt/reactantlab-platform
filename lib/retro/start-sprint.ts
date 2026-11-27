@@ -1,3 +1,5 @@
+import { logError } from "@/lib/tickets/errors"
+
 /** Start of the next sprint in the same repository (RL-13a). */
 
 export type StartNextOutcome =
@@ -5,6 +7,11 @@ export type StartNextOutcome =
   | { ok: false; reason: "no_run" | "not_completed" | "last_sprint" | "no_feedback" }
 
 export type StartSprintDeps = {
+  /**
+   * Writes Work on next of the last finished sprint into the team memory (`ensureWorkOnNext`), so that the standup of the new sprint can read it.
+   * Optional; idempotent. It runs BEFORE the new sprint run and its standups are created. A failure is logged and the start goes on.
+   */
+  saveWorkOnNext?(userId: string): Promise<void>
   /** `public.start_next_sprint`: creates (or finds) the sprint run of the next sprint. */
   startNext(userId: string): Promise<StartNextOutcome>
   /** Ticket runs of the new sprint run (SLOT-201 open, the rest locked, feed line "Sprint 2 started"); idempotent. */
@@ -15,6 +22,12 @@ export type StartSprintResult = { ok: true; sprintRunId: string } | { ok: false 
 
 /** Idempotent: a second click finds the run created by the first and repeats only the idempotent `ensureTicketRuns`. */
 export async function startNextSprint(deps: StartSprintDeps, userId: string): Promise<StartSprintResult> {
+  // A note that was not written must not keep the student from the next sprint: the retro screen has already tried to write it, the standup just has no addendum.
+  try {
+    await deps.saveWorkOnNext?.(userId)
+  } catch (error) {
+    logError("work on next before sprint start failed", error, "retro")
+  }
   const outcome = await deps.startNext(userId)
   if (!outcome.ok) return { ok: false }
   await deps.ensureTicketRuns(outcome.sprintRunId)

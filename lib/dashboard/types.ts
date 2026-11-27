@@ -22,6 +22,6 @@ export type RetroView = {
   /** `sprint_runs.completed_at` (ISO). */
   date: string
   days: number
-  tiles: { closed: number; tries: number }
+  tiles: { closed: number; tries: number; questions: number }
   timeline: ReadonlyArray<{ day: number; ticket: string; tries: number }>
 }

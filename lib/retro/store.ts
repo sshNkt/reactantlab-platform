@@ -9,6 +9,7 @@ type Db = ReturnType<typeof createAdminClient>
 /** Writes go through the secret key; callers are server actions. */
 export function createSupabaseRetroStore(db: Db = createAdminClient()): FeedbackStore & {
   startNext(userId: string): Promise<StartNextOutcome>
+  lastFinishedRun(userId: string): Promise<{ id: string; position: number } | null>
 } {
   return {
     async getRun(sprintRunId) {
@@ -20,6 +21,17 @@ export function createSupabaseRetroStore(db: Db = createAdminClient()): Feedback
       // https://supabase.com/docs/reference/javascript/upsert: ignoreDuplicates keeps the first answer for the run.
       const { error } = await db.from("retro_feedback").upsert(row, { onConflict: "sprint_run_id", ignoreDuplicates: true })
       if (error) throw new DbError("retro_feedback insert", error.message, error.code)
+    },
+    async lastFinishedRun(userId) {
+      // The finished run with the highest sprint position (the one `start_next_sprint` continues from).
+      const { data, error } = await db.from("sprint_runs").select("id, sprints!inner(position)").eq("user_id", userId).not("repo_id", "is", null).not("completed_at", "is", null)
+      if (error) throw new DbError("sprint_runs select", error.message, error.code)
+      const runs = (data ?? []).flatMap((r) => {
+        const s = r.sprints as { position: number } | { position: number }[] | null
+        const position = Array.isArray(s) ? s[0]?.position : s?.position
+        return typeof position === "number" ? [{ id: r.id as string, position }] : []
+      })
+      return runs.sort((a, b) => b.position - a.position)[0] ?? null
     },
     async startNext(userId) {
       // https://supabase.com/docs/reference/javascript/rpc

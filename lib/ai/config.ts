@@ -3,7 +3,7 @@ import type { ModelId } from "./pricing"
 
 export type AiPurpose = "review" | "chat" | "standup" | "memory" | "retro"
 
-/** Purposes of the journal are shared; the owner switched AI off for standup, memory and retro (RL-10, RL-11, RL-13b), so they have no model. */
+/** Purposes of the journal are shared; the owner switched AI off for standup, memory and retro (RL-10, RL-11, RL-13b: no AI in the retro either), so they have no model. */
 export const PURPOSE_MODELS: Record<AiPurpose, ModelId | null> = {
   review: "claude-sonnet-5-5",
   chat: "claude-haiku-5-5",

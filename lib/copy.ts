@@ -465,6 +465,8 @@ export const dashboardCopy = {
     openTicket: "Open today's ticket",
     earlier: "Earlier standups",
     empty: "No standups yet. Your team checks in here once you start shipping tickets.",
+    // Added to Ana's reply in Sprint 2 · Day 1 at display time (ТЗ дашборд, "Standup", RL-13b). `note` is the source text, first letter lowercase.
+    fromRetro: (note: string) => `From the retro — ${note}`,
   },
   team: {
     remembers: "Remembers",
@@ -486,9 +488,30 @@ export const dashboardCopy = {
     merged: "merged",
     tries: (count: number) => (count === 1 ? "1 try" : `${count} tries`),
     duration: (days: number) => (days === 1 ? "1 day" : `${days} days`),
-    // `tiles.questions` and `workOnNext` are not shown until RL-13b.
     tiles: { closed: "Tickets closed", tries: "Total tries", questions: "Questions to Kai" },
     workOnNext: "Work on next",
+    // Prefix of the note of Noor (`work_on_next`) and of the screen text when a next sprint exists; `{note}` has its first letter lowercase.
+    nextSprintPrefix: "Next sprint — ",
+    nextSprint: (note: string) => `Next sprint — ${note}`,
+    // Replies of the team (ТЗ дашборд, "Реплики команды и вывод ретро", RL-13b). No AI: the variant is chosen from the sprint data at display time.
+    remarks: {
+      ana: {
+        blocked: (ticket: string) => `${ticket} got blocked. The checks are there to catch that early: read the block reason before you push again.`,
+        fixed: (ticket: string) => `I left notes on ${ticket} and you fixed them. That's how review is meant to work.`,
+        clean: "Every pull request this sprint passed my first review without notes.",
+        none: "I didn't review anything this sprint. The tests did the job, and they're green.",
+      },
+      kai: {
+        many: (ticket: string, n: number) => `${ticket} took ${n} red runs. Run the tests locally first; it's faster than waiting for CI.`,
+        some: (n: number) => `${n} red runs this sprint, and every one ended green. That's normal.`,
+        one: "1 red run this sprint, and it ended green. That's normal.",
+        none: "Not a single red run this sprint. Keep running the tests before you push.",
+      },
+      noor: {
+        1: (days: string) => `In ${days}, you gave clients the real service list, free times and booking with no double bookings. That's the core a salon needs.`,
+        2: (days: string) => `In ${days}, clients got to see, cancel and move their bookings without calling the salon. Fewer calls, fewer no-shows.`,
+      },
+    },
     questions: {
       useful: "What was useful?",
       stuck: "Where did you get stuck?",
