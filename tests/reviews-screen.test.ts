@@ -171,6 +171,15 @@ describe("the review block on the screen", () => {
     expect(out).not.toContain("Edge cases")
   })
 
+  it("Advisory only with an analysis: not with a note, the header alone or gave up", () => {
+    const advisory = "Advisory: These don&#x27;t block your merge. Tests do."
+    expect(section({ kind: "approved", at: AT, detail, note: null })).toContain(advisory)
+    for (const note of ["limit", "offline", "too-big", null] as const) expect(section({ kind: "approved", at: AT, detail: null, note })).not.toContain("Advisory")
+    expect(section({ kind: "gave-up" })).not.toContain("Advisory")
+    expect(section({ kind: "pending" })).not.toContain("Advisory")
+    expect(section({ kind: "blocked", at: AT })).not.toContain("Advisory")
+  })
+
   it("error or stub: only the header", () => {
     const out = section({ kind: "approved", at: AT, detail: null, note: null })
     expect(out).toContain("Approved")

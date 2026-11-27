@@ -7,13 +7,13 @@ const { ticket } = dashboardCopy
 
 type Props = { state: ReviewCardState; earlier: ReadonlyArray<EarlierReview>; now: Date }
 
-/** Ana's review block under the PR: the card for the current state, the Advisory line when there is an approve, earlier reviews folded. */
+/** Ana's review block under the PR: the card for the current state, the Advisory line only when there is an analysis (summary, remarks, rubrics), earlier reviews folded. */
 export function ReviewSection({ state, earlier, now }: Props) {
   if (state.kind === "none" && earlier.length === 0) return null
   return (
     <section aria-label={copy.personas.ana.name} className="flex flex-col gap-3">
       <Current state={state} now={now} />
-      {state.kind === "approved" ? <p className="text-body-sm text-ink-muted">{ticket.advisory}</p> : null}
+      {state.kind === "approved" && state.detail ? <p className="text-body-sm text-ink-muted">{ticket.advisory}</p> : null}
       {earlier.length > 0 ? (
         <details className="group rounded-md border border-border bg-surface">
           <summary className="cursor-pointer rounded-md p-3 text-body-sm text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
