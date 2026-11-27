@@ -20,8 +20,11 @@ export type RubricEntry = { level: Level; note: string }
 /** What the parser returns. */
 export type ParsedReview = { summary: string; remarks: Remark[]; rubrics: Record<RubricKey, RubricEntry> }
 
-/** `reviews.rubric_scores` of a review with Ana's text (version 1). */
-export type RubricScores = { v: 1; rubrics: Record<RubricKey, RubricEntry>; summary: string; remarks: Remark[] }
+/**
+ * `reviews.rubric_scores` of a review with Ana's text (version 1). `previous`: a <previous_review> block was in the request for this answer (for RL-19);
+ * records written before it existed have no such key, so readers treat it as optional. A reused review copies the record of its source as it is.
+ */
+export type RubricScores = { v: 1; rubrics: Record<RubricKey, RubricEntry>; summary: string; remarks: Remark[]; previous: boolean }
 
 /** What Ana said last time on this ticket run: given back to the model as data on a repeated review. */
 export type PreviousReview = { summary: string; remarks: Remark[] }

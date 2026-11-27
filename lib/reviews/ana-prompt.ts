@@ -9,6 +9,6 @@ export const anaReviewPrompt: ReviewPrompt = {
   parse(text, ctx) {
     const parsed = parseReview(text, ctx)
     if (!parsed) return null
-    return { comment: buildPrBody(parsed), rubricScores: { v: 1, rubrics: parsed.rubrics, summary: parsed.summary, remarks: parsed.remarks } }
+    return { comment: buildPrBody(parsed), rubricScores: { v: 1, rubrics: parsed.rubrics, summary: parsed.summary, remarks: parsed.remarks, previous: ctx.previous === true } }
   },
 }

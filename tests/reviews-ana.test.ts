@@ -3,7 +3,8 @@ import { MAX_REVIEW_DIFF_BYTES } from "@/lib/reviews/config"
 import { anaReviewPrompt } from "@/lib/reviews/ana-prompt"
 import { resetStubWarning } from "@/lib/reviews/stub-warning"
 import { runReview } from "@/lib/reviews/worker"
-import { fakeReviewDeps, HEAD, HEAD2, memoryReviewStore, seedPending } from "./stubs/review-world"
+import { previousFromScores } from "@/lib/reviews/rubrics"
+import { DIFF, fakeReviewDeps, hashOf, HEAD, HEAD2, memoryReviewStore, seedPending } from "./stubs/review-world"
 import { answer, diffFixture, previousFixture, RUBRICS_GOOD, ticketFixture } from "./stubs/review-fixtures"
 
 afterEach(() => {
@@ -31,7 +32,7 @@ describe("the review with the real prompt", () => {
     expect(row).toMatchObject({ status: "done", ai_outcome: "ok" })
     expect(row.comment).toContain("— Ana, Tech Lead")
     expect(row.comment?.endsWith("<sub>These don't block your merge. Tests do.</sub>")).toBe(true)
-    expect(row.rubric_scores).toMatchObject({ v: 1, summary: expect.any(String), remarks: [], rubrics: RUBRICS_GOOD })
+    expect(row.rubric_scores).toMatchObject({ v: 1, summary: expect.any(String), remarks: [], previous: false, rubrics: RUBRICS_GOOD })
     expect(f.calls.approve).toEqual([{ commitId: HEAD, body: row.comment }])
     const params = f.ai.mock.calls[0][0]
     expect(params.cacheablePrefix).toContain(ticketFixture().reviewNotes as string)
@@ -55,12 +56,29 @@ describe("the review with the real prompt", () => {
     const content = f.ai.mock.calls[0][0].messages[0].content
     expect(content).toContain("<previous_review>")
     expect(content).toContain(prev.summary)
+    expect(m.rows.get(id)!.rubric_scores).toMatchObject({ previous: true })
   })
 
-  it("without a previous review there is no previous block", async () => {
-    const { id, f } = await setup(diffFixture("01-good"))
+  it("without a previous review there is no previous block and previous is false", async () => {
+    const { m, id, f } = await setup(diffFixture("01-good"))
     await runReview(id, f.deps)
+    expect(m.rows.get(id)!.rubric_scores).toMatchObject({ previous: false })
     expect(f.ai.mock.calls[0][0].messages[0].content).not.toContain("<previous_review>")
+  })
+
+  it("a record without the previous flag (written earlier) is still read as a previous review", () => {
+    expect(previousFromScores({ v: 1, summary: "Old.", remarks: [{ rubric: "structure", text: "x" }], rubrics: RUBRICS_GOOD })).toEqual({ summary: "Old.", remarks: [{ rubric: "structure", text: "x" }] })
+    expect(previousFromScores({ v: 1, summary: "New.", remarks: [], previous: true })).toEqual({ summary: "New.", remarks: [] })
+  })
+
+  it("a reused review copies the rubric scores of its source with its flag", async () => {
+    const m = memoryReviewStore()
+    const id = await seedPending(m)
+    const earlier = await m.store.upsertForGrade({ userId: "u1", ticketRunId: "t1", headSha: HEAD2, gradeRunId: 800, gradeRunAttempt: 1, verdict: "approve", blockReason: null, status: "done" })
+    const scores = { v: 1, summary: "S.", remarks: [], previous: true }
+    Object.assign(m.rows.get(earlier.id)!, { ai_outcome: "ok", comment: "c", diff_hash: hashOf(DIFF), rubric_scores: scores })
+    await runReview(id, fakeReviewDeps(m).deps)
+    expect(m.rows.get(id)).toMatchObject({ ai_outcome: "reused", rubric_scores: scores })
   })
 
   it("without the ticket content: error, no AI call", async () => {

@@ -54,7 +54,7 @@ export async function decideAi(deps: ReviewDeps, row: ReviewRow, ticket: ReviewT
     ticketRunId: row.ticket_run_id,
     ...deps.prompt.build({ ticket: content, diff: reviewDiff, previous }),
   })
-  return interpret(deps, result, hash, { reviewNotes: content.reviewNotes, diff: reviewDiff })
+  return interpret(deps, result, hash, { reviewNotes: content.reviewNotes, diff: reviewDiff, previous: previous !== null })
 }
 
 function interpret(deps: ReviewDeps, result: CallAiResult, hash: string, ctx: ParseContext): AiDecision {

@@ -6,6 +6,8 @@ export type ParseContext = {
   reviewNotes: string | null
   /** The diff sent to the model (all lines): code that is already in it may be quoted by Ana. */
   diff: string
+  /** Whether a <previous_review> block was in the request for this answer (stored as rubric_scores.previous). */
+  previous?: boolean
 }
 
 export type ParseFailure = "no_json" | "bad_json" | "missing_rubric" | "bad_level" | "empty_summary" | "reference_leak"
