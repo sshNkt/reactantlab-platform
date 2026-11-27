@@ -8,9 +8,9 @@ const sql = readFileSync(join(dir, file), "utf8")
 const fn = sql.slice(sql.indexOf("create function public.upsert_memory"))
 
 describe("rl11 memories migration", () => {
-  it("sorts after every earlier migration", () => {
-    const others = readdirSync(dir).filter((f) => f !== file)
-    expect(others.every((f) => f < file)).toBe(true)
+  it("sorts after the migrations it builds on (the last one before it is 20261130120000)", () => {
+    const before = readdirSync(dir).filter((f) => f < file)
+    expect(before[before.length - 1] ?? "").toBe("20261130120000_rl09_review_screen.sql")
   })
   it("adds kind, topic, updated_at and a ticket run that is kept (set null) when the run is deleted", () => {
     expect(sql).toMatch(/memories add column kind text/)

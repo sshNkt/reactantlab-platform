@@ -1,15 +1,15 @@
 import "server-only"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { isRedRun } from "@/lib/chat/red-run"
-import { DbError } from "@/lib/tickets/errors"
+import { DB_NOT_FOUND, DbError } from "@/lib/tickets/errors"
 import type { MemoryStore } from "./ensure"
 import { finalLevels } from "./rules"
 import { PERSONA_NAMES, isMemoryKind, isMemoryPersona, type BlockHistory, type MemoryPersona, type StoredNote, type TicketHistory } from "./types"
 
 type Db = ReturnType<typeof createAdminClient>
 
-const fail = (what: string, error: { message: string }): never => {
-  throw new DbError(what, error.message)
+const fail = (what: string, error: { message: string; code?: string }): never => {
+  throw new DbError(what, error.message, error.code)
 }
 const one = <T>(v: T | T[] | null | undefined): T | null => (Array.isArray(v) ? (v[0] ?? null) : (v ?? null))
 
@@ -39,7 +39,7 @@ export function toStoredNote(row: NoteRow): StoredNote | null {
 async function personaId(db: Db, persona: MemoryPersona): Promise<string> {
   const { data, error } = await db.from("personas").select("id").eq("name", PERSONA_NAMES[persona]).limit(1).maybeSingle()
   if (error) fail("personas select", error)
-  if (!data) throw new DbError("personas select", "persona missing")
+  if (!data) throw new DbError("personas select", "persona missing", DB_NOT_FOUND)
   return data.id as string
 }
 

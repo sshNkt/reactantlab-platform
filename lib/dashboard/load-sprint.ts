@@ -78,7 +78,7 @@ async function findRun(userId: string): Promise<SprintRunCtx | null> {
     .eq("user_id", userId)
     .not("repo_id", "is", null)
     .not("completed_at", "is", null)
-  if (error) throw new DbError("sprint_runs select", error.message)
+  if (error) throw new DbError("sprint_runs select", error.message, error.code)
   let last: SprintRunCtx | null = null
   for (const row of data ?? []) {
     const run = await deps.store.getSprintRun(row.id as string)
@@ -105,7 +105,7 @@ export const loadSprintView = cache(async (userId: string): Promise<SprintView |
     .from("tickets")
     .select(TICKET_CONTENT_COLUMNS)
     .eq("sprint_id", run.sprint_id)
-  if (error) throw new DbError("tickets select", error.message)
+  if (error) throw new DbError("tickets select", error.message, error.code)
   const content = new Map((data ?? []).map((row) => [(row as ContentRow).id, row as ContentRow]))
   const tickets: TicketItem[] = runs.flatMap((t) => {
     const c = content.get(t.ticket_id)
@@ -130,7 +130,7 @@ export const loadSprintView = cache(async (userId: string): Promise<SprintView |
 /** Name and goal of a sprint (`sprints.title`, `sprints.goal`); the content tables have no RLS policies, so this reads with the secret key. */
 export const loadSprintMeta = cache(async (sprintId: string): Promise<{ title: string; goal: string }> => {
   const { data, error } = await createAdminClient().from("sprints").select("title, goal").eq("id", sprintId).single()
-  if (error) throw new DbError("sprints select", error.message)
+  if (error) throw new DbError("sprints select", error.message, error.code)
   return { title: data.title as string, goal: data.goal as string }
 })
 
@@ -141,7 +141,7 @@ export const loadSprintMeta = cache(async (sprintId: string): Promise<{ title: s
 export async function loadActivity(userId: string, limit: number): Promise<ActivityRow[]> {
   const db = createAdminClient()
   const deleted = await db.from("memories").select("id").eq("user_id", userId).not("deleted_at", "is", null)
-  if (deleted.error) throw new DbError("memories select", deleted.error.message)
+  if (deleted.error) throw new DbError("memories select", deleted.error.message, deleted.error.code)
   const ids = (deleted.data ?? []).map((r) => r.id as string).filter((id) => /^[0-9a-f-]{36}$/i.test(id))
   let query = db
     .from("activity")
@@ -150,7 +150,7 @@ export async function loadActivity(userId: string, limit: number): Promise<Activ
   // https://postgrest.org/en/stable/references/api/tables_views.html#logical-operators (or, is, not.in): a row without a note is kept.
   if (ids.length > 0) query = query.or(`memory_id.is.null,memory_id.not.in.(${ids.join(",")})`)
   const { data, error } = await query.order("created_at", { ascending: false }).limit(limit)
-  if (error) throw new DbError("activity select", error.message)
+  if (error) throw new DbError("activity select", error.message, error.code)
   return visibleActivity((data ?? []) as unknown as ActivityRow[])
 }
 

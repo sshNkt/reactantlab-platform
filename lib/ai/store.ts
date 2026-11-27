@@ -71,7 +71,7 @@ export function createSupabaseAiStore(db = createAdminClient(), log: { error(lin
         p_ticket_limit: i.ticketLimit,
         p_stale_minutes: i.staleMinutes,
       })
-      if (error) throw new DbError("reserve_ai_call", error.message)
+      if (error) throw new DbError("reserve_ai_call", error.message, error.code)
       return parseReserve(data)
     },
     async finish(i) {
@@ -86,13 +86,13 @@ export function createSupabaseAiStore(db = createAdminClient(), log: { error(lin
         p_latency_ms: i.latencyMs,
         p_error_code: i.errorCode,
       })
-      if (error) throw new DbError("finish_ai_call", error.message)
+      if (error) throw new DbError("finish_ai_call", error.message, error.code)
       // false: the row was not found or already finished. Not an exception; the log line carries only the code.
       if (data === false) log.error("[ai] finish_ai_call no_row")
     },
     async monthSpend() {
       const { data, error } = await db.rpc("ai_month_spend", { p_user_id: null })
-      if (error) throw new DbError("ai_month_spend", error.message)
+      if (error) throw new DbError("ai_month_spend", error.message, error.code)
       const n = Number(data)
       if (!Number.isFinite(n)) throw new DbError("ai_month_spend", "unexpected result")
       return n

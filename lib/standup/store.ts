@@ -9,8 +9,8 @@ import { parseLines } from "./lines"
 type Db = ReturnType<typeof createAdminClient>
 const UNIQUE_VIOLATION = "23505"
 
-const fail = (what: string, error: { message: string }): never => {
-  throw new DbError(what, error.message)
+const fail = (what: string, error: { message: string; code?: string }): never => {
+  throw new DbError(what, error.message, error.code)
 }
 const one = <T>(v: T | T[] | null | undefined): T | null => (Array.isArray(v) ? (v[0] ?? null) : (v ?? null))
 

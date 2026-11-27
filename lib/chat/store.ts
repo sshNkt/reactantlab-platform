@@ -46,8 +46,8 @@ export interface ChatStore {
 export const CHAT_TICKET_COLUMNS =
   "id, user_id, sprint_run_id, status, pr_number, head_sha, merged_head_sha, merged_pr_number, tests_result, tickets!inner(code, title, description, acceptance_criteria)"
 
-const fail = (what: string, error: { message: string }): never => {
-  throw new DbError(what, error.message)
+const fail = (what: string, error: { message: string; code?: string }): never => {
+  throw new DbError(what, error.message, error.code)
 }
 const one = <T>(v: T | T[] | null | undefined): T | null => (Array.isArray(v) ? (v[0] ?? null) : (v ?? null))
 

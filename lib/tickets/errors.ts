@@ -16,13 +16,27 @@ export class GithubRateLimitError extends Error {
   }
 }
 
-/** A database read or write failed. `what` is a fixed label of the place; the message (`what: detail`, with the text of the driver) is for the thrower and tests only: the log prints `code` and `what`. */
+/** Postgres SQLSTATE (five characters) or a PostgREST code (`PGRST` and three digits); anything else is never printed. https://www.postgresql.org/docs/current/errcodes-appendix.html https://postgrest.org/en/stable/references/errors.html */
+const DB_CODE = /^[0-9A-Z]{5}$|^PGRST\d{3}$/
+/** The row that the code looks for is not there (no database error code exists for it). */
+export const DB_NOT_FOUND = "not_found"
+
+/** The code of a database error as the log may print it: a valid SQLSTATE / PGRST code or `not_found`, else null. */
+export const dbCodeOf = (value: unknown): string | null => (typeof value === "string" && (DB_CODE.test(value) || value === DB_NOT_FOUND) ? value : null)
+
+/**
+ * A database read or write failed. `what` is a fixed label of the place (a constant of the code); `code` is the database error code
+ * (`error.code` of supabase-js), kept only if it has the shape of one. The message (`what: detail`, with the text of the driver) is for the
+ * thrower and tests only: the log prints `what` and `code`, never `detail`.
+ */
 export class DbError extends Error {
   readonly what: string
-  constructor(what: string, detail: string) {
+  readonly code: string | null
+  constructor(what: string, detail: string, code?: unknown) {
     super(`${what}: ${detail}`)
     this.name = "DbError"
     this.what = what
+    this.code = dbCodeOf(code)
   }
 }
 
@@ -87,7 +101,9 @@ export function errorCode(e: unknown): { code: ErrorCode; status?: number } {
 export function codeText(e: unknown): string {
   const { code, status } = errorCode(e)
   const wait = e instanceof GithubRateLimitError && e.retryAfterSeconds !== null ? ` retry_after=${e.retryAfterSeconds}` : ""
-  return `${code}${status === undefined ? "" : ` status=${status}`}${wait}`
+  // A database error: the fixed label of the place and, when there is one, the database code (never the message).
+  const db = e instanceof DbError ? ` at=${e.what}${e.code === null ? "" : ` code=${e.code}`}` : ""
+  return `${code}${status === undefined ? "" : ` status=${status}`}${wait}${db}`
 }
 
 /** `[<prefix>] <where> <code> status=<n>`. `where` is a fixed label of the call site, never data from an error. */
@@ -104,7 +120,7 @@ export function logError(where: string, e: unknown, prefix = "tickets"): void {
  * `Bearer` values and JWTs cut out, at most 200 characters. Never headers, request bodies or the `request` object of octokit errors.
  */
 export function safeDetail(e: unknown): string {
-  if (e instanceof DbError) return `what="${e.what}"`
+  if (e instanceof DbError) return `what="${e.what}"${e.code === null ? "" : ` code=${e.code}`}`
   const name = e instanceof Error ? e.name : typeof e
   const raw = e instanceof Error ? e.message : ""
   const message = raw

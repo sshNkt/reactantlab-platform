@@ -12,7 +12,7 @@ function status(error: unknown): number | undefined {
 /** Message safe for logs: status and API message only, never headers or tokens. */
 export function safeError(error: unknown): string {
   // A database error carries the driver text: log only the fixed label of the place.
-  if (error instanceof DbError) return `db_error what="${error.what}"`;
+  if (error instanceof DbError) return `db_error what="${error.what}"${error.code === null ? "" : ` code=${error.code}`}`;
   const s = status(error);
   const msg = error instanceof Error ? error.message : String(error);
   return `${s ? `HTTP ${s}: ` : ""}${msg.split("\n")[0]}`;

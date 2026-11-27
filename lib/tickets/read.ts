@@ -15,7 +15,7 @@ export async function recordRead(userId: string, code: string, at: Date = new Da
   if (!isTicketCode(code)) return false
   const db = createAdminClient()
   const { data: ticket, error } = await db.from("tickets").select("id").eq("code", code).maybeSingle()
-  if (error) throw new DbError("tickets select", error.message)
+  if (error) throw new DbError("tickets select", error.message, error.code)
   if (!ticket) return false
   const { data, error: updateError } = await db
     .from("ticket_runs")
@@ -25,6 +25,6 @@ export async function recordRead(userId: string, code: string, at: Date = new Da
     .is("read_at", null)
     .neq("status", "locked")
     .select("id")
-  if (updateError) throw new DbError("ticket_runs read", updateError.message)
+  if (updateError) throw new DbError("ticket_runs read", updateError.message, updateError.code)
   return (data?.length ?? 0) > 0
 }

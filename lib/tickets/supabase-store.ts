@@ -67,8 +67,8 @@ function toTicketRun(row: TicketRunRow): TicketRun {
   }
 }
 
-function fail(what: string, error: { message: string }): never {
-  throw new DbError(what, error.message)
+function fail(what: string, error: { message: string; code?: string }): never {
+  throw new DbError(what, error.message, error.code)
 }
 
 /** All writes go through the secret key; callers are server code (webhook, server actions, screens). */

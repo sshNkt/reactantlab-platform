@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import { handleCron, secretMatches } from "@/lib/tickets/cron"
+import { safeDetail as logDetail } from "@/lib/tickets/errors"
 import { DbError, GithubRateLimitError, ReportInvalidError, errorCode, errorLine, logErrorDetailed } from "@/lib/tickets/errors"
 import { reconcile } from "@/lib/tickets/reconcile"
 import { unlinkAndRebind } from "@/lib/tickets/link"
@@ -210,7 +211,7 @@ describe("log lines of errors", () => {
     expect(errorCode(new Error("x"))).toEqual({ code: "unknown" })
     expect(errorCode("text")).toEqual({ code: "unknown" })
     expect(errorLine("sweep", Object.assign(new Error("password=1"), { status: 500 }))).toBe("[tickets] sweep github_http status=500")
-    expect(errorLine("sweep", new DbError("t", "password=1"))).toBe("[tickets] sweep db_error")
+    expect(errorLine("sweep", new DbError("t", "password=1"))).toBe("[tickets] sweep db_error at=t")
   })
 })
 
@@ -218,8 +219,29 @@ describe("DbError in the log", () => {
   it("logErrorDetailed prints the code and the fixed label only, never the driver message", () => {
     const err = vi.spyOn(console, "error").mockImplementation(() => undefined)
     logErrorDetailed("kai pr X", new DbError("tickets select", 'relation "secret_table" password=hunter2'))
-    expect(err.mock.calls.map((c) => c.join(" "))).toEqual(['[tickets] kai pr X db_error what="tickets select"'])
+    expect(err.mock.calls.map((c) => c.join(" "))).toEqual(['[tickets] kai pr X db_error at=tickets select what="tickets select"'])
     err.mockRestore()
+  })
+})
+
+describe("DbError: label and database code in the log, never the message", () => {
+  const secret = 'relation "secret_table" password=hunter2 sk-ant-123'
+  it.each(["42P01", "23505", "PGRST116", "PGRST205"])("prints the code %s", (code) => {
+    expect(errorLine("x", new DbError("memories select", secret, code), "memory")).toBe(`[memory] x db_error at=memories select code=${code}`)
+  })
+  it("prints no code that has not the shape of one (text, lower case, wrong length)", () => {
+    for (const bad of ["password=hunter2", "42p01", "4204", "PGRST1", "PGRST1234", "", undefined, null, 42, "not_found "]) {
+      expect(errorLine("x", new DbError("memories select", secret, bad))).toBe("[tickets] x db_error at=memories select")
+    }
+  })
+  it("a missing row is code=not_found", async () => {
+    expect(errorLine("x", new DbError("personas select", "persona missing", "not_found"), "memory")).toBe("[memory] x db_error at=personas select code=not_found")
+  })
+  it("the message of the error never reaches a log line", () => {
+    const e = new DbError("memories select", secret, "42P01")
+    for (const line of [errorLine("x", e), `${errorLine("x", e)} ${logDetail(e)}`]) {
+      expect(line).not.toMatch(/secret_table|hunter2|sk-ant/)
+    }
   })
 })
 
