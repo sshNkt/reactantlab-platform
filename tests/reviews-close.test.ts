@@ -23,6 +23,41 @@ describe("close_reason", () => {
     expect(err).toHaveBeenCalledWith(`[reviews] gave_up review=${id}`)
   })
 
+  /** listReviews answers `before` for the first call (the lookup of the last approve), then `after`. */
+  const failingPost = (m: ReturnType<typeof memoryReviewStore>, after: () => Promise<{ id: number; state: string; commitId: string | null; authorId: number | null }[]>) => {
+    const f = fakeReviewDeps(m)
+    let n = 0
+    f.deps.github.listReviews = async () => (++n <= 1 ? [] : after())
+    f.deps.github.approve = async () => {
+      throw new Error("down")
+    }
+    return f
+  }
+
+  it("gave_up is not written when our approve is on the PR after all (the write of done had failed): done with its id", async () => {
+    const err = quiet()
+    const m = memoryReviewStore()
+    const id = await seedPending(m, { attempts: MAX_CLAIMS })
+    const f = failingPost(m, async () => [{ id: 55, state: "APPROVED", commitId: HEAD, authorId: BOT_ID }])
+    await runReview(id, f.deps)
+    expect(m.rows.get(id)).toMatchObject({ status: "done", github_review_id: 55, ai_outcome: "error" })
+    expect(m.rows.get(id)?.close_reason).toBeNull()
+    expect(err).not.toHaveBeenCalledWith(expect.stringContaining("gave_up"))
+    expect([...m.activities.keys()]).toEqual(["review_approved:55"])
+  })
+
+  it("gave_up as before when the check of our approve fails too", async () => {
+    const err = quiet()
+    const m = memoryReviewStore()
+    const id = await seedPending(m, { attempts: MAX_CLAIMS })
+    const f = failingPost(m, async () => {
+      throw new Error("down")
+    })
+    await runReview(id, f.deps)
+    expect(m.rows.get(id)).toMatchObject({ status: "done", close_reason: "gave_up", github_review_id: null })
+    expect(err).toHaveBeenCalledWith(`[reviews] gave_up review=${id}`)
+  })
+
   it("gave_up keeps the text of Ana (ok, same diff hash, attempts 5, the approve fails)", async () => {
     quiet()
     const m = memoryReviewStore()
@@ -111,10 +146,10 @@ describe("the feed line 'Ana approved'", () => {
     expect(m.activities.size).toBe(1)
   })
 
-  it("a stored id: no new line", async () => {
+  it("the stored id is found again on GitHub: no new line", async () => {
     const m = memoryReviewStore()
     const id = await seedPending(m, { github_review_id: 9 })
-    await runReview(id, fakeReviewDeps(m).deps)
+    await runReview(id, fakeReviewDeps(m, { reviews: [{ id: 9, state: "APPROVED", commitId: HEAD, authorId: BOT_ID }] }).deps)
     expect(m.activities.size).toBe(0)
   })
 

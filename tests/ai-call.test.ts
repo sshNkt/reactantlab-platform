@@ -107,7 +107,37 @@ describe("callAi failures never throw", () => {
   it("client error: finish with status error and the code", async () => {
     const s = setup({ client: { complete: async () => { throw new AiClientError("http_529") } } })
     expect(await callAi(params(), s.deps)).toEqual({ kind: "error", code: "http_529" })
-    expect(s.finishes[0]).toMatchObject({ status: "error", errorCode: "http_529", costUsd: 0, inputTokens: null })
+    expect(s.finishes[0]).toMatchObject({ status: "error", errorCode: "http_529", inputTokens: null })
+  })
+  it("review: a failure without usage is journaled at the estimate of the reservation (counts toward the limit and the budgets)", async () => {
+    const s = setup({ client: { complete: async () => { throw new AiClientError("http_529") } } })
+    await callAi(params(), s.deps)
+    expect(s.reserves[0].estimatedCostUsd).toBeGreaterThan(0)
+    expect(s.finishes[0].costUsd).toBe(s.reserves[0].estimatedCostUsd)
+  })
+  it("review: a timeout is journaled at the estimate", async () => {
+    vi.useFakeTimers()
+    try {
+      const s = setup({ client: { complete: () => new Promise(() => {}) } })
+      const p = callAi(params(), s.deps)
+      await vi.advanceTimersByTimeAsync(300_000)
+      expect(await p).toEqual({ kind: "error", code: "timeout" })
+      expect(s.finishes[0]).toMatchObject({ status: "error", errorCode: "timeout", costUsd: s.reserves[0].estimatedCostUsd })
+      expect(s.finishes[0].costUsd).toBeGreaterThan(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+  it("chat: a failure without usage stays 0", async () => {
+    const s = setup({ client: { complete: async () => { throw new AiClientError("timeout") } } })
+    await callAi(params({ purpose: "chat" }), s.deps)
+    expect(s.finishes[0]).toMatchObject({ status: "error", costUsd: 0 })
+  })
+  it("stub: a failure without usage stays 0", async () => {
+    const s = setup({ provider: "stub", client: { complete: async () => { throw new AiClientError("timeout") } } })
+    await callAi(params(), s.deps)
+    expect(s.reserves[0].estimatedCostUsd).toBe(0)
+    expect(s.finishes[0].costUsd).toBe(0)
   })
   it("timeout: error with code timeout", async () => {
     vi.useFakeTimers()

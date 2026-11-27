@@ -6,23 +6,24 @@ export const ADVISORY = "These don't block your merge. Tests do."
 
 const ZERO_WIDTH = "​"
 
+/** `@name`, `#123` and `GH-123` (any case) get a zero-width space. Applied to the whole text, `code` included (see defuse). */
+const breakReferences = (text: string): string =>
+  text.replace(/@(?=\w)/g, `@${ZERO_WIDTH}`).replace(/#(?=\d)/g, `#${ZERO_WIDTH}`).replace(/\b(gh)-(?=\d)/gi, `$1${ZERO_WIDTH}-`)
+
 /**
- * Outside `code`: brackets become entities, `@name` and `#123` get a zero-width space. Inside `code` (shown literally, no pings, no references)
- * the brackets become look-alikes (an entity would show literally) and nothing else changes.
+ * Pings and references are broken EVERYWHERE, also inside what we take for `code`: our reading of backticks does not match GitHub's
+ * (an odd run such as "` @name ``" is code for us and not for GitHub), so a live `@name` must not depend on it.
+ * Outside `code` the brackets become entities; inside (shown literally, an entity would show literally) they become look-alikes.
  */
 const defuse = (text: string): string =>
-  text
+  breakReferences(text)
     .split(/(`[^`\n]*`)/)
-    .map((part, i) =>
-      i % 2 === 1
-        ? part.replaceAll("<", "‹").replaceAll(">", "›")
-        : part.replaceAll("<", "&lt;").replaceAll(">", "&gt;").replace(/@(?=\w)/g, `@${ZERO_WIDTH}`).replace(/#(?=\d)/g, `#${ZERO_WIDTH}`),
-    )
+    .map((part, i) => (i % 2 === 1 ? part.replaceAll("<", "‹").replaceAll(">", "›") : part.replaceAll("<", "&lt;").replaceAll(">", "&gt;")))
     .join("")
 
 /**
  * A field of the model, made safe for a comment on GitHub: one line, no images, no links (the text of a link stays), no bare URLs,
- * no HTML, no pings (`@name`) and no references (`#123`). Inline `code` stays.
+ * no HTML, no pings (`@name`) and no references (`#123`, `GH-123`), also inside `code`. Inline `code` stays.
  * Documentation of what GitHub turns into a link, a ping or a reference: https://docs.github.com/en/get-started/writing-on-github/getting-started-with-writing-and-formatting-on-github/basic-writing-and-formatting-syntax
  */
 export function sanitizeField(text: string): string {

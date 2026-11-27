@@ -38,16 +38,14 @@ describe("worker order: reads before the write of the AI result", () => {
     expect(f.calls.approve[0].commitId).toBe(HEAD)
   })
 
-  it("with a stored github_review_id there are no requests for the approve", async () => {
+  it("a stored github_review_id is not trusted: our approve of this commit is looked up on GitHub", async () => {
     const m = memoryReviewStore()
     const id = await seedPending(m, { github_review_id: 9 })
-    const f = fakeReviewDeps(m)
-    const bot = vi.fn(f.deps.bot)
-    f.deps.bot = bot
+    const f = fakeReviewDeps(m, { reviews: [{ id: 9, state: "APPROVED", commitId: HEAD, authorId: BOT_ID }] })
     await runReview(id, f.deps)
-    expect(bot).not.toHaveBeenCalled()
-    expect(f.calls.listReviews).toBe(0)
+    expect(f.calls.listReviews).toBe(1)
     expect(f.calls.approve).toEqual([])
+    expect(m.rows.get(id)).toMatchObject({ status: "done", github_review_id: 9 })
   })
 
   it("adopts our own approve of this commit found before the write", async () => {
@@ -262,7 +260,7 @@ describe("approve without Ana's text", () => {
 
   it("the sixth review of a ticket run: the AI limit answers, the learner is approved without Ana", async () => {
     const m = memoryReviewStore()
-    m.tickets.set("t1", { id: "t1", userId: "u1", code: "SLOT-101", sprintRunId: "sr1", status: "in_review", prNumber: 5, headSha: HEAD, testsResult: testsResult(), repo: "org/repo" })
+    m.tickets.set("t1", { id: "t1", userId: "u1", code: "SLOT-101", sprintRunId: "sr1", status: "in_review", prNumber: 5, headSha: HEAD, testsResult: testsResult(), repo: "org/repo", repoId: 1 })
     let calls = 0
     const f = fakeReviewDeps(m)
     f.deps.callAi = async (): Promise<CallAiResult> =>
@@ -292,7 +290,7 @@ describe("approve without Ana's text", () => {
     expect(schedule).not.toHaveBeenCalled()
     const row = [...m.rows.values()][0]
     expect(row).toMatchObject({ status: "done", verdict: "approve" })
-    m.tickets.set("t1", { id: "t1", userId: "u1", code: "SLOT-202", sprintRunId: "sr1", status: "in_review", prNumber: 5, headSha: HEAD, testsResult: testsResult(), repo: "org/repo" })
+    m.tickets.set("t1", { id: "t1", userId: "u1", code: "SLOT-202", sprintRunId: "sr1", status: "in_review", prNumber: 5, headSha: HEAD, testsResult: testsResult(), repo: "org/repo", repoId: 1 })
     const f = fakeReviewDeps(m)
     await runReview(row.id, f.deps)
     expect(f.calls.approve).toEqual([])

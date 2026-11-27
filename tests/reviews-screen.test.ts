@@ -25,7 +25,7 @@ const scores = (over: Record<string, unknown> = {}) => ({
 })
 
 const review = (over: Partial<CurrentReview> = {}): CurrentReview => ({
-  id: "r1", headSha: HEAD, status: "done", verdict: "approve", blockReason: null, aiOutcome: "ok", githubReviewId: 9, closeReason: null, updatedAt: AT,
+  id: "r1", headSha: HEAD, status: "done", verdict: "approve", blockReason: null, aiOutcome: "ok", githubReviewId: 9, reusedFrom: null, closeReason: null, updatedAt: AT,
   analysis: { comment: "COMMENT-OF-THE-PR", rubricScores: scores() }, ...over,
 })
 
@@ -112,13 +112,36 @@ describe("loadReviewScreen", () => {
     const m = memoryReviewStore()
     const id = await seedPending(m, { status: "done", ai_outcome: "ok", comment: "c", rubric_scores: scores(), github_review_id: 5 })
     const old = await m.store.upsertForGrade({ userId: "u1", ticketRunId: "t1", headSha: "cd".repeat(20), gradeRunId: 800, gradeRunAttempt: 1, verdict: "approve", blockReason: null, status: "done" })
-    Object.assign(m.rows.get(old.id)!, { ai_outcome: "reused", comment: "c", rubric_scores: scores({ summary: "Earlier text." }) })
+    Object.assign(m.rows.get(old.id)!, { ai_outcome: "ok", comment: "c", rubric_scores: scores({ summary: "Earlier text." }) })
     const bad = await m.store.upsertForGrade({ userId: "u1", ticketRunId: "t1", headSha: "ef".repeat(20), gradeRunId: 700, gradeRunAttempt: 1, verdict: "approve", blockReason: null, status: "done" })
     Object.assign(m.rows.get(bad.id)!, { ai_outcome: "ok", comment: "c", rubric_scores: { v: 1 } })
     const out = await loadReviewScreen(m.store, { id: "t1", head_sha: HEAD, tests_result: testsResult() })
     expect(out.state).toMatchObject({ kind: "approved" })
     expect(out.earlier.map((e) => [e.id, e.detail.summary])).toEqual([[old.id, "Earlier text."]])
     expect(id).not.toBe(old.id)
+  })
+
+  const doneRow = async (m: ReturnType<typeof memoryReviewStore>, sha: string, run: number, over: Record<string, unknown>) => {
+    const r = await m.store.upsertForGrade({ userId: "u1", ticketRunId: "t1", headSha: sha, gradeRunId: run, gradeRunAttempt: 1, verdict: "approve", blockReason: null, status: "done" })
+    Object.assign(m.rows.get(r.id)!, { comment: "c", rubric_scores: scores({ summary: `S${run}` }), ...over })
+    return r.id
+  }
+
+  it("reused copies are not listed as earlier reviews", async () => {
+    const m = memoryReviewStore()
+    await seedPending(m, { status: "done", ai_outcome: "ok", comment: "c", rubric_scores: scores(), github_review_id: 5 })
+    const copy = await doneRow(m, "cd".repeat(20), 800, { ai_outcome: "reused" })
+    const out = await loadReviewScreen(m.store, { id: "t1", head_sha: HEAD, tests_result: testsResult() })
+    expect(out.earlier.map((e) => e.id)).not.toContain(copy)
+  })
+
+  it("the current review is a copy of X: X (the same analysis) is not listed either, other ok reviews are", async () => {
+    const m = memoryReviewStore()
+    const x = await doneRow(m, "cd".repeat(20), 800, { ai_outcome: "ok" })
+    const other = await doneRow(m, "ef".repeat(20), 700, { ai_outcome: "ok" })
+    await seedPending(m, { status: "done", ai_outcome: "reused", reused_from: x, comment: "c", rubric_scores: scores(), github_review_id: 5 })
+    const out = await loadReviewScreen(m.store, { id: "t1", head_sha: HEAD, tests_result: testsResult() })
+    expect(out.earlier.map((e) => e.id)).toEqual([other])
   })
 
   it("no head: no state", async () => {
@@ -128,7 +151,7 @@ describe("loadReviewScreen", () => {
   })
 
   it("toCurrentReview carries close_reason", () => {
-    const row = { id: "r", head_sha: HEAD, grade_run_id: 1, grade_run_attempt: 1, status: "done", verdict: "approve", block_reason: null, ai_outcome: "error", comment: null, rubric_scores: {}, github_review_id: null, close_reason: "gave_up", updated_at: AT } as const
+    const row = { id: "r", head_sha: HEAD, grade_run_id: 1, grade_run_attempt: 1, status: "done", verdict: "approve", block_reason: null, ai_outcome: "error", comment: null, rubric_scores: {}, github_review_id: null, close_reason: "gave_up", updated_at: AT, reused_from: null } as const
     expect(toCurrentReview(row, { tests_result: null }).closeReason).toBe("gave_up")
   })
 })

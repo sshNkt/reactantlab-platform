@@ -44,14 +44,24 @@ describe("runReview: the normal path", () => {
     expect(f.calls.approve).toEqual([{ commitId: HEAD, body: "Nice work." }])
   })
 
-  it("with github_review_id stored the approve is not posted again", async () => {
+  it("with github_review_id stored and the same approve still APPROVED on GitHub, it is not posted again", async () => {
     const m = memoryReviewStore()
     const id = await seedPending(m, { github_review_id: 99, ai_outcome: "ok", comment: "kept", diff_hash: hashOf(DIFF) })
-    const f = fakeReviewDeps(m)
+    const f = fakeReviewDeps(m, { reviews: [{ id: 99, state: "APPROVED", commitId: HEAD, authorId: BOT_ID }] })
     await runReview(id, f.deps)
     expect(f.calls.approve).toEqual([])
-    expect(f.calls.listReviews).toBe(0)
+    expect(f.calls.listReviews).toBe(1)
     expect(m.rows.get(id)).toMatchObject({ status: "done", github_review_id: 99 })
+  })
+
+  it("A approved (R1), then R1 was DISMISSED on GitHub and the row is pending again: a new approve R2 is posted and stored", async () => {
+    const m = memoryReviewStore()
+    const id = await seedPending(m, { github_review_id: 99, ai_outcome: "ok", comment: "kept", diff_hash: hashOf(DIFF) })
+    const f = fakeReviewDeps(m, { reviews: [{ id: 99, state: "DISMISSED", commitId: HEAD, authorId: BOT_ID }] })
+    await runReview(id, f.deps)
+    expect(f.calls.approve).toEqual([{ commitId: HEAD, body: "kept" }])
+    expect(m.rows.get(id)).toMatchObject({ status: "done", github_review_id: 4242 })
+    expect([...m.activities.keys()]).toEqual(["review_approved:4242"])
   })
 
   it.each(["ok", "reused"] as const)("%s with the same diff hash: the AI is not called, the own comment is used", async (outcome) => {
@@ -230,6 +240,16 @@ describe("the approve on GitHub", () => {
   })
 })
 
+describe("the review of the AI is booked on the sprint run", () => {
+  it("callAi gets the sprint run of the ticket", async () => {
+    const m = memoryReviewStore()
+    const id = await seedPending(m, {}, { sprintRunId: "sr-77" })
+    const f = fakeReviewDeps(m)
+    await runReview(id, f.deps)
+    expect(f.ai).toHaveBeenCalledWith(expect.objectContaining({ purpose: "review", sprintRunId: "sr-77", ticketRunId: "t1" }))
+  })
+})
+
 describe("a review that no longer matches the PR is closed without action", () => {
   const cases: [string, (m: ReturnType<typeof memoryReviewStore>) => void, Parameters<typeof fakeReviewDeps>[1]][] = [
     ["the ticket has another head", (m) => m.tickets.set("t1", baseTicket({ headSha: HEAD2 })), {}],
@@ -239,6 +259,10 @@ describe("a review that no longer matches the PR is closed without action", () =
     ["the PR is closed", () => undefined, { pull: openPr({ state: "closed" }) }],
     ["the PR has a newer head", () => undefined, { pull: openPr({ headSha: HEAD2 }) }],
     ["the PR is gone", () => undefined, { pull: null }],
+    ["the PR goes into another branch", () => undefined, { pull: openPr({ baseRef: "dev" }) }],
+    ["the PR comes from a fork", () => undefined, { pull: openPr({ headRepoId: 2 }) }],
+    ["the head repository was deleted", () => undefined, { pull: openPr({ headRepoId: null }) }],
+    ["the PR is not in the learner's repository", () => undefined, { pull: openPr({ headRepoId: 2, baseRepoId: 2 }) }],
   ]
   it.each(cases)("%s", async (_name, arrange, opts) => {
     const m = memoryReviewStore()

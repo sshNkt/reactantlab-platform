@@ -11,9 +11,9 @@ type Db = ReturnType<typeof createAdminClient>
 const ROW_COLUMNS =
   "id, user_id, ticket_run_id, head_sha, grade_run_id, grade_run_attempt, status, ai_outcome, diff_hash, reused_from, comment, rubric_scores, verdict, block_reason, github_review_id, close_reason, ai_call_id, attempts, lease_until, lease_token, updated_at"
 /** The columns the screens read: no lease, hash or user id. */
-const VIEW_COLUMNS = "id, head_sha, grade_run_id, grade_run_attempt, status, verdict, block_reason, ai_outcome, comment, rubric_scores, github_review_id, close_reason, updated_at"
+const VIEW_COLUMNS = "id, head_sha, grade_run_id, grade_run_attempt, status, verdict, block_reason, ai_outcome, comment, rubric_scores, github_review_id, close_reason, updated_at, reused_from"
 const CONTENT_COLUMNS = "tickets!inner(code, title, description, acceptance_criteria, review_notes)"
-const TICKET_COLUMNS = "id, user_id, sprint_run_id, status, pr_number, head_sha, tests_result, tickets!inner(code), sprint_runs!inner(repo)"
+const TICKET_COLUMNS = "id, user_id, sprint_run_id, status, pr_number, head_sha, tests_result, tickets!inner(code), sprint_runs!inner(repo, repo_id)"
 
 const fail = (what: string, error: { message: string }): never => {
   throw new DbError(what, error.message)
@@ -68,16 +68,16 @@ export function createSupabaseReviewStore(db: Db = createAdminClient(), now: () 
       // 23505 = unique violation: the line of this review id is already there.
       if (error && error.code !== "23505") fail("activity insert", error)
     },
-    async listEarlierAnalyses(ticketRunId, excludeId, limit) {
+    async listEarlierAnalyses(ticketRunId, excludeIds, limit) {
       let query = db
         .from("reviews")
         .select("id, updated_at, rubric_scores")
         .eq("ticket_run_id", ticketRunId)
         .eq("status", "done")
         .eq("verdict", "approve")
-        .in("ai_outcome", ["ok", "reused"])
+        .eq("ai_outcome", "ok")
         .not("comment", "is", null)
-      if (excludeId !== null) query = query.neq("id", excludeId)
+      for (const id of excludeIds) query = query.neq("id", id)
       const { data, error } = await query.order("updated_at", { ascending: false }).limit(Math.max(1, Math.floor(limit)))
       if (error) fail("reviews select", error)
       return (data ?? []).map((r) => ({ id: r.id as string, updatedAt: r.updated_at as string, rubricScores: r.rubric_scores as unknown }))
@@ -121,7 +121,7 @@ export function createSupabaseReviewStore(db: Db = createAdminClient(), now: () 
         head_sha: string | null
         tests_result: TestsResult | null
         tickets: { code: string } | { code: string }[]
-        sprint_runs: { repo: string | null } | { repo: string | null }[]
+        sprint_runs: { repo: string | null; repo_id: number | null } | { repo: string | null; repo_id: number | null }[]
       }
       const ticket: ReviewTicket = {
         id: raw.id,
@@ -133,6 +133,7 @@ export function createSupabaseReviewStore(db: Db = createAdminClient(), now: () 
         headSha: raw.head_sha,
         testsResult: raw.tests_result,
         repo: one(raw.sprint_runs)?.repo ?? null,
+        repoId: one(raw.sprint_runs)?.repo_id ?? null,
       }
       return ticket
     },

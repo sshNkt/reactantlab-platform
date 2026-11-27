@@ -25,7 +25,7 @@ export const testsResult = (over: Partial<TestsResult> = {}): TestsResult => ({
 })
 
 export const baseTicket = (over: Partial<ReviewTicket> = {}): ReviewTicket => ({
-  id: "t1", userId: "u1", code: "SLOT-101", sprintRunId: "sr1", status: "in_review", prNumber: 5, headSha: HEAD, testsResult: testsResult(), repo: "org/repo", ...over,
+  id: "t1", userId: "u1", code: "SLOT-101", sprintRunId: "sr1", status: "in_review", prNumber: 5, headSha: HEAD, testsResult: testsResult(), repo: "org/repo", repoId: 1, ...over,
 })
 
 /** Replays the SQL of review_upsert_for_grade and claim_review (supabase/migrations/20261129120000_rl09_reviews.sql) in memory. */
@@ -85,9 +85,9 @@ export function memoryReviewStore(clock: { now: number } = { now: Date.parse("20
       const key = `review_approved:${githubReviewId}`
       if (!activities.has(key)) activities.set(key, { kind: "review_approved", ticket: ticket.code, ticketRunId: ticket.id })
     },
-    async listEarlierAnalyses(ticketRunId, excludeId, limit) {
+    async listEarlierAnalyses(ticketRunId, excludeIds, limit) {
       return [...rows.values()]
-        .filter((x) => x.ticket_run_id === ticketRunId && x.id !== excludeId && x.status === "done" && x.verdict === "approve" && (x.ai_outcome === "ok" || x.ai_outcome === "reused") && x.comment !== null)
+        .filter((x) => x.ticket_run_id === ticketRunId && !excludeIds.includes(x.id) && x.status === "done" && x.verdict === "approve" && x.ai_outcome === "ok" && x.comment !== null)
         .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))
         .slice(0, limit)
         .map((x) => ({ id: x.id, updatedAt: x.updated_at, rubricScores: x.rubric_scores }))
@@ -127,7 +127,7 @@ export function memoryReviewStore(clock: { now: number } = { now: Date.parse("20
       if (!r) return null
       const view: ReviewViewRow = {
         id: r.id, head_sha: r.head_sha, grade_run_id: r.grade_run_id, grade_run_attempt: r.grade_run_attempt, status: r.status, verdict: r.verdict,
-        block_reason: r.block_reason, ai_outcome: r.ai_outcome, comment: r.comment, rubric_scores: r.rubric_scores, github_review_id: r.github_review_id, close_reason: r.close_reason, updated_at: r.updated_at,
+        block_reason: r.block_reason, ai_outcome: r.ai_outcome, comment: r.comment, rubric_scores: r.rubric_scores, github_review_id: r.github_review_id, close_reason: r.close_reason, updated_at: r.updated_at, reused_from: r.reused_from,
       }
       return view
     },

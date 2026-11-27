@@ -92,20 +92,32 @@ function warnIfThreshold(deps: AiDeps, before: number, costUsd: number): void {
   }
 }
 
+/** A held reservation: its id, the month's spend before it, the purpose and the estimate that was sent to reserve_ai_call (0 for the stub). */
+type Reserved = { id: string; before: number; purpose: AiPurpose; estimatedCostUsd: number }
+
+/**
+ * What a settled call costs. With usage: computed from it (the stub is free, its usage is fictional). Without usage (a failure after the request
+ * was started: timeout, broken connection, any AiClientError): a review is journaled at the estimate of its reservation, so such a failure
+ * still counts toward the per-ticket limit of 5 (reserve_ai_call counts error rows with cost_usd > 0) and the budgets; chat and the stub stay 0.
+ */
+function costOf(deps: AiDeps, reserved: Reserved, model: ModelId, usage: AiResponse["usage"] | null): number {
+  if (deps.client.provider === "stub") return 0
+  if (usage) return computeCostUsd(model, usage)
+  return reserved.purpose === "review" ? reserved.estimatedCostUsd : 0
+}
+
 async function settle(
   deps: AiDeps,
-  id: string,
+  reserved: Reserved,
   model: ModelId,
-  before: number,
   startedAt: number,
   outcome: { ok: true; res: AiResponse } | { ok: false; code: string; res?: AiResponse },
 ): Promise<void> {
   const latencyMs = Math.max(0, Math.round(deps.now() - startedAt))
   const usage = outcome.res?.usage ?? null
-  // The stub is free; its usage is fictional.
-  const costUsd = usage && deps.client.provider !== "stub" ? computeCostUsd(model, usage) : 0
+  const costUsd = costOf(deps, reserved, model, usage)
   await deps.store.finish({
-    id,
+    id: reserved.id,
     status: outcome.ok ? "ok" : "error",
     inputTokens: usage?.input ?? null,
     cacheReadTokens: usage?.cacheRead ?? null,
@@ -115,11 +127,12 @@ async function settle(
     latencyMs,
     errorCode: outcome.ok ? null : outcome.code,
   })
-  warnIfThreshold(deps, before, costUsd)
+  warnIfThreshold(deps, reserved.before, costUsd)
 }
 
-async function reserveOrDeny(p: CallAiParams, model: ModelId, deps: AiDeps): Promise<CallAiResult | { id: string; before: number }> {
+async function reserveOrDeny(p: CallAiParams, model: ModelId, deps: AiDeps): Promise<CallAiResult | Reserved> {
   if (p.purpose !== "review" && p.purpose !== "chat") return { kind: "disabled" }
+  const estimatedCostUsd = deps.client.provider === "stub" ? 0 : estimateCostUsd(model, estimateInputTokens(p), MAX_OUTPUT_TOKENS[p.purpose])
   const r = await deps.store.reserve({
     userId: p.userId,
     sprintRunId: p.sprintRunId,
@@ -128,13 +141,13 @@ async function reserveOrDeny(p: CallAiParams, model: ModelId, deps: AiDeps): Pro
     provider: deps.client.provider,
     model,
     // The stub is free; the per-ticket limit still applies to it.
-    estimatedCostUsd: deps.client.provider === "stub" ? 0 : estimateCostUsd(model, estimateInputTokens(p), MAX_OUTPUT_TOKENS[p.purpose]),
+    estimatedCostUsd,
     globalBudgetUsd: GLOBAL_MONTHLY_BUDGET_USD,
     userBudgetUsd: USER_MONTHLY_BUDGET_USD,
     ticketLimit: TICKET_LIMITS[p.purpose],
     staleMinutes: STALE_RESERVATION_MINUTES,
   })
-  if (r.status === "reserved") return { id: r.id, before: r.monthSpendUsd }
+  if (r.status === "reserved") return { id: r.id, before: r.monthSpendUsd, purpose: p.purpose, estimatedCostUsd }
   if (r.reason === "ticket_limit") return { kind: "limit", reason: p.purpose === "review" ? "review_limit" : "chat_limit" }
   return { kind: "budget", scope: r.reason === "user_budget" ? "user" : "global" }
 }
@@ -175,13 +188,13 @@ async function run(p: CallAiParams, model: ModelId, deps: AiDeps): Promise<CallA
 /** A failed journal write must not turn a delivered answer into an error or throw; the reservation keeps counting toward the budget at its estimate (no expiry); age only frees the per-ticket count. */
 async function settleLogged(
   deps: AiDeps,
-  reserved: { id: string; before: number },
+  reserved: Reserved,
   model: ModelId,
   startedAt: number,
-  outcome: Parameters<typeof settle>[5],
+  outcome: Parameters<typeof settle>[4],
 ): Promise<void> {
   try {
-    await settle(deps, reserved.id, model, reserved.before, startedAt, outcome)
+    await settle(deps, reserved, model, startedAt, outcome)
   } catch (e) {
     deps.log.error(`[ai] finish_ai_call failed code=${codeOf(e)}`)
   }

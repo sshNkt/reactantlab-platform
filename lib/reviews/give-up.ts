@@ -22,11 +22,12 @@ async function lastApprove(deps: ReviewDeps, row: ReviewRow, token: string): Pro
       await deps.store.update(row.id, token, { status: "done", close_reason: "stale" })
       return "done"
     }
-    const existing = row.github_review_id ?? (await findOwnApprove(deps, row, target))
+    // The stored id is not trusted (the review may be dismissed): our own APPROVED review of this commit is looked up.
+    const existing = await findOwnApprove(deps, row, target)
     // The last check of the lease (it is extended too): only the POST follows.
     if (!(await deps.store.setLeaseUntil(row.id, token, new Date(leaseEnd(deps))))) return "done"
     const reviewId = existing ?? (await deps.github.approve(target.repo, target.pr, row.head_sha, null))
-    if (row.github_review_id === null) await recordApprovedSafely(deps, ticket, reviewId)
+    if (reviewId !== row.github_review_id) await recordApprovedSafely(deps, ticket, reviewId)
     await deps.store.update(row.id, token, { status: "done", github_review_id: reviewId, ...(row.ai_outcome === null ? { ai_outcome: "error" as const } : {}) })
     return "done"
   } catch (e) {
@@ -36,13 +37,34 @@ async function lastApprove(deps: ReviewDeps, row: ReviewRow, token: string): Pro
 }
 
 /**
- * The review cannot be finished: after one last approve without a text (see lastApprove), the row is closed without an approve.
+ * After a failed last approve: the approve may have gone out while the write of "done" failed. Our own approve of the current target is looked up;
+ * found = the row is closed as done with its id (no gave_up). Any failure of the check (or of this write) = null: the row is given up as before.
+ */
+async function approvedAlready(deps: ReviewDeps, row: ReviewRow, token: string): Promise<boolean> {
+  try {
+    const ticket = await deps.store.loadTicket(row.ticket_run_id)
+    const target = await currentTarget(deps, row, ticket)
+    if (!target || !ticket) return false
+    const reviewId = await findOwnApprove(deps, row, target)
+    if (reviewId === null) return false
+    if (reviewId !== row.github_review_id) await recordApprovedSafely(deps, ticket, reviewId)
+    await deps.store.update(row.id, token, { status: "done", github_review_id: reviewId, ...(row.ai_outcome === null ? { ai_outcome: "error" as const } : {}) })
+    return true
+  } catch (e) {
+    logError("review approve check failed", e, "reviews")
+    return false
+  }
+}
+
+/**
+ * The review cannot be finished: after one last approve without a text (see lastApprove) and a check that no approve of ours is on the PR already (approvedAlready), the row is closed without an approve.
  * A text of Ana for the current diff (ok or reused) is kept; otherwise outcome "error" and no text.
  * The loud line is written only after the guarded write succeeded (a row that a new grade reset is not touched and not logged).
  * Only the id is logged.
  */
 export async function giveUp(deps: ReviewDeps, row: ReviewRow, token: string): Promise<void> {
   if ((await lastApprove(deps, row, token)) === "done") return
+  if (await approvedAlready(deps, row, token)) return
   const patch: ReviewPatch = isFinished(row.ai_outcome)
     ? { status: "done", close_reason: "gave_up" }
     : { status: "done", ai_outcome: "error", comment: null, rubric_scores: {}, close_reason: "gave_up" }

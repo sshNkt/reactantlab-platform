@@ -11,7 +11,7 @@ import { WORKING_STATUSES, type ExpectedRevision, type TicketRun } from "./types
 export type PullRef = { number: number; title: string; headRef: string; headSha: string; baseRef: string; headRepoId: number | null; baseRepoId: number | null; /** `created_at` of the PR (null: unknown); only the only-open rule reads it. */ createdAt: string | null; /** Author of the PR; when it is our App's bot user the PR is Kai's (not counted by the only-open rule). */ author?: PullAuthor; /** `updated_at` of the PR snapshot. */ updatedAt: string; /** Revision of the row at the same-time conflict this snapshot was re-read after. */ expectedRevision?: ExpectedRevision }
 
 /** Only PRs whose head branch is in the user's own repository count; PRs from forks of the public repository never do. */
-export const isOwnPull = (loop: Loop, pr: { headRepoId: number | null; baseRepoId: number | null }) =>
+export const isOwnPull = (loop: { run: Pick<Loop["run"], "repo_id"> }, pr: { headRepoId: number | null; baseRepoId: number | null }) =>
   pr.headRepoId !== null && pr.headRepoId === loop.run.repo_id && pr.baseRepoId === pr.headRepoId
 
 /** A conflict always carries the revision (the store checks it); a missing one is a bug, not a default. */

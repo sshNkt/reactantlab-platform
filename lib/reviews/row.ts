@@ -44,6 +44,7 @@ export function toViewRow(raw: unknown, what: string): ReviewViewRow {
     github_review_id: numOrNull(r, "github_review_id", what),
     close_reason: r.close_reason === null || r.close_reason === undefined ? null : oneOf(r, "close_reason", CLOSES, what),
     updated_at: str(r, "updated_at", what),
+    reused_from: strOrNull(r, "reused_from", what),
   }
 }
 
@@ -56,7 +57,6 @@ export function toRow(raw: unknown, what: string): ReviewRow {
     user_id: str(r, "user_id", what),
     ticket_run_id: str(r, "ticket_run_id", what),
     diff_hash: strOrNull(r, "diff_hash", what),
-    reused_from: strOrNull(r, "reused_from", what),
     ai_call_id: strOrNull(r, "ai_call_id", what),
     attempts: attempts ?? bad(what, "attempts"),
     lease_until: strOrNull(r, "lease_until", what),

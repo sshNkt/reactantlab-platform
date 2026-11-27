@@ -1,11 +1,12 @@
 import { WORKING_STATUSES } from "@/lib/tickets/types"
 import { logError } from "@/lib/tickets/errors"
-import { splitRepoName, type RepoRef } from "@/lib/tickets/github"
+import { DEFAULT_BRANCH, splitRepoName, type RepoRef } from "@/lib/tickets/github"
+import { isOwnPull } from "@/lib/tickets/link"
 import type { ReviewDeps, ReviewRow, ReviewTicket } from "./types"
 
 export type Target = { repo: RepoRef; pr: number }
 
-/** The review still describes the PR: the grade pair, the head and the ticket are the current ones, and the PR on GitHub is open at that head. Null = no action is due. */
+/** The review still describes the PR: the grade pair, the head and the ticket are the current ones, and the PR on GitHub is open at that head, goes into the default branch and comes from the learner's own repository (as in processGradeRun). Null = no action is due. */
 export async function currentTarget(deps: ReviewDeps, row: ReviewRow, ticket: ReviewTicket | null): Promise<Target | null> {
   const result = ticket?.testsResult
   if (!ticket || !result || row.verdict !== "approve") return null
@@ -15,6 +16,7 @@ export async function currentTarget(deps: ReviewDeps, row: ReviewRow, ticket: Re
   if (!repo) return null
   const pull = await deps.github.getPull(repo, ticket.prNumber)
   if (!pull || pull.state !== "open" || pull.headSha !== row.head_sha) return null
+  if (pull.baseRef !== DEFAULT_BRANCH || !isOwnPull({ run: { repo_id: ticket.repoId } }, pull)) return null
   return { repo, pr: ticket.prNumber }
 }
 

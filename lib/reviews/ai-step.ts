@@ -38,7 +38,7 @@ export async function decideAi(deps: ReviewDeps, row: ReviewRow, ticket: ReviewT
   const earlier = await deps.store.findReusable(row.ticket_run_id, hash, row.id)
   if (earlier?.comment) {
     return {
-      patch: { ai_outcome: "reused", reused_from: earlier.id, comment: earlier.comment, rubric_scores: earlier.rubric_scores, diff_hash: hash, ai_call_id: null },
+      patch: { ai_outcome: "reused", reused_from: earlier.reused_from ?? earlier.id, comment: earlier.comment, rubric_scores: earlier.rubric_scores, diff_hash: hash, ai_call_id: null },
       comment: earlier.comment,
     }
   }
@@ -50,7 +50,7 @@ export async function decideAi(deps: ReviewDeps, row: ReviewRow, ticket: ReviewT
   const result = await deps.callAi({
     purpose: "review",
     userId: row.user_id,
-    sprintRunId: null,
+    sprintRunId: ticket.sprintRunId,
     ticketRunId: row.ticket_run_id,
     ...deps.prompt.build({ ticket: content, diff: reviewDiff, previous }),
   })

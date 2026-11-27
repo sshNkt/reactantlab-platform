@@ -62,12 +62,14 @@ export type ReviewTicket = {
   headSha: string | null
   testsResult: TestsResult | null
   repo: string | null
+  /** `sprint_runs.repo_id`: the id of the learner's repository; with it a PR from a fork is told from an own one (isOwnPull). */
+  repoId: number | null
 }
 
 /** The columns the screens may read (no lease, no hashes, no user id). */
 export type ReviewViewRow = Pick<
   ReviewRow,
-  "id" | "head_sha" | "grade_run_id" | "grade_run_attempt" | "status" | "verdict" | "block_reason" | "ai_outcome" | "comment" | "rubric_scores" | "github_review_id" | "close_reason" | "updated_at"
+  "id" | "head_sha" | "grade_run_id" | "grade_run_attempt" | "status" | "verdict" | "block_reason" | "ai_outcome" | "comment" | "rubric_scores" | "github_review_id" | "close_reason" | "updated_at" | "reused_from"
 >
 
 /** Persistence of reviews. Implementation: ./supabase-store.ts (service role, server only). */
@@ -80,8 +82,11 @@ export interface ReviewStore {
   update(id: string, leaseToken: string, patch: ReviewPatch): Promise<boolean>
   /** The feed line "Ana approved SLOT-NNN" for a GitHub review id; written once per id (dedupe key `review_approved:<id>`), a repeat does nothing. */
   recordApproved(ticket: Pick<ReviewTicket, "userId" | "sprintRunId" | "id" | "code">, githubReviewId: number): Promise<void>
-  /** Finished reviews with Ana's text (ok or reused) of the ticket run, newest first, except `excludeId`: only id, time and rubric_scores. */
-  listEarlierAnalyses(ticketRunId: string, excludeId: string | null, limit: number): Promise<EarlierAnalysis[]>
+  /**
+   * Finished reviews with Ana's own text (ai_outcome ok; a reused row is a copy of an analysis that is listed or current) of the ticket run,
+   * newest first, except `excludeIds`: only id, time and rubric_scores.
+   */
+  listEarlierAnalyses(ticketRunId: string, excludeIds: readonly string[], limit: number): Promise<EarlierAnalysis[]>
   /** Pushes `lease_until` (the pause before the next claim); guarded like `update` by id, lease_token and status = 'pending'. False = no row matched. */
   setLeaseUntil(id: string, leaseToken: string, until: Date): Promise<boolean>
   /** Another review of the same ticket run with this diff hash, finished by the AI (ok or reused) with a comment. */

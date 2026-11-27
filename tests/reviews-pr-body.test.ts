@@ -40,8 +40,21 @@ describe("sanitizeField", () => {
     expect(out).not.toMatch(/@\w/)
   })
 
-  it("leaves @ and # inside inline code alone", () => {
-    expect(sanitizeField("Use `@Input() #1` and @bob #2")).toBe("Use `@Input() #1` and @\u200bbob #\u200b2")
+  it("defuses @, # and GH- references inside inline code too (GitHub may not read it as code)", () => {
+    expect(sanitizeField("Use `@Input() #1` and @bob #2")).toBe("Use `@\u200bInput() #\u200b1` and @\u200bbob #\u200b2")
+    const odd = sanitizeField("a ` @name `` b")
+    expect(odd).not.toMatch(/@\w/)
+    expect(odd).toContain("@\u200bname")
+  })
+
+  it("defuses GH-12 (any case) and #12 inside and outside code", () => {
+    const out = sanitizeField("See GH-12, gh-13 and `Gh-14 #12` and #12, but GH-x and #x stay")
+    expect(out).not.toMatch(/gh-\d/i)
+    expect(out).not.toMatch(/#\d/)
+    expect(out).toContain("GH\u200b-12")
+    expect(out).toContain("gh\u200b-13")
+    expect(out).toContain("`Gh\u200b-14 #\u200b12`")
+    expect(out).toContain("GH-x and #x")
   })
 
   it("removes images and keeps the text of links", () => {

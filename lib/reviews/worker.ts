@@ -7,7 +7,8 @@ import { CLAIM_BACKOFF_MINUTES, LEASE_SECONDS, MAX_CLAIMS, MAX_DIFF_DOWNLOAD_BYT
 import type { ReviewDeps, ReviewPatch, ReviewRow } from "./types"
 
 /**
- * The approve is posted once: a stored id wins (no request at all); else our own approve of this commit is adopted; else it is posted for
+ * The approve is posted once per commit: a stored github_review_id is NOT trusted (GitHub may have dismissed that review after a push and a
+ * force-push back); our own APPROVED review of exactly `row.head_sha` is looked up every time and adopted; else a new one is posted for
  * `row.head_sha` (commit_id is always sent, see ReviewGithub.approve), without a body when Ana has no text.
  * The lookups run BEFORE the AI result is written (they are reads); after that write, which is the last check of the lease, only the POST is left.
  */
@@ -24,14 +25,14 @@ async function processClaimed(row: ReviewRow, token: string, deps: ReviewDeps, w
   }
   const diff = await deps.github.getDiff(target.repo, target.pr, MAX_DIFF_DOWNLOAD_BYTES)
   const decision = await decideAi(deps, row, ticket, diff)
-  const existing = row.github_review_id ?? (await findOwnApprove(deps, row, target))
+  const existing = await findOwnApprove(deps, row, target)
   // This write also extends the lease: the AI call may have used most of it, and the POST must not run on an expired one.
   if (!(await write({ ...decision.patch, lease_until: leaseEnd(deps) }))) return
   // A failure after this point must see what is stored now (the outcome and the text of this claim), see onFailure.
   written(decision.patch)
   const reviewId = existing ?? (await deps.github.approve(target.repo, target.pr, row.head_sha, decision.comment))
-  // The id is stored for the first time here (posted now, or adopted from GitHub): one feed line per id.
-  if (row.github_review_id === null) await recordApprovedSafely(deps, ticket, reviewId)
+  // A feed line for an id that is not the stored one (new, or adopted from GitHub); the same id never makes a second line.
+  if (reviewId !== row.github_review_id) await recordApprovedSafely(deps, ticket, reviewId)
   await write({ status: "done", github_review_id: reviewId })
 }
 

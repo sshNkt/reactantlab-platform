@@ -11,6 +11,8 @@ export type CurrentReview = {
   blockReason: ReviewViewRow["block_reason"]
   aiOutcome: ReviewViewRow["ai_outcome"]
   githubReviewId: number | null
+  /** The review this one is a copy of (ai_outcome reused); its analysis is the current one, so it is not an "earlier" one. */
+  reusedFrom: string | null
   closeReason: ReviewViewRow["close_reason"]
   updatedAt: string
   /** Ana's text and rubric: only for an approved, finished review whose AI part is ok or reused and whose grade run is the current one. Otherwise null. */
@@ -38,6 +40,7 @@ export function toCurrentReview(row: ReviewViewRow, ticket: Pick<TicketView, "te
     blockReason: row.block_reason,
     aiOutcome: row.ai_outcome,
     githubReviewId: row.github_review_id,
+    reusedFrom: row.reused_from,
     closeReason: row.close_reason,
     updatedAt: row.updated_at,
     analysis: showsAnalysis ? { comment: row.comment as string, rubricScores: row.rubric_scores } : null,
@@ -59,11 +62,11 @@ export const EARLIER_LIMIT = 10
 
 /**
  * What the ticket screen needs of the reviews (server only, narrow selects): the card state of the current head, and the earlier finished
- * reviews of the same ticket run whose analysis can be read. The comment of the PR is never loaded here.
+ * reviews of the same ticket run with an analysis of their own (not copies: the current review and the one it was copied from are left out). The comment of the PR is never loaded here.
  */
 export async function loadReviewScreen(store: Pick<ReviewStore, "findForHead" | "listEarlierAnalyses">, ticket: TicketView): Promise<ReviewScreen> {
   const current = await currentReview(store, ticket)
-  const rows = await store.listEarlierAnalyses(ticket.id, current?.id ?? null, EARLIER_LIMIT)
+  const rows = await store.listEarlierAnalyses(ticket.id, [current?.id, current?.reusedFrom].filter((id): id is string => typeof id === "string"), EARLIER_LIMIT)
   const earlier = rows.flatMap((r): EarlierReview[] => {
     const detail = toReviewDetail(r.rubricScores)
     return detail ? [{ id: r.id, at: r.updatedAt, detail }] : []
