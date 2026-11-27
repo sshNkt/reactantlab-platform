@@ -276,6 +276,9 @@ export const appCopy = {
 
 // Dashboard shell and screens (P4). Source: ТЗ дашборд, "Тексты каркаса дашборда (P4)" and
 // "Структура экранов дашборда" (Obsidian). Verbatim; persona texts come from `copy.team`.
+// Prefix of the Work on next note of Noor and of its screen text (one string for both).
+const NEXT_SPRINT_PREFIX = "Next sprint — "
+
 export const dashboardCopy = {
   nav: {
     label: "Dashboard",
@@ -491,8 +494,8 @@ export const dashboardCopy = {
     tiles: { closed: "Tickets closed", tries: "Total tries", questions: "Questions to Kai" },
     workOnNext: "Work on next",
     // Prefix of the note of Noor (`work_on_next`) and of the screen text when a next sprint exists; `{note}` has its first letter lowercase.
-    nextSprintPrefix: "Next sprint — ",
-    nextSprint: (note: string) => `Next sprint — ${note}`,
+    nextSprintPrefix: NEXT_SPRINT_PREFIX,
+    nextSprint: (note: string) => `${NEXT_SPRINT_PREFIX}${note}`,
     // Replies of the team (ТЗ дашборд, "Реплики команды и вывод ретро", RL-13b). No AI: the variant is chosen from the sprint data at display time.
     remarks: {
       ana: {

@@ -10,6 +10,9 @@
 //      retro answers). It deletes sprint_runs of this user only. This step is NOT undone by the cleanup.
 //   4. Creates a completed Sprint 1: three done tickets on three UTC days, Ana's reviews (first ticket: first review with remarks), failed test runs
 //      (1 on the first ticket, 3 on the second), 5 questions to Kai, and memory notes through upsert_memory. Sprint 2 is not started, no retro answer stored.
+// KNOWN LIMIT: after the seed the app recomputes memory from history (merge, grade, reconcile). That can UPDATE a note that existed before the seed
+// (first_try, red_runs, work_on_next, a rubric ...): its source then points at seed rows, and the cleanup removes that note as a whole, with the old text.
+// The list of existing notes is printed before the inserts, so the owner can see what is at risk.
 // Memory: a topic that already exists for the user (active OR deleted by the user, e.g. chat_red) is NOT touched: the seed skips it and says so.
 // A persona that already has 8 active notes gets nothing new (the database would evict an old note, which the cleanup could not undo).
 import { createClient } from "@supabase/supabase-js";
@@ -100,7 +103,8 @@ if (oldIds.length > 0) {
 }
 
 // 4. The finished Sprint 1.
-const start = Date.now() - 3 * DAY_MS;
+// Noon UTC three days ago: with merges 1 h, 25 h and 49 h later the sprint always spans three UTC days ("3 days" in the header and in Noor's reply).
+const start = Math.floor((Date.now() - 3 * DAY_MS) / DAY_MS) * DAY_MS + 12 * 3_600_000;
 const mergedAt = [start + 3_600_000, start + DAY_MS + 3_600_000, start + 2 * DAY_MS + 3_600_000]; // 24 hours apart: always three different UTC days
 const run = must(
   await db.from("sprint_runs").insert({ user_id: userId, sprint_id: SPRINT_ID, repo: SEED_REPO, repo_id: SEED_REPO_ID, invite_status: "accepted", current_day: 3, created_at: iso(start), completed_at: iso(mergedAt[2]) }).select("id").single(),
@@ -163,7 +167,10 @@ const messages = must(
 const stuckMessage = messages.find((m) => m.role === "user" && m.content.startsWith("How do I check"))!.id as string;
 
 // Memory notes (texts: ТЗ дашборд, "Память команды"), through the function the app uses. Existing topics are skipped, see the header.
-const have = must(await db.from("memories").select("persona_id, topic, deleted_at").eq("user_id", userId), "memories select");
+const have = must(await db.from("memories").select("persona_id, topic, source, deleted_at").eq("user_id", userId), "memories select");
+const PERSONA_NAME: Record<string, string> = { [ANA]: "Ana", [KAI]: "Kai", [NOOR]: "Noor" };
+console.log(`Existing memory notes of the user (${have.length}), before any insert:`);
+for (const m of have) console.log(`  ${PERSONA_NAME[m.persona_id as string] ?? m.persona_id} | ${m.topic} | ${m.source} | deleted: ${m.deleted_at ? "yes" : "no"}`);
 const activeOf = (persona: string) => have.filter((m) => m.persona_id === persona && m.deleted_at === null).length;
 const added: Record<string, number> = {};
 const note = async (persona: string, topic: string, kind: string, text: string, source: string, ticketRunId: string) => {
