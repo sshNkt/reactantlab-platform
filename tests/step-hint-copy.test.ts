@@ -21,7 +21,7 @@ describe("approved texts (ТЗ, Дополнения P6, вторая порци
   it("put the ticket code into the lines", () => {
     expect(nextStep.testsRunning("SLOT-103")).toBe("Tests are running on SLOT-103.")
     expect(nextStep.testsPassed("SLOT-103")).toBe("SLOT-103 passed the tests.")
-    expect(nextStep.reviewLeft("SLOT-103")).toBe("Ana left a review on SLOT-103.")
+    expect(nextStep.approved("SLOT-103")).toBe("Ana approved SLOT-103. You can merge.")
     expect(nextStep.testsDidntRun("SLOT-103")).toBe("Tests didn't run on SLOT-103.")
     expect(nextStep.testsBlocked).toBe("The tests didn't run: this pull request changes test or CI files. Restore them and push again.")
     expect(ticket.prState).toEqual({ open: "Open", merged: "Merged" })

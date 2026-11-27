@@ -8,6 +8,8 @@ import type { PreviousReview, RubricScores, TicketContent } from "./rubrics"
 export type ReviewVerdict = "approve" | "changes_requested"
 export type BlockReason = "tests_failed" | "tests_or_ci_modified" | "secret_in_code" | "diff_outside_ticket"
 export type ReviewStatus = "pending" | "done"
+/** Why a row was closed without Ana's review (RL-09 step 6): the worker gave up; the target was no longer current; the PR is Kai's (code_review ticket). */
+export type CloseReason = "gave_up" | "stale" | "kai_pr"
 export type AiOutcome = "ok" | "reused" | "limit" | "budget" | "error" | "too_large" | "stub"
 
 /** A row of `public.reviews` (supabase/migrations/20261129120000_rl09_reviews.sql); bigint columns are numbers here. */
@@ -27,6 +29,7 @@ export type ReviewRow = {
   verdict: ReviewVerdict
   block_reason: BlockReason | null
   github_review_id: number | null
+  close_reason: CloseReason | null
   ai_call_id: string | null
   attempts: number
   lease_until: string | null
@@ -35,7 +38,7 @@ export type ReviewRow = {
 }
 
 /** What a worker may write (never the grade pair, verdict or block_reason: only a new grade changes those). `lease_until` extends the lease together with a write. */
-export type ReviewPatch = Partial<Pick<ReviewRow, "status" | "ai_outcome" | "diff_hash" | "reused_from" | "comment" | "rubric_scores" | "github_review_id" | "ai_call_id" | "lease_until">>
+export type ReviewPatch = Partial<Pick<ReviewRow, "status" | "ai_outcome" | "diff_hash" | "reused_from" | "comment" | "rubric_scores" | "github_review_id" | "ai_call_id" | "lease_until" | "close_reason">>
 
 export type UpsertReviewInput = {
   userId: string
@@ -52,6 +55,7 @@ export type UpsertReviewInput = {
 export type ReviewTicket = {
   id: string
   userId: string
+  sprintRunId: string
   code: string
   status: TicketStatus
   prNumber: number | null
@@ -63,7 +67,7 @@ export type ReviewTicket = {
 /** The columns the screens may read (no lease, no hashes, no user id). */
 export type ReviewViewRow = Pick<
   ReviewRow,
-  "id" | "head_sha" | "grade_run_id" | "grade_run_attempt" | "status" | "verdict" | "block_reason" | "ai_outcome" | "comment" | "rubric_scores" | "github_review_id" | "updated_at"
+  "id" | "head_sha" | "grade_run_id" | "grade_run_attempt" | "status" | "verdict" | "block_reason" | "ai_outcome" | "comment" | "rubric_scores" | "github_review_id" | "close_reason" | "updated_at"
 >
 
 /** Persistence of reviews. Implementation: ./supabase-store.ts (service role, server only). */
@@ -74,6 +78,10 @@ export interface ReviewStore {
   claim(id: string, leaseSeconds: number): Promise<ReviewRow | null>
   /** One guarded write: where id, lease_token and status = 'pending'. False = no row matched (the lease was lost or a new grade reset the row). Sets updated_at. */
   update(id: string, leaseToken: string, patch: ReviewPatch): Promise<boolean>
+  /** The feed line "Ana approved SLOT-NNN" for a GitHub review id; written once per id (dedupe key `review_approved:<id>`), a repeat does nothing. */
+  recordApproved(ticket: Pick<ReviewTicket, "userId" | "sprintRunId" | "id" | "code">, githubReviewId: number): Promise<void>
+  /** Finished reviews with Ana's text (ok or reused) of the ticket run, newest first, except `excludeId`: only id, time and rubric_scores. */
+  listEarlierAnalyses(ticketRunId: string, excludeId: string | null, limit: number): Promise<EarlierAnalysis[]>
   /** Pushes `lease_until` (the pause before the next claim); guarded like `update` by id, lease_token and status = 'pending'. False = no row matched. */
   setLeaseUntil(id: string, leaseToken: string, until: Date): Promise<boolean>
   /** Another review of the same ticket run with this diff hash, finished by the AI (ok or reused) with a comment. */
@@ -89,6 +97,7 @@ export interface ReviewStore {
   findForHead(ticketRunId: string, headSha: string): Promise<ReviewViewRow | null>
 }
 
+export type EarlierAnalysis = { id: string; updatedAt: string; rubricScores: unknown }
 export type PullReview = { id: number; state: string; commitId: string | null; authorId: number | null }
 export type DiffResult = { kind: "ok"; text: string } | { kind: "too_large" }
 

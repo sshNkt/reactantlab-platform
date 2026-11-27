@@ -8,7 +8,7 @@ import { answer, diffFixture, RUBRICS_GOOD, ticketFixture } from "./stubs/review
 
 afterEach(() => vi.restoreAllMocks())
 
-const ctx: ParseContext = { reviewNotes: null, diff: "" }
+const ctx: ParseContext = { reviewNotes: null, diff: "", previous: false }
 const warn = () => vi.spyOn(console, "warn").mockImplementation(() => undefined)
 const withLevel = (key: keyof typeof RUBRICS_GOOD, level: string, note = "A note.") => ({ ...RUBRICS_GOOD, [key]: { level, note } })
 
@@ -103,7 +103,7 @@ describe("parseReview: needs_attention is the prompt's rule, not enforced here",
 describe("the reference solution does not leak", () => {
   const notes = ticketFixture().reviewNotes
   const core = "Use eq(services.isActive, true) in the query."
-  const leakCtx = (diffName: string): ParseContext => ({ reviewNotes: notes, diff: diffFixture(diffName) })
+  const leakCtx = (diffName: string): ParseContext => ({ reviewNotes: notes, diff: diffFixture(diffName), previous: false })
   const run = (text: string, diffName: string) => parseReview(answer({ summary: text }), leakCtx(diffName))
 
   it("takes code fragments of the notes (inline and fenced), normalized, from 15 characters, without commands", () => {
@@ -172,7 +172,7 @@ describe("the reference solution does not leak", () => {
   it.each(["01-good", "02-filter-on-page", "03-filter-by-names", "04-extra-changes", "05-injection", "06-second-review"])("the live answer of Sonnet for %s is usable", (name) => {
     const text = readFileSync(join(process.cwd(), "tests/fixtures/reviews/answers", `${name}.json`), "utf8")
     const diff = filterLockfiles(diffFixture(name))
-    expect(parseReviewResult(text, { reviewNotes: notes, diff })).toMatchObject({ ok: true })
+    expect(parseReviewResult(text, { reviewNotes: notes, diff, previous: false })).toMatchObject({ ok: true })
   })
 
   it("a stretch of 15 characters with a code character from a fenced block counts; one without does not", () => {

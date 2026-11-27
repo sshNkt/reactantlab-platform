@@ -1,9 +1,10 @@
 import { DbError } from "@/lib/tickets/errors"
-import type { AiOutcome, BlockReason, ReviewRow, ReviewStatus, ReviewVerdict, ReviewViewRow } from "./types"
+import type { AiOutcome, BlockReason, CloseReason, ReviewRow, ReviewStatus, ReviewVerdict, ReviewViewRow } from "./types"
 
 const STATUSES: readonly ReviewStatus[] = ["pending", "done"]
 const VERDICTS: readonly ReviewVerdict[] = ["approve", "changes_requested"]
 const OUTCOMES: readonly AiOutcome[] = ["ok", "reused", "limit", "budget", "error", "too_large", "stub"]
+const CLOSES: readonly CloseReason[] = ["gave_up", "stale", "kai_pr"]
 const BLOCKS: readonly BlockReason[] = ["tests_failed", "tests_or_ci_modified", "secret_in_code", "diff_outside_ticket"]
 
 const bad = (what: string, column: string): never => {
@@ -41,6 +42,7 @@ export function toViewRow(raw: unknown, what: string): ReviewViewRow {
     comment: strOrNull(r, "comment", what),
     rubric_scores: typeof scores === "object" && scores !== null && !Array.isArray(scores) ? (scores as Record<string, unknown>) : {},
     github_review_id: numOrNull(r, "github_review_id", what),
+    close_reason: r.close_reason === null || r.close_reason === undefined ? null : oneOf(r, "close_reason", CLOSES, what),
     updated_at: str(r, "updated_at", what),
   }
 }

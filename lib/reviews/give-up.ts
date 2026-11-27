@@ -1,6 +1,6 @@
 import { logError } from "@/lib/tickets/errors"
 import { leaseEnd } from "./clock"
-import { currentTarget, findOwnApprove } from "./target"
+import { currentTarget, findOwnApprove, recordApprovedSafely } from "./target"
 import type { ReviewDeps, ReviewPatch, ReviewRow } from "./types"
 
 const isFinished = (o: ReviewRow["ai_outcome"]): boolean => o === "ok" || o === "reused"
@@ -17,15 +17,16 @@ async function lastApprove(deps: ReviewDeps, row: ReviewRow, token: string): Pro
   try {
     const ticket = await deps.store.loadTicket(row.ticket_run_id)
     const target = await currentTarget(deps, row, ticket)
-    if (!target) {
+    if (!target || !ticket) {
       // false = a new grade reset the row: nothing is left to close, the same result either way.
-      await deps.store.update(row.id, token, { status: "done" })
+      await deps.store.update(row.id, token, { status: "done", close_reason: "stale" })
       return "done"
     }
     const existing = row.github_review_id ?? (await findOwnApprove(deps, row, target))
     // The last check of the lease (it is extended too): only the POST follows.
     if (!(await deps.store.setLeaseUntil(row.id, token, new Date(leaseEnd(deps))))) return "done"
     const reviewId = existing ?? (await deps.github.approve(target.repo, target.pr, row.head_sha, null))
+    if (row.github_review_id === null) await recordApprovedSafely(deps, ticket, reviewId)
     await deps.store.update(row.id, token, { status: "done", github_review_id: reviewId, ...(row.ai_outcome === null ? { ai_outcome: "error" as const } : {}) })
     return "done"
   } catch (e) {
@@ -42,6 +43,8 @@ async function lastApprove(deps: ReviewDeps, row: ReviewRow, token: string): Pro
  */
 export async function giveUp(deps: ReviewDeps, row: ReviewRow, token: string): Promise<void> {
   if ((await lastApprove(deps, row, token)) === "done") return
-  const patch: ReviewPatch = isFinished(row.ai_outcome) ? { status: "done" } : { status: "done", ai_outcome: "error", comment: null, rubric_scores: {} }
+  const patch: ReviewPatch = isFinished(row.ai_outcome)
+    ? { status: "done", close_reason: "gave_up" }
+    : { status: "done", ai_outcome: "error", comment: null, rubric_scores: {}, close_reason: "gave_up" }
   if (await deps.store.update(row.id, token, patch)) console.error(`[reviews] gave_up review=${row.id}`)
 }

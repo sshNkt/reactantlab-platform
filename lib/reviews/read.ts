@@ -1,4 +1,6 @@
+import type { ReviewDetail } from "@/lib/dashboard/types"
 import type { TestsResult } from "@/lib/tickets/types"
+import { cardStateOf, toReviewDetail, type ReviewCardState } from "./screen"
 import type { ReviewStore, ReviewViewRow } from "./types"
 
 export type CurrentReview = {
@@ -9,6 +11,7 @@ export type CurrentReview = {
   blockReason: ReviewViewRow["block_reason"]
   aiOutcome: ReviewViewRow["ai_outcome"]
   githubReviewId: number | null
+  closeReason: ReviewViewRow["close_reason"]
   updatedAt: string
   /** Ana's text and rubric: only for an approved, finished review whose AI part is ok or reused and whose grade run is the current one. Otherwise null. */
   analysis: { comment: string; rubricScores: Record<string, unknown> } | null
@@ -35,6 +38,7 @@ export function toCurrentReview(row: ReviewViewRow, ticket: Pick<TicketView, "te
     blockReason: row.block_reason,
     aiOutcome: row.ai_outcome,
     githubReviewId: row.github_review_id,
+    closeReason: row.close_reason,
     updatedAt: row.updated_at,
     analysis: showsAnalysis ? { comment: row.comment as string, rubricScores: row.rubric_scores } : null,
   }
@@ -45,4 +49,24 @@ export async function currentReview(store: Pick<ReviewStore, "findForHead">, tic
   if (ticket.head_sha === null) return null
   const row = await store.findForHead(ticket.id, ticket.head_sha)
   return row ? toCurrentReview(row, ticket) : null
+}
+
+export type EarlierReview = { id: string; at: string; detail: ReviewDetail }
+export type ReviewScreen = { state: ReviewCardState; earlier: EarlierReview[] }
+
+/** Earlier reviews shown folded: at most this many. */
+export const EARLIER_LIMIT = 10
+
+/**
+ * What the ticket screen needs of the reviews (server only, narrow selects): the card state of the current head, and the earlier finished
+ * reviews of the same ticket run whose analysis can be read. The comment of the PR is never loaded here.
+ */
+export async function loadReviewScreen(store: Pick<ReviewStore, "findForHead" | "listEarlierAnalyses">, ticket: TicketView): Promise<ReviewScreen> {
+  const current = await currentReview(store, ticket)
+  const rows = await store.listEarlierAnalyses(ticket.id, current?.id ?? null, EARLIER_LIMIT)
+  const earlier = rows.flatMap((r): EarlierReview[] => {
+    const detail = toReviewDetail(r.rubricScores)
+    return detail ? [{ id: r.id, at: r.updatedAt, detail }] : []
+  })
+  return { state: cardStateOf(current), earlier }
 }

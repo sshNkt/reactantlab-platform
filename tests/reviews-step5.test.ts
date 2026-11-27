@@ -127,13 +127,13 @@ describe("failed claims: pause and giving up", () => {
       return { m, id, err }
     }
 
-    it("the last approve works: done, the outcome ok and the text are kept, the review id is stored", async () => {
+    it("the last approve works: done, the outcome reused and the text are kept, the review id is stored", async () => {
       const { m, id, err } = await sixth(true)
       expect(m.rows.get(id)).toMatchObject({ status: "done", ai_outcome: "reused", comment: "Earlier text", rubric_scores: { summary: "Earlier." }, github_review_id: 4242 })
       expect(err).not.toHaveBeenCalledWith(expect.stringContaining("gave_up"))
     })
 
-    it("the last approve fails too: done, the outcome ok and the text are kept, gave_up is logged", async () => {
+    it("the last approve fails too: done, the outcome reused and the text are kept, gave_up is logged", async () => {
       const { m, id, err } = await sixth(false)
       expect(m.rows.get(id)).toMatchObject({ status: "done", ai_outcome: "reused", comment: "Earlier text", rubric_scores: { summary: "Earlier." }, github_review_id: null })
       expect(err).toHaveBeenCalledWith(`[reviews] gave_up review=${id}`)
@@ -262,7 +262,7 @@ describe("approve without Ana's text", () => {
 
   it("the sixth review of a ticket run: the AI limit answers, the learner is approved without Ana", async () => {
     const m = memoryReviewStore()
-    m.tickets.set("t1", { id: "t1", userId: "u1", code: "SLOT-101", status: "in_review", prNumber: 5, headSha: HEAD, testsResult: testsResult(), repo: "org/repo" })
+    m.tickets.set("t1", { id: "t1", userId: "u1", code: "SLOT-101", sprintRunId: "sr1", status: "in_review", prNumber: 5, headSha: HEAD, testsResult: testsResult(), repo: "org/repo" })
     let calls = 0
     const f = fakeReviewDeps(m)
     f.deps.callAi = async (): Promise<CallAiResult> =>
@@ -292,7 +292,7 @@ describe("approve without Ana's text", () => {
     expect(schedule).not.toHaveBeenCalled()
     const row = [...m.rows.values()][0]
     expect(row).toMatchObject({ status: "done", verdict: "approve" })
-    m.tickets.set("t1", { id: "t1", userId: "u1", code: "SLOT-202", status: "in_review", prNumber: 5, headSha: HEAD, testsResult: testsResult(), repo: "org/repo" })
+    m.tickets.set("t1", { id: "t1", userId: "u1", code: "SLOT-202", sprintRunId: "sr1", status: "in_review", prNumber: 5, headSha: HEAD, testsResult: testsResult(), repo: "org/repo" })
     const f = fakeReviewDeps(m)
     await runReview(row.id, f.deps)
     expect(f.calls.approve).toEqual([])

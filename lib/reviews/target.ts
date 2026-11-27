@@ -1,4 +1,5 @@
 import { WORKING_STATUSES } from "@/lib/tickets/types"
+import { logError } from "@/lib/tickets/errors"
 import { splitRepoName, type RepoRef } from "@/lib/tickets/github"
 import type { ReviewDeps, ReviewRow, ReviewTicket } from "./types"
 
@@ -22,4 +23,13 @@ export async function findOwnApprove(deps: ReviewDeps, row: ReviewRow, target: T
   const bot = await deps.bot()
   const reviews = await deps.github.listReviews(target.repo, target.pr)
   return reviews.find((r) => r.state === "APPROVED" && r.commitId === row.head_sha && r.authorId === bot.id)?.id ?? null
+}
+
+/** The feed line "Ana approved SLOT-NNN" for the id of a GitHub review that was stored for the first time. A failure is logged and never fails the review. */
+export async function recordApprovedSafely(deps: ReviewDeps, ticket: ReviewTicket, githubReviewId: number): Promise<void> {
+  try {
+    await deps.store.recordApproved(ticket, githubReviewId)
+  } catch (error) {
+    logError("review feed line failed", error, "reviews")
+  }
 }

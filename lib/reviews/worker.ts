@@ -1,7 +1,7 @@
 import { logError } from "@/lib/tickets/errors"
 import { decideAi } from "./ai-step"
 import { giveUp } from "./give-up"
-import { currentTarget, findOwnApprove } from "./target"
+import { currentTarget, findOwnApprove, recordApprovedSafely } from "./target"
 import { leaseEnd, nowOf } from "./clock"
 import { CLAIM_BACKOFF_MINUTES, LEASE_SECONDS, MAX_CLAIMS, MAX_DIFF_DOWNLOAD_BYTES } from "./config"
 import type { ReviewDeps, ReviewPatch, ReviewRow } from "./types"
@@ -18,7 +18,8 @@ async function processClaimed(row: ReviewRow, token: string, deps: ReviewDeps, w
   const ticket = await deps.store.loadTicket(row.ticket_run_id)
   const target = await currentTarget(deps, row, ticket)
   if (!target || !ticket) {
-    await write({ status: "done" })
+    // The PR is merged or closed, has another head, or the ticket is no longer in work: nothing to approve.
+    await write({ status: "done", close_reason: "stale" })
     return
   }
   const diff = await deps.github.getDiff(target.repo, target.pr, MAX_DIFF_DOWNLOAD_BYTES)
@@ -29,6 +30,8 @@ async function processClaimed(row: ReviewRow, token: string, deps: ReviewDeps, w
   // A failure after this point must see what is stored now (the outcome and the text of this claim), see onFailure.
   written(decision.patch)
   const reviewId = existing ?? (await deps.github.approve(target.repo, target.pr, row.head_sha, decision.comment))
+  // The id is stored for the first time here (posted now, or adopted from GitHub): one feed line per id.
+  if (row.github_review_id === null) await recordApprovedSafely(deps, ticket, reviewId)
   await write({ status: "done", github_review_id: reviewId })
 }
 

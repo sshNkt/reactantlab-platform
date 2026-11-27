@@ -1,32 +1,51 @@
-import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
-import { dashboardCopy } from "@/lib/copy"
-import type { ReviewView } from "@/lib/dashboard/types"
+import { copy, dashboardCopy } from "@/lib/copy"
+import type { EarlierReview } from "@/lib/reviews/read"
+import type { ReviewCardState } from "@/lib/reviews/screen"
 import { ReviewCard } from "./review-card"
 
 const { ticket } = dashboardCopy
 
-type Props = { review: ReviewView; earlier: ReadonlyArray<ReviewView>; now: Date }
+type Props = { state: ReviewCardState; earlier: ReadonlyArray<EarlierReview>; now: Date }
 
-/** Latest review plus the advisory note; earlier reviews are collapsed. */
-export function ReviewSection({ review, earlier, now }: Props) {
+/** Ana's review block under the PR: the card for the current state, the Advisory line when there is an approve, earlier reviews folded. */
+export function ReviewSection({ state, earlier, now }: Props) {
+  if (state.kind === "none" && earlier.length === 0) return null
   return (
-    <section className="flex flex-col gap-3">
-      <ReviewCard review={review} now={now} />
-      <p className="text-body-sm text-ink-muted">{ticket.advisory}</p>
+    <section aria-label={copy.personas.ana.name} className="flex flex-col gap-3">
+      <Current state={state} now={now} />
+      {state.kind === "approved" ? <p className="text-body-sm text-ink-muted">{ticket.advisory}</p> : null}
       {earlier.length > 0 ? (
-        <Accordion>
-          <AccordionItem value="earlier">
-            <AccordionTrigger>
-              {ticket.earlierReviews} ({earlier.length})
-            </AccordionTrigger>
-            <AccordionContent className="flex flex-col gap-3">
-              {earlier.map((item) => (
-                <ReviewCard key={item.at} review={item} now={now} />
-              ))}
-            </AccordionContent>
-          </AccordionItem>
-        </Accordion>
+        <details className="group rounded-md border border-border bg-surface">
+          <summary className="cursor-pointer rounded-md p-3 text-body-sm text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+            {ticket.earlierReviews} ({earlier.length})
+          </summary>
+          <div className="flex flex-col gap-3 p-3 pt-0">
+            {earlier.map((item) => (
+              <ReviewCard key={item.id} status="approved" at={item.at} now={now} detail={item.detail} />
+            ))}
+          </div>
+        </details>
       ) : null}
     </section>
   )
+}
+
+function Current({ state, now }: { state: ReviewCardState; now: Date }) {
+  switch (state.kind) {
+    case "pending":
+      // The pulse runs only when the user has not asked for reduced motion (motion-safe).
+      return (
+        <p role="status" className="text-body-sm text-ink-muted motion-safe:animate-pulse">
+          {ticket.reviewing}
+        </p>
+      )
+    case "gave-up":
+      return <p className="text-body-sm text-ink-muted">{ticket.reviewGaveUp}</p>
+    case "blocked":
+      return <ReviewCard status="changes-requested" at={state.at} now={now} block={ticket.notices.testsOrCiChanged} />
+    case "approved":
+      return <ReviewCard status="approved" at={state.at} now={now} detail={state.detail} note={state.note} />
+    case "none":
+      return null
+  }
 }

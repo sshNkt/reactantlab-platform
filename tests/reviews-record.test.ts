@@ -169,7 +169,7 @@ describe("createReviewGithub", () => {
 
 describe("currentReview", () => {
   const row = (over: Partial<ReviewViewRow> = {}): ReviewViewRow => ({
-    id: "r1", head_sha: HEAD, grade_run_id: 900, grade_run_attempt: 1, status: "done", verdict: "approve", block_reason: null, ai_outcome: "ok", comment: "Ana says", rubric_scores: { a: 1 }, github_review_id: 3, updated_at: "t", ...over,
+    id: "r1", head_sha: HEAD, grade_run_id: 900, grade_run_attempt: 1, status: "done", verdict: "approve", block_reason: null, ai_outcome: "ok", comment: "Ana says", rubric_scores: { a: 1 }, github_review_id: 3, close_reason: null, updated_at: "t", ...over,
   })
   const ticket = { id: "t1", head_sha: HEAD, tests_result: testsResult() }
 

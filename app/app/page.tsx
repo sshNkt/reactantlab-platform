@@ -1,9 +1,13 @@
 import { dashboardCopy } from "@/lib/copy"
 import { getDashboardSession } from "@/lib/dashboard/session"
 import { feedEvents, FEED_LIMIT } from "@/lib/dashboard/feed"
-import { currentTicket, ensureStandupsForRun, loadActivity, loadSprintMeta, loadSprintView, reconcileForScreen } from "@/lib/dashboard/load-sprint"
+import { errorLine } from "@/lib/tickets/errors"
+import { currentTicket, ensureStandupsForRun, loadActivity, loadSprintMeta, loadSprintView, reconcileForScreen, type TicketItem } from "@/lib/dashboard/load-sprint"
 import { currentReport, testsStateOf, uiStatusOf } from "@/lib/dashboard/ticket-view"
 import type { SprintProgress } from "@/lib/dashboard/next-step"
+import { currentReview } from "@/lib/reviews/read"
+import { homeSignals } from "@/lib/reviews/screen"
+import { createSupabaseReviewStore } from "@/lib/reviews/supabase-store"
 import { hasUnreadStandup } from "@/lib/standup/view"
 import { loadStandups } from "@/lib/standup/store"
 import { loadRun } from "@/lib/projects/load-run"
@@ -33,6 +37,7 @@ export default async function HomePage() {
   if (view) {
     const current = currentTicket(view.tickets)
     const report = current ? currentReport(current) : null
+    const signals = current ? await reviewSignals(current) : { approved: false, reviewGaveUp: false }
     progress = {
       sprintPosition: view.run.sprint_position,
       sprintDone: view.run.completed_at !== null,
@@ -43,8 +48,9 @@ export default async function HomePage() {
             passed: report?.passed ?? 0,
             total: report?.total ?? 0,
             blocked: report?.block_reason != null,
-            // No review exists until RL-09; the condition becomes "a reviews row / review_result for the current head".
-            hasReview: false,
+            approved: signals.approved,
+            reviewGaveUp: signals.reviewGaveUp,
+            pr: current.pr_number,
             standupUnread: hasUnreadStandup(standups, current.code),
           }
         : null,
@@ -66,4 +72,15 @@ export default async function HomePage() {
       <ActivityFeed events={feedEvents(activity)} now={new Date()} />
     </div>
   )
+}
+
+/** Home must not break on the review table: on an error there is simply no approve and no gave-up line. A PR is open while it is linked and the ticket is not done. */
+async function reviewSignals(ticket: TicketItem) {
+  try {
+    const review = await currentReview(createSupabaseReviewStore(), ticket)
+    return homeSignals(review, ticket.pr_number !== null && ticket.status !== "done")
+  } catch (error) {
+    console.error(errorLine("review load failed", error, "reviews"))
+    return { approved: false, reviewGaveUp: false }
+  }
 }

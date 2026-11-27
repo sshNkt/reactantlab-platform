@@ -44,7 +44,7 @@ async function run(name: string): Promise<void> {
   console.log("stop_reason:", msg.stop_reason);
   console.log("usage:", JSON.stringify(msg.usage));
   console.log("--- raw answer ---\n" + text);
-  const parsed = parseReview(text, { reviewNotes: ticket.reviewNotes, diff });
+  const parsed = parseReview(text, { reviewNotes: ticket.reviewNotes, diff, previous: previous !== null });
   console.log("--- parseReview ---\n" + JSON.stringify(parsed, null, 2));
   if (parsed) console.log("--- comment for the PR ---\n" + buildPrBody(parsed));
 }

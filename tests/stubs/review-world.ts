@@ -25,7 +25,7 @@ export const testsResult = (over: Partial<TestsResult> = {}): TestsResult => ({
 })
 
 export const baseTicket = (over: Partial<ReviewTicket> = {}): ReviewTicket => ({
-  id: "t1", userId: "u1", code: "SLOT-101", status: "in_review", prNumber: 5, headSha: HEAD, testsResult: testsResult(), repo: "org/repo", ...over,
+  id: "t1", userId: "u1", code: "SLOT-101", sprintRunId: "sr1", status: "in_review", prNumber: 5, headSha: HEAD, testsResult: testsResult(), repo: "org/repo", ...over,
 })
 
 /** Replays the SQL of review_upsert_for_grade and claim_review (supabase/migrations/20261129120000_rl09_reviews.sql) in memory. */
@@ -37,6 +37,10 @@ export function memoryReviewStore(clock: { now: number } = { now: Date.parse("20
   let seq = 0
   const iso = () => new Date(clock.now).toISOString()
   const copy = (r: ReviewRow): ReviewRow => ({ ...r, rubric_scores: { ...r.rubric_scores } })
+  const ticketTypes = new Map<string, string>()
+  const activities = new Map<string, { kind: string; ticket: string; ticketRunId: string }>()
+  /** As the SQL: a done approve of a code_review ticket is closed with 'kai_pr'; a new grade resets the reason. */
+  const closeOf = (i: UpsertReviewInput): ReviewRow["close_reason"] => (i.status === "done" && i.verdict === "approve" && ticketTypes.get(i.ticketRunId) === "code_review" ? "kai_pr" : null)
   const find = (runId: string, sha: string) => [...rows.values()].find((r) => r.ticket_run_id === runId && r.head_sha === sha)
 
   const store: ReviewStore = {
@@ -46,7 +50,7 @@ export function memoryReviewStore(clock: { now: number } = { now: Date.parse("20
         const row: ReviewRow = {
           id: `r${++seq}`, user_id: i.userId, ticket_run_id: i.ticketRunId, head_sha: i.headSha, grade_run_id: i.gradeRunId, grade_run_attempt: i.gradeRunAttempt,
           status: i.status, ai_outcome: null, diff_hash: null, reused_from: null, comment: null, rubric_scores: {}, verdict: i.verdict, block_reason: i.blockReason,
-          github_review_id: null, ai_call_id: null, attempts: 0, lease_until: null, lease_token: null, updated_at: iso(),
+          github_review_id: null, close_reason: closeOf(i), ai_call_id: null, attempts: 0, lease_until: null, lease_token: null, updated_at: iso(),
         }
         rows.set(row.id, row)
         return copy(row)
@@ -56,7 +60,7 @@ export function memoryReviewStore(clock: { now: number } = { now: Date.parse("20
         // github_review_id, comment, diff_hash and ai_* are left alone, as in the SQL.
         Object.assign(existing, {
           verdict: i.verdict, block_reason: i.blockReason, grade_run_id: i.gradeRunId, grade_run_attempt: i.gradeRunAttempt,
-          status: i.status, lease_until: null, lease_token: null, attempts: 0, updated_at: iso(),
+          status: i.status, close_reason: closeOf(i), lease_until: null, lease_token: null, attempts: 0, updated_at: iso(),
         })
       }
       return copy(existing)
@@ -76,6 +80,17 @@ export function memoryReviewStore(clock: { now: number } = { now: Date.parse("20
       if (!r || r.lease_token !== token || r.status !== "pending") return false
       Object.assign(r, patch, { updated_at: iso() })
       return true
+    },
+    async recordApproved(ticket, githubReviewId) {
+      const key = `review_approved:${githubReviewId}`
+      if (!activities.has(key)) activities.set(key, { kind: "review_approved", ticket: ticket.code, ticketRunId: ticket.id })
+    },
+    async listEarlierAnalyses(ticketRunId, excludeId, limit) {
+      return [...rows.values()]
+        .filter((x) => x.ticket_run_id === ticketRunId && x.id !== excludeId && x.status === "done" && x.verdict === "approve" && (x.ai_outcome === "ok" || x.ai_outcome === "reused") && x.comment !== null)
+        .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))
+        .slice(0, limit)
+        .map((x) => ({ id: x.id, updatedAt: x.updated_at, rubricScores: x.rubric_scores }))
     },
     async setLeaseUntil(id, token, until) {
       const r = rows.get(id)
@@ -112,12 +127,12 @@ export function memoryReviewStore(clock: { now: number } = { now: Date.parse("20
       if (!r) return null
       const view: ReviewViewRow = {
         id: r.id, head_sha: r.head_sha, grade_run_id: r.grade_run_id, grade_run_attempt: r.grade_run_attempt, status: r.status, verdict: r.verdict,
-        block_reason: r.block_reason, ai_outcome: r.ai_outcome, comment: r.comment, rubric_scores: r.rubric_scores, github_review_id: r.github_review_id, updated_at: r.updated_at,
+        block_reason: r.block_reason, ai_outcome: r.ai_outcome, comment: r.comment, rubric_scores: r.rubric_scores, github_review_id: r.github_review_id, close_reason: r.close_reason, updated_at: r.updated_at,
       }
       return view
     },
   }
-  return { store, rows, tickets, contents, clock, hooks }
+  return { store, rows, tickets, contents, ticketTypes, activities, clock, hooks }
 }
 
 export type MemoryReviewStore = ReturnType<typeof memoryReviewStore>

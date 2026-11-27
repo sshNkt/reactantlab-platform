@@ -26,6 +26,9 @@ export type ParsedReview = { summary: string; remarks: Remark[]; rubrics: Record
  */
 export type RubricScores = { v: 1; rubrics: Record<RubricKey, RubricEntry>; summary: string; remarks: Remark[]; previous: boolean }
 
+/** `rubric_scores` as read from the database: records written before the flag existed have no `previous`. */
+export type StoredRubricScores = Omit<RubricScores, "previous"> & { previous?: boolean }
+
 /** What Ana said last time on this ticket run: given back to the model as data on a repeated review. */
 export type PreviousReview = { summary: string; remarks: Remark[] }
 

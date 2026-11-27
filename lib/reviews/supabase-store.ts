@@ -9,11 +9,11 @@ import type { ReviewStore, ReviewTicket } from "./types"
 type Db = ReturnType<typeof createAdminClient>
 
 const ROW_COLUMNS =
-  "id, user_id, ticket_run_id, head_sha, grade_run_id, grade_run_attempt, status, ai_outcome, diff_hash, reused_from, comment, rubric_scores, verdict, block_reason, github_review_id, ai_call_id, attempts, lease_until, lease_token, updated_at"
+  "id, user_id, ticket_run_id, head_sha, grade_run_id, grade_run_attempt, status, ai_outcome, diff_hash, reused_from, comment, rubric_scores, verdict, block_reason, github_review_id, close_reason, ai_call_id, attempts, lease_until, lease_token, updated_at"
 /** The columns the screens read: no lease, hash or user id. */
-const VIEW_COLUMNS = "id, head_sha, grade_run_id, grade_run_attempt, status, verdict, block_reason, ai_outcome, comment, rubric_scores, github_review_id, updated_at"
+const VIEW_COLUMNS = "id, head_sha, grade_run_id, grade_run_attempt, status, verdict, block_reason, ai_outcome, comment, rubric_scores, github_review_id, close_reason, updated_at"
 const CONTENT_COLUMNS = "tickets!inner(code, title, description, acceptance_criteria, review_notes)"
-const TICKET_COLUMNS = "id, user_id, status, pr_number, head_sha, tests_result, tickets!inner(code), sprint_runs!inner(repo)"
+const TICKET_COLUMNS = "id, user_id, sprint_run_id, status, pr_number, head_sha, tests_result, tickets!inner(code), sprint_runs!inner(repo)"
 
 const fail = (what: string, error: { message: string }): never => {
   throw new DbError(what, error.message)
@@ -55,6 +55,33 @@ export function createSupabaseReviewStore(db: Db = createAdminClient(), now: () 
       if (error) fail("reviews update", error)
       return (data ?? []).length > 0
     },
+    async recordApproved(ticket, githubReviewId) {
+      const { error } = await db.from("activity").insert({
+        user_id: ticket.userId,
+        sprint_run_id: ticket.sprintRunId,
+        ticket_run_id: ticket.id,
+        kind: "review_approved",
+        params: { ticket: ticket.code },
+        url: null,
+        dedupe_key: `review_approved:${githubReviewId}`,
+      })
+      // 23505 = unique violation: the line of this review id is already there.
+      if (error && error.code !== "23505") fail("activity insert", error)
+    },
+    async listEarlierAnalyses(ticketRunId, excludeId, limit) {
+      let query = db
+        .from("reviews")
+        .select("id, updated_at, rubric_scores")
+        .eq("ticket_run_id", ticketRunId)
+        .eq("status", "done")
+        .eq("verdict", "approve")
+        .in("ai_outcome", ["ok", "reused"])
+        .not("comment", "is", null)
+      if (excludeId !== null) query = query.neq("id", excludeId)
+      const { data, error } = await query.order("updated_at", { ascending: false }).limit(Math.max(1, Math.floor(limit)))
+      if (error) fail("reviews select", error)
+      return (data ?? []).map((r) => ({ id: r.id as string, updatedAt: r.updated_at as string, rubricScores: r.rubric_scores as unknown }))
+    },
     async setLeaseUntil(id, leaseToken, until) {
       // Same guard as `update`. Documentation: https://supabase.com/docs/reference/javascript/update
       const { data, error } = await db
@@ -88,6 +115,7 @@ export function createSupabaseReviewStore(db: Db = createAdminClient(), now: () 
       const raw = data as unknown as {
         id: string
         user_id: string
+        sprint_run_id: string
         status: TicketStatus
         pr_number: number | null
         head_sha: string | null
@@ -98,6 +126,7 @@ export function createSupabaseReviewStore(db: Db = createAdminClient(), now: () 
       const ticket: ReviewTicket = {
         id: raw.id,
         userId: raw.user_id,
+        sprintRunId: raw.sprint_run_id,
         code: one(raw.tickets)?.code ?? "",
         status: raw.status,
         prNumber: raw.pr_number,
