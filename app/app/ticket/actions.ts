@@ -9,7 +9,8 @@ import { errorLine } from "@/lib/tickets/errors"
 /** What the browser gets: no ids, no provider data, only the state to show. */
 export type SendChatState =
   | { status: "ok"; userText: string; kaiText: string; messagesLeft: number }
-  | { status: "limit" | "budget" | "error" }
+  /** `refused`: not a failure (invalid input, not the user's run, Done ticket, AI off): the client takes the message back. */
+  | { status: "limit" | "budget" | "error" | "refused" }
 
 /**
  * A message to Kai. The user comes from the session; the ticket run id and the text come from the browser and are checked on the
@@ -29,8 +30,13 @@ export async function sendKaiMessageAction(ticketRunId: string, text: string): P
       case "limit":
       case "budget":
         return result
+      case "invalid":
+      case "forbidden":
+      case "closed":
+      case "disabled":
+        // RL-32: refused, not failed: the client takes the message back (no Retry).
+        return { status: "refused" }
       default:
-        // invalid, forbidden, closed (Done ticket), disabled, error: the student sees the same line.
         return { status: "error" }
     }
   } catch (error) {
