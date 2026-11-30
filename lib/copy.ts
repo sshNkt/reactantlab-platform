@@ -452,6 +452,8 @@ export const dashboardCopy = {
     twoRedRuns: "Two red runs in a row — happens to everyone. Want to go through the failing test together? Ask me here.",
     // RL-09 (ТЗ дашборд, «Тикет»), approved by the owner 2026-11-27.
     reviewing: "Ana is reviewing your pull request…",
+    // RL-31 (ТЗ дашборд, «Тикет», строка «Results updated»), approved by the owner 2026-11-27: announced to screen readers when polling refreshed the page.
+    resultsUpdated: "Results updated",
     reviewGaveUp: "Ana couldn't review this commit. Push a new commit to try again.",
     reviewTooBig: "This change is too big to review. Smaller pull requests are easier to review.",
     reviewLimit: "Ana has reviewed this ticket 5 times. Get the tests green — the bot will approve on passing tests.",

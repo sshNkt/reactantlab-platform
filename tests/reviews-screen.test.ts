@@ -242,7 +242,7 @@ describe("the review block on the screen", () => {
   const screen = (t: TicketItem, rev?: Parameters<typeof TicketScreen>[0]["review"]) => html(createElement(TicketScreen, { ticket: t, opensAfter: null, repo: "o/r", ticketPrefix: "SLOT", review: rev, now: NOW }))
 
   it("the ticket screen shows the block under the PR, and nothing without a PR", () => {
-    const rev = { state: { kind: "pending" } as ReviewCardState, earlier: [] }
+    const rev = { state: { kind: "pending" } as ReviewCardState, earlier: [], recorded: true }
     expect(screen(ticket(), rev)).toContain("Ana is reviewing your pull request…")
     expect(screen(ticket({ pr_number: null }), rev)).not.toContain("Ana is reviewing")
     expect(screen(ticket())).not.toContain("Ana is reviewing")
