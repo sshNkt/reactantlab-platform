@@ -27,12 +27,12 @@ describe("sprintDays (calendar days UTC, both ends included)", () => {
 })
 
 const t = (code: string, position: number, attempts: number, merged_at: string | null, status = "done"): RetroTicketInput => ({ code, position, status, attempts, merged_at })
-const base = { sprintPosition: 1, title: "First booking, end to end", startedAt: "2027-01-12T09:00:00Z", completedAt: "2027-01-14T09:00:00Z" }
+const base = { sprintPosition: 1, title: "First booking, end to end", startedAt: "2027-01-12T09:00:00Z", completedAt: "2027-01-14T09:00:00Z", questions: 0 }
 
 describe("buildRetroView", () => {
   it("counts closed tickets and the sum of attempts", () => {
     const view = buildRetroView({ ...base, tickets: [t("SLOT-101", 1, 1, "2027-01-12T10:00:00Z"), t("SLOT-102", 2, 3, "2027-01-13T10:00:00Z"), t("SLOT-103", 3, 2, "2027-01-14T09:00:00Z")] })
-    expect(view.tiles).toEqual({ closed: 3, tries: 6 })
+    expect(view.tiles).toEqual({ closed: 3, tries: 6, questions: 0 })
     expect(view).toMatchObject({ sprint: 1, name: "First booking, end to end", date: base.completedAt, days: 3 })
   })
   it("lists the timeline by merge time with Day = order of closing", () => {
@@ -52,9 +52,9 @@ describe("buildRetroView", () => {
     expect(view.tiles.closed).toBe(1)
     expect(view.timeline).toHaveLength(1)
   })
-  it("has no questions tile or team remarks before RL-13b", () => {
-    const view = buildRetroView({ ...base, tickets: [] })
-    expect(Object.keys(view.tiles)).toEqual(["closed", "tries"])
+  it("takes the questions tile from the input and keeps remarks out of the view", () => {
+    const view = buildRetroView({ ...base, questions: 7, tickets: [] })
+    expect(view.tiles).toEqual({ closed: 0, tries: 0, questions: 7 })
     expect(view).not.toHaveProperty("remarks")
     expect(view).not.toHaveProperty("workOnNext")
   })

@@ -25,12 +25,14 @@ export type RetroInput = {
   startedAt: string
   completedAt: string
   tickets: ReadonlyArray<RetroTicketInput>
+  /** Questions of the student to Kai in the sprint: `chat_messages` with role user over every ticket run of the run, closed ones included. */
+  questions: number
 }
 
 /**
- * The retro summary of a finished sprint. Tiles: tickets closed (done) and total tries (sum of `attempts`).
+ * The retro summary of a finished sprint. Tiles: tickets closed (done), total tries (sum of `attempts`) and questions to Kai.
  * Timeline: done tickets by merge time, ascending; "Day N" is the order of closing (1..), not the calendar day.
- * No "Questions to Kai" tile and no team remarks before RL-13b.
+ * The replies of the team and Work on next are not part of it: see ./remarks.ts and ./work-on-next.ts.
  */
 export function buildRetroView(input: RetroInput): RetroView {
   const done = input.tickets.filter((t) => t.status === "done")
@@ -47,7 +49,7 @@ export function buildRetroView(input: RetroInput): RetroView {
     name: input.title,
     date: input.completedAt,
     days: sprintDays(input.startedAt, input.completedAt),
-    tiles: { closed: done.length, tries: input.tickets.reduce((sum, t) => sum + t.attempts, 0) },
+    tiles: { closed: done.length, tries: input.tickets.reduce((sum, t) => sum + t.attempts, 0), questions: input.questions },
     timeline: byMerge.map((t, index) => ({ day: index + 1, ticket: t.code, tries: t.attempts })),
   }
 }

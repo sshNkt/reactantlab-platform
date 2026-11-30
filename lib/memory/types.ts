@@ -14,7 +14,7 @@ export const TOPIC = {
   redRuns: "red_runs",
   chatRed: "chat_red",
   firstTry: "first_try",
-  /** Written by RL-13b (the retro); RL-11 only reads it into the prompts. */
+  /** Written by the retro (lib/retro/work-on-next.ts); the prompts of Ana and Kai only read it. */
   workOnNext: "work_on_next",
 } as const
 

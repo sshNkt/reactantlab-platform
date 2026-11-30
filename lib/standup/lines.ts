@@ -11,7 +11,7 @@ export function fillPlaceholders(text: string, vars: StandupVars): string {
 
 /**
  * `tickets.standup_skeleton` (`{ana, kai, noor}`) -> the replies of the snapshot, in the order Ana, Kai, Noor, with the simple
- * substitutions done. A missing or empty reply is skipped. Substitutions from memory are not done here (RL-11, RL-13b).
+ * substitutions done. A missing or empty reply is skipped. Substitutions from memory are not done here: the retro addendum is added at display (./from-retro.ts).
  */
 export function linesFromSkeleton(skeleton: unknown, vars: StandupVars): StandupLine[] {
   if (typeof skeleton !== "object" || skeleton === null || Array.isArray(skeleton)) return []

@@ -60,7 +60,7 @@ const countsForRuns = (t: TicketHistory): boolean => t.type !== "code_review" &&
  *  - Kai, `red_runs`: the latest ticket with 3 or more red runs;
  *  - Noor, `first_try`: the latest ticket merged without a red run.
  * The text is only a template with a ticket code or a number: nothing that the student wrote.
- * `chat_red` (Kai) is written when the question is saved, not from here; `work_on_next` (Noor) is RL-13b.
+ * `chat_red` (Kai) is written when the question is saved, not from here; `work_on_next` (Noor) is written by the retro (lib/retro/work-on-next.ts).
  */
 export function deriveNotes(history: MemoryHistory): DesiredNote[] {
   const tickets = [...history.tickets].sort(byMerge)

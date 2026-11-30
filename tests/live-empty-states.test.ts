@@ -39,9 +39,22 @@ describe("empty states of the live walkthrough", () => {
     sprintRunId: "11111111-1111-4111-8111-111111111111",
     feedback,
     action,
-    view: { sprint: 1, name: "First booking, end to end", date: "2027-01-13T10:00:00Z", days: 2, tiles: { closed: 3, tries: 4 }, timeline: [{ day: 1, ticket: "SLOT-101", tries: 1 }] },
+    remarks: [{ persona: "ana" as const, text: "Every pull request this sprint passed my first review without notes." }],
+    workOnNext: "Next sprint — check edge cases: empty and boundary inputs slip through",
+    view: { sprint: 1, name: "First booking, end to end", date: "2027-01-13T10:00:00Z", days: 2, tiles: { closed: 3, tries: 4, questions: 5 }, timeline: [{ day: 1, ticket: "SLOT-101", tries: 1 }] },
   })
   const retro = (data: Parameters<typeof retroData>) => html(createElement(RetroScreen, { data: retroData(...data) }))
+  it("retro: three tiles, a reply of the team and the Work on next block", () => {
+    const out = retro(["none", { kind: "start-sprint" }])
+    expect(out).toContain("Questions to Kai")
+    expect(out).toContain("Every pull request this sprint passed my first review without notes.")
+    expect(out).toContain("Work on next")
+    expect(out).toContain("Next sprint — check edge cases")
+  })
+  it("retro: no Work on next block without a source", () => {
+    const out = html(createElement(RetroScreen, { data: { ...retroData("none", { kind: "start-sprint" }), workOnNext: null } }))
+    expect(out).not.toContain("Work on next")
+  })
   it("retro: message while the sprint is open", () => {
     expect(html(createElement(RetroScreen, { data: { finished: false } }))).toContain("Retro opens when every ticket in the sprint is merged.")
   })

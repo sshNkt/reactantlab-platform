@@ -10,7 +10,8 @@ const rows = [...sql.matchAll(/\('([0-9a-f-]{36})',\s*'([^']+)',\s*'([^']*)',\s*
 
 describe("rl11 personas migration", () => {
   it("sorts after the earlier migrations", () => {
-    expect(readdirSync(dir).filter((f) => f !== file).every((f) => f < file)).toBe(true)
+    // The voices come later, in 20261203120000_rl13b_retro_voices.sql (tests/rl13b-migration.test.ts).
+    expect(readdirSync(dir).filter((f) => f !== file && !f.includes("rl13b")).every((f) => f < file)).toBe(true)
   })
   it("inserts exactly three teammates with fixed ids and unique names, roles from the copy, voice empty", () => {
     expect(rows.map((r) => r.name)).toEqual(["Ana", "Kai", "Noor"])
