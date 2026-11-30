@@ -3,7 +3,8 @@
 import { useRouter } from "next/navigation"
 import { useCallback, useEffect, useRef, useState, useTransition } from "react"
 import { dashboardCopy } from "@/lib/copy"
-import { POLL_INTERVAL_MS, pollDecision, shouldCheckNow } from "@/lib/dashboard/poll-plan"
+import { reconcileTicketNow } from "@/app/app/actions"
+import { POLL_INTERVAL_MS, pollDecision, reconcileDue, shouldCheckNow } from "@/lib/dashboard/poll-plan"
 import { parseTicketStatus, type TicketStatus } from "@/lib/dashboard/ticket-status"
 
 type Props = {
@@ -78,6 +79,8 @@ export function TicketLive({ code, initialWaiting, initialFingerprint }: Props) 
     const startedAt = Date.now()
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
+    // Start of the last reconcile call (or of the loop): the backstop repeats every RECONCILE_EVERY_MS.
+    let lastReconcileAt = startedAt
     const schedule = () => {
       const decision = pollDecision({ visible: document.visibilityState === "visible", waiting: true, elapsedMs: Date.now() - startedAt })
       if (decision === "poll") timer = setTimeout(tick, POLL_INTERVAL_MS)
@@ -87,6 +90,16 @@ export function TicketLive({ code, initialWaiting, initialFingerprint }: Props) 
       if (document.visibilityState !== "visible") return
       if (inFlight.current) return schedule()
       inFlight.current = true
+      const now = Date.now()
+      if (reconcileDue({ visible: true, waiting: true, elapsedMs: now - startedAt, sinceLastMs: now - lastReconcileAt })) {
+        lastReconcileAt = now
+        // Failure is not an error for the user: the status check below runs anyway.
+        await reconcileTicketNow().catch(() => null)
+        if (controller.signal.aborted) {
+          inFlight.current = false
+          return
+        }
+      }
       const status = await fetchStatus(code, controller.signal)
       inFlight.current = false
       if (controller.signal.aborted) return

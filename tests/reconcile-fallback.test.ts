@@ -1,0 +1,84 @@
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import { POLL_INTERVAL_MS, POLL_MAX_MS, RECONCILE_EVERY_MS, reconcileDue } from "@/lib/dashboard/poll-plan"
+
+const getUser = vi.hoisted(() => vi.fn())
+const reconcileForScreen = vi.hoisted(() => vi.fn())
+vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ auth: { getUser } }) }))
+vi.mock("@/lib/dashboard/load-sprint", () => ({ reconcileForScreen }))
+vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: vi.fn() }))
+vi.mock("@/lib/github/server", () => ({ getInstallationClient: vi.fn(), getOrg: vi.fn() }))
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }))
+
+/** Mirrors the client loop: a check every POLL_INTERVAL_MS, the call when due. Returns the elapsed seconds of each call. */
+function simulate(opts: { visible?: boolean; waitingUntilMs?: number; totalMs: number }): number[] {
+  const calls: number[] = []
+  let last = 0
+  for (let t = POLL_INTERVAL_MS; t <= opts.totalMs; t += POLL_INTERVAL_MS) {
+    const waiting = t < (opts.waitingUntilMs ?? Infinity)
+    if (reconcileDue({ visible: opts.visible ?? true, waiting, elapsedMs: t, sinceLastMs: t - last })) {
+      calls.push(Math.round(t / 1000))
+      last = t
+    }
+  }
+  return calls
+}
+
+describe("reconcileDue", () => {
+  it("does not fire before 90 s, fires at 90 s", () => {
+    expect(reconcileDue({ visible: true, waiting: true, elapsedMs: RECONCILE_EVERY_MS - 1, sinceLastMs: RECONCILE_EVERY_MS - 1 })).toBe(false)
+    expect(reconcileDue({ visible: true, waiting: true, elapsedMs: RECONCILE_EVERY_MS, sinceLastMs: RECONCILE_EVERY_MS })).toBe(true)
+  })
+  it("repeats about every 90 s while waiting", () => {
+    const calls = simulate({ totalMs: 400_000 })
+    expect(calls.length).toBe(4)
+    expect(calls[0]).toBeGreaterThanOrEqual(90)
+    expect(calls[0]).toBeLessThan(98)
+    for (let i = 1; i < calls.length; i++) {
+      expect(calls[i] - calls[i - 1]).toBeGreaterThanOrEqual(90)
+      expect(calls[i] - calls[i - 1]).toBeLessThan(98)
+    }
+  })
+  it("does not fire after waiting turned false", () => {
+    expect(reconcileDue({ visible: true, waiting: false, elapsedMs: 200_000, sinceLastMs: 200_000 })).toBe(false)
+    expect(Math.max(0, ...simulate({ totalMs: 400_000, waitingUntilMs: 100_000 }))).toBeLessThan(100)
+  })
+  it("does not fire after the 15 minute stop", () => {
+    expect(reconcileDue({ visible: true, waiting: true, elapsedMs: POLL_MAX_MS, sinceLastMs: 500_000 })).toBe(false)
+    expect(Math.max(...simulate({ totalMs: POLL_MAX_MS + 300_000 }))).toBeLessThan(POLL_MAX_MS / 1000)
+  })
+  it("does not fire in a background tab", () => {
+    expect(reconcileDue({ visible: false, waiting: true, elapsedMs: 200_000, sinceLastMs: 200_000 })).toBe(false)
+    expect(simulate({ totalMs: 400_000, visible: false })).toEqual([])
+  })
+})
+
+describe("reconcileTicketNow", () => {
+  beforeEach(() => {
+    getUser.mockReset()
+    reconcileForScreen.mockReset()
+  })
+
+  it("does not reconcile without a session", async () => {
+    getUser.mockResolvedValue({ data: { user: null } })
+    const { reconcileTicketNow } = await import("@/app/app/actions")
+    expect(await reconcileTicketNow()).toEqual({ ok: false })
+    expect(reconcileForScreen).not.toHaveBeenCalled()
+  })
+
+  it("goes through reconcileForScreen with the session user id", async () => {
+    getUser.mockResolvedValue({ data: { user: { id: "u1" } } })
+    reconcileForScreen.mockResolvedValue(undefined)
+    const { reconcileTicketNow } = await import("@/app/app/actions")
+    expect(await reconcileTicketNow()).toEqual({ ok: true })
+    expect(reconcileForScreen).toHaveBeenCalledExactlyOnceWith("u1")
+  })
+
+  it("returns ok false when the reconcile throws", async () => {
+    getUser.mockResolvedValue({ data: { user: { id: "u1" } } })
+    reconcileForScreen.mockRejectedValue(new Error("boom"))
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {})
+    const { reconcileTicketNow } = await import("@/app/app/actions")
+    expect(await reconcileTicketNow()).toEqual({ ok: false })
+    spy.mockRestore()
+  })
+})

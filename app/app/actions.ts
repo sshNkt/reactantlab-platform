@@ -12,6 +12,7 @@ import { ensureTicketRuns } from "@/lib/tickets/start"
 import { createSupabaseTicketStore } from "@/lib/tickets/supabase-store"
 import { isTicketCode, recordRead } from "@/lib/tickets/read"
 import { resendInvite } from "@/lib/projects/resend-invite"
+import { reconcileForScreen } from "@/lib/dashboard/load-sprint"
 
 export type StartProjectState = { status: "idle" } | { status: "error" } | { status: "done" }
 
@@ -79,4 +80,24 @@ export async function markTicketReadAction(code: string): Promise<void> {
   } catch (error) {
     console.error(errorLine("mark ticket read failed", error))
   }
+}
+
+/**
+ * RL-31 backstop for a lost webhook: the ticket page calls this while a result is awaited. No input: the user comes from the
+ * session; the work is `reconcileForScreen` (its 60 s throttle and timeout apply, no extra marks). Returns only ok.
+ * https://nextjs.org/docs/app/getting-started/mutating-data
+ */
+export async function reconcileTicketNow(): Promise<{ ok: boolean }> {
+  const supabase = await createClient()
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+  if (!user) return { ok: false }
+  try {
+    await reconcileForScreen(user.id)
+  } catch (error) {
+    console.error(errorLine("reconcile now failed", error))
+    return { ok: false }
+  }
+  return { ok: true }
 }
