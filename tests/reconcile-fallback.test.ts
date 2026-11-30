@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { POLL_INTERVAL_MS, POLL_MAX_MS, RECONCILE_EVERY_MS, reconcileDue } from "@/lib/dashboard/poll-plan"
+import { POLL_INTERVAL_MS, POLL_MAX_MS, RECONCILE_EVERY_MS, nextReconcileAnchor, reconcileDue } from "@/lib/dashboard/poll-plan"
 
 const getUser = vi.hoisted(() => vi.fn())
 const reconcileForScreen = vi.hoisted(() => vi.fn())
@@ -49,6 +49,30 @@ describe("reconcileDue", () => {
   it("does not fire in a background tab", () => {
     expect(reconcileDue({ visible: false, waiting: true, elapsedMs: 200_000, sinceLastMs: 200_000 })).toBe(false)
     expect(simulate({ totalMs: 400_000, visible: false })).toEqual([])
+  })
+})
+
+describe("reconcile anchor across loop restarts", () => {
+  it("is set at the start of the wait, kept while waiting, cleared when not waiting", () => {
+    expect(nextReconcileAnchor(null, 1000, true)).toBe(1000)
+    expect(nextReconcileAnchor(1000, 31_000, true)).toBe(1000)
+    expect(nextReconcileAnchor(1000, 31_000, false)).toBeNull()
+  })
+  it("restarts of the loop every 30 s do not postpone the call past ~90 s from the start", () => {
+    let anchor: number | null = null
+    let firedAt: number | null = null
+    // Each restart re-runs the effect (anchor kept) and begins a fresh 7 s tick phase.
+    for (let restart = 0; restart < 5 && firedAt === null; restart++) {
+      const loopStart = restart * 30_000
+      anchor = nextReconcileAnchor(anchor, loopStart, true)
+      for (let t = POLL_INTERVAL_MS; t < 30_000 && firedAt === null; t += POLL_INTERVAL_MS) {
+        const now = loopStart + t
+        if (reconcileDue({ visible: true, waiting: true, elapsedMs: t, sinceLastMs: now - (anchor ?? now) })) firedAt = now
+      }
+    }
+    expect(firedAt).not.toBeNull()
+    expect(firedAt!).toBeGreaterThanOrEqual(RECONCILE_EVERY_MS)
+    expect(firedAt!).toBeLessThanOrEqual(RECONCILE_EVERY_MS + POLL_INTERVAL_MS)
   })
 })
 

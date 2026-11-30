@@ -40,3 +40,12 @@ export function reconcileDue(input: { visible: boolean; waiting: boolean; elapse
   if (pollDecision(input) !== "poll") return false
   return input.sinceLastMs >= RECONCILE_EVERY_MS
 }
+
+/**
+ * The moment the reconcile interval counts from: the start of the wait, then the start of each reconcile call. Kept across loop
+ * restarts (return to the tab) so frequent returns cannot postpone the call; cleared when nothing is awaited.
+ */
+export function nextReconcileAnchor(anchor: number | null, now: number, waiting: boolean): number | null {
+  if (!waiting) return null
+  return anchor ?? now
+}
