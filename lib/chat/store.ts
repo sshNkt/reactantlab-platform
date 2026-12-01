@@ -36,11 +36,17 @@ export interface ChatStore {
   usedMessages(ticketRunId: string): Promise<number>
   /** A chat call of the ticket that was reserved and not finished (and is not stale). */
   hasChatInFlight(ticketRunId: string): Promise<boolean>
-  /** Newest first: status and counts of the last `limit` counted runs (feed rows `tests_result`). */
-  recentTestRuns(ticketRunId: string, limit: number): Promise<Array<{ passed: number; total: number; status: string | null }>>
+  /**
+   * Newest first: status and counts of the last `limit` entries of the feed kinds `tests_result` (a counted run) and `tests_blocked` (a blocked run:
+   * `blocked: true`, not red). Build failures and runs without a report are not among them.
+   */
+  recentTestRuns(ticketRunId: string, limit: number): Promise<RecentTestRun[]>
   /** A canned message of Kai, written once per `dedupeKey`. True = added. */
   addKaiNote(row: { userId: string; ticketRunId: string; text: string; dedupeKey: string }): Promise<boolean>
 }
+
+/** One entry of `recentTestRuns`; a blocked run has no counts that matter and is never red. */
+export type RecentTestRun = { passed: number; total: number; status: string | null; blocked?: boolean }
 
 /** Explicit columns: the reviewer notes of the ticket are never selected here. */
 export const CHAT_TICKET_COLUMNS =
@@ -136,13 +142,14 @@ export function createSupabaseChatStore(db: Db = createAdminClient()): ChatStore
     async recentTestRuns(ticketRunId, limit) {
       const { data, error } = await db
         .from("activity")
-        .select("params")
+        .select("kind, params")
         .eq("ticket_run_id", ticketRunId)
-        .eq("kind", "tests_result")
+        .in("kind", ["tests_result", "tests_blocked"])
         .order("created_at", { ascending: false })
         .limit(limit)
       if (error) fail("activity select", error)
-      return (data ?? []).flatMap((r) => {
+      return (data ?? []).flatMap((r): RecentTestRun[] => {
+        if (r.kind === "tests_blocked") return [{ passed: 0, total: 0, status: null, blocked: true }]
         const p = (r.params ?? {}) as Record<string, unknown>
         return typeof p.passed === "number" && typeof p.total === "number" ? [{ passed: p.passed, total: p.total, status: typeof p.status === "string" ? p.status : null }] : []
       })
