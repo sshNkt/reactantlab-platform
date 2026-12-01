@@ -431,6 +431,9 @@ export const dashboardCopy = {
       testsOrCiChanged:
         "This PR changes tests or CI settings. Revert the changes in .github/ and tests/, then push again.",
       // RL-30. `path`: the first file with a secret (and "and {k} more"); `paths`: the first five files outside the ticket (and "and {k} more").
+      // No `block_detail` (or no paths): no path and no list (owner, 01.12.2026).
+      secretInCodeNoFiles: "This PR adds a secret or key. Deleting it isn't enough: the key stays in the Git history. Revoke the key, remove it from the code and push again.",
+      diffOutsideTicketNoFiles: (ticket: string) => `This PR changes files outside ${ticket}. Revert them or move them to another branch, then push again.`,
       secretInCode: (path: string) => `This PR adds a secret or key in ${path}. Deleting it isn't enough: the key stays in the Git history. Revoke the key, remove it from the code and push again.`,
       diffOutsideTicket: (n: number, ticket: string, limit: number, paths: string) =>
         `This PR changes ${n} files outside ${ticket} (limit ${limit}): ${paths}. Revert them or move them to another branch, then push again.`,

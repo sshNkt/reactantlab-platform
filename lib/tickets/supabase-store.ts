@@ -273,9 +273,11 @@ export function createSupabaseTicketStore(db: Db = createAdminClient()): TicketS
       })
     },
     async recordBlock(b) {
-      // https://supabase.com/docs/reference/javascript/insert ; unique (ticket_run_id, head_sha, reason): a repeat is not an error.
-      const { error } = await db.from("ticket_blocks").insert(b)
-      if (error && error.code !== UNIQUE_VIOLATION) fail("ticket_blocks insert", error)
+      // https://supabase.com/docs/reference/javascript/upsert : unique (ticket_run_id, head_sha, reason); `ignoreDuplicates` makes it
+      // INSERT ... ON CONFLICT DO NOTHING, so a repeat (reconcile, a repeated grade) is silent: no error in the Postgres log either.
+      // It needs only the INSERT grant (service_role has select, insert); DO UPDATE would need UPDATE.
+      const { error } = await db.from("ticket_blocks").upsert(b, { onConflict: "ticket_run_id,head_sha,reason", ignoreDuplicates: true })
+      if (error) fail("ticket_blocks insert", error)
     },
     async addActivity(a) {
       const { error } = await db.from("activity").insert(a)

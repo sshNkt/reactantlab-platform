@@ -23,6 +23,12 @@ describe("secret rules by content (added lines only)", () => {
     ["openai_key", () => `OPENAI=${FAKE.openai()}`],
     ["openai_key", () => `OPENAI=${FAKE.openaiProject()}`],
     ["private_key", () => FAKE.privateKey()],
+    ["aws_access_key", () => `AWS_KEY=${FAKE.awsTemp()}`],
+    ["stripe_key", () => `STRIPE=${FAKE.stripeTest()}`],
+    ["stripe_key", () => `STRIPE=${FAKE.stripeRestrictedTest()}`],
+    ["openai_key", () => `OPENAI=${FAKE.openaiServiceAccount()}`],
+    ["openai_key", () => `OPENAI=${FAKE.openaiAdmin()}`],
+    ["private_key", () => FAKE.pgpPrivateKey()],
   ])("%s", (rule, line) => {
     expect(secretRuleInPatch(addedPatch(line()))).toBe(rule)
   })
@@ -44,6 +50,27 @@ describe("secret rules by content (added lines only)", () => {
 
   it("`task-` followed by a long word is not an OpenAI key (the sk- must start a word)", () => {
     expect(secretRuleInPatch(addedPatch(`task-${"a".repeat(40)}`))).toBeNull()
+  })
+})
+
+describe("OpenAI-looking words that are not keys", () => {
+  it.each([
+    "sk-learn-tutorial-for-beginners-2024",
+    "see https://example.com/sk-learn-tutorial-for-beginners-2024-and-more-words",
+    "/sk-learn-tutorial-for-beginners-2024-and-more-words",
+    ".sk-button-primary-large-with-a-very-long-class-name-here",
+    "slug: my-sk-" + "learn-tutorial-for-beginners-2024-and-more-words",
+    "task-" + "a".repeat(60),
+    "sk-" + "abcdefgh-".repeat(8),
+    "sk-" + "a".repeat(47),
+  ])("%s", (line) => {
+    expect(secretRuleInPatch(addedPatch(line))).toBeNull()
+  })
+  it("the real formats are still caught, built at run time", () => {
+    for (const key of [FAKE.openai(), FAKE.openaiProject(), FAKE.openaiServiceAccount(), FAKE.openaiAdmin()]) {
+      expect(secretRuleInPatch(addedPatch(`k = "${key}"`))).toBe("openai_key")
+    }
+    expect(secretRuleInPatch(addedPatch(FAKE.anthropic()))).toBe("anthropic_key")
   })
 })
 

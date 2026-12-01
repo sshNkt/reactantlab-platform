@@ -82,11 +82,13 @@ export function blockText(report: TestsResult, code: string): string | null {
       return notices.testsOrCiChanged
     case "secret_in_code": {
       const { paths, count } = asBlockDetail(report)
+      if (paths.length === 0) return notices.secretInCodeNoFiles
       const rest = count - 1
-      return notices.secretInCode(`${paths[0] ?? "the code"}${rest > 0 ? ` ${notices.andMore(rest)}` : ""}`)
+      return notices.secretInCode(`${paths[0]}${rest > 0 ? ` ${notices.andMore(rest)}` : ""}`)
     }
     case "diff_outside_ticket": {
       const { paths, count, limit } = asBlockDetail(report)
+      if (paths.length === 0) return notices.diffOutsideTicketNoFiles(code)
       const shown = paths.slice(0, SHOWN_BLOCK_PATHS)
       const rest = count - shown.length
       return notices.diffOutsideTicket(count, code, limit ?? 0, `${shown.join(", ")}${rest > 0 ? ` ${notices.andMore(rest)}` : ""}`)

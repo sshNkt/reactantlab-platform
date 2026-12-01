@@ -12,8 +12,14 @@ export const FAKE = {
   stripe: () => ["sk", "_live_", pad(24, "d")].join(""),
   google: () => ["AI", "za", pad(35, "e")].join(""),
   anthropic: () => ["sk", "-ant-", pad(30, "f")].join(""),
-  openai: () => ["sk", "-", pad(40, "g")].join(""),
+  openai: () => ["sk", "-", pad(48, "g")].join(""),
   openaiProject: () => ["sk", "-proj-", pad(40, "h")].join(""),
+  awsTemp: () => ["AS", "IA", "IOSFODNN7", "EXAMPLE"].join(""),
+  stripeTest: () => ["sk", "_test_", pad(24, "d")].join(""),
+  stripeRestrictedTest: () => ["rk", "_test_", pad(24, "d")].join(""),
+  openaiServiceAccount: () => ["sk", "-svcacct-", pad(40, "i")].join(""),
+  openaiAdmin: () => ["sk", "-admin-", pad(40, "j")].join(""),
+  pgpPrivateKey: () => ["-----BEGIN ", "PGP PRIVATE", " KEY BLOCK-----"].join(""),
   privateKey: () => ["-----BEGIN ", "RSA PRIVATE", " KEY-----"].join(""),
 } as const
 

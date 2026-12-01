@@ -22,16 +22,18 @@ export type SecretRule =
 
 export type SecretFinding = { path: string; rule: SecretRule }
 
-/** Known formats only (no general `password=`). Anthropic is before OpenAI: `sk-ant-` also looks like `sk-`. */
+/** Known formats only, test keys included ("there are no keys in code"; no general `password=`). Anthropic is before OpenAI: `sk-ant-` also looks like `sk-`. */
 const CONTENT_RULES: ReadonlyArray<{ rule: SecretRule; pattern: RegExp }> = [
-  { rule: "aws_access_key", pattern: /(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}(?![A-Za-z0-9])/ },
+  { rule: "aws_access_key", pattern: /(?<![A-Za-z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Za-z0-9])/ },
   { rule: "github_token", pattern: /(?<![A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})/ },
   { rule: "slack_token", pattern: /(?<![A-Za-z0-9])xox[baprs]-[A-Za-z0-9-]{10,}/ },
-  { rule: "stripe_key", pattern: /(?<![A-Za-z0-9_])[sr]k_live_[A-Za-z0-9]{16,}/ },
+  { rule: "stripe_key", pattern: /(?<![A-Za-z0-9_])[sr]k_(?:live|test)_[A-Za-z0-9]{16,}/ },
   { rule: "google_api_key", pattern: /(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{35}/ },
   { rule: "anthropic_key", pattern: /(?<![A-Za-z0-9])sk-ant-[A-Za-z0-9_-]{20,}/ },
-  { rule: "openai_key", pattern: /(?<![A-Za-z0-9])sk-(?:proj-)?[A-Za-z0-9_-]{32,}/ },
-  { rule: "private_key", pattern: /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/ },
+  // Real prefixes only (sk-proj-, sk-svcacct-, sk-admin-) with a long tail, and the old format: `sk-` + 48 letters/digits with no hyphen or
+  // underscore (the old key is 51 characters). A plain `sk-` + a kebab-case word (`sk-learn-tutorial-...`) is not a key.
+  { rule: "openai_key", pattern: /(?<![A-Za-z0-9])(?:sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{40,}|sk-[A-Za-z0-9]{48,})/ },
+  { rule: "private_key", pattern: /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/ },
 ]
 
 /** `.env` files that are meant to be committed. */

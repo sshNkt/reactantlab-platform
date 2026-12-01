@@ -207,3 +207,17 @@ describe("the memory store reads the latest block of each reason from ticket_blo
     expect(selects.filter((s) => s.startsWith("ticket_blocks")).join()).not.toContain("paths")
   })
 })
+
+describe("a block without block_detail: no path, no list, no limit", () => {
+  const bare = (block_reason: "secret_in_code" | "diff_outside_ticket", block_detail?: TestsResult["block_detail"]) => report({ block_reason, block_detail })
+  it("secret_in_code", () => {
+    const text = "This PR adds a secret or key. Deleting it isn't enough: the key stays in the Git history. Revoke the key, remove it from the code and push again."
+    expect(blockText(bare("secret_in_code"), "SLOT-102")).toBe(text)
+    expect(blockText(bare("secret_in_code", { paths: [], count: 0, limit: null }), "SLOT-102")).toBe(text)
+  })
+  it("diff_outside_ticket names the ticket code only", () => {
+    const text = "This PR changes files outside SLOT-203. Revert them or move them to another branch, then push again."
+    expect(blockText(bare("diff_outside_ticket"), "SLOT-203")).toBe(text)
+    expect(blockText(bare("diff_outside_ticket", { paths: [], count: 4, limit: 3 }), "SLOT-203")).toBe(text)
+  })
+})

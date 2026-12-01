@@ -2,6 +2,7 @@
 -- that matches none of them is "outside the ticket", and the PR is blocked when MORE than `outside_limit` such files are in it.
 -- null `scope_paths` = no such check (SLOT-202 is Kai's PR). Source of the values: "Контент тикетов.md", section "Файлы тикета для блокировки
 -- diff_outside_ticket" (owner, 01.12.2026). Text of tickets changes only through a migration: to change a mask, add a new migration like this one.
+-- Apply before the code that reads `tickets.scope_paths` and `tickets.outside_limit` is deployed.
 
 alter table public.tickets add column scope_paths text[];
 alter table public.tickets add column outside_limit integer not null default 3 check (outside_limit >= 0);
