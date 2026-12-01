@@ -61,7 +61,7 @@ describe("runReview: the normal path", () => {
     await runReview(id, f.deps)
     expect(f.calls.approve).toEqual([{ commitId: HEAD, body: "kept" }])
     expect(m.rows.get(id)).toMatchObject({ status: "done", github_review_id: 4242 })
-    expect([...m.activities.keys()]).toEqual(["review_approved:4242"])
+    expect([...m.activities.keys()]).toEqual([`review_approved:t1:${HEAD}`])
   })
 
   it.each(["ok", "reused"] as const)("%s with the same diff hash: the AI is not called, the own comment is used", async (outcome) => {

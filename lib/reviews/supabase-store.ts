@@ -55,7 +55,7 @@ export function createSupabaseReviewStore(db: Db = createAdminClient(), now: () 
       if (error) fail("reviews update", error)
       return (data ?? []).length > 0
     },
-    async recordApproved(ticket, githubReviewId) {
+    async recordApproved(ticket, headSha) {
       const { error } = await db.from("activity").insert({
         user_id: ticket.userId,
         sprint_run_id: ticket.sprintRunId,
@@ -63,9 +63,9 @@ export function createSupabaseReviewStore(db: Db = createAdminClient(), now: () 
         kind: "review_approved",
         params: { ticket: ticket.code },
         url: null,
-        dedupe_key: `review_approved:${githubReviewId}`,
+        dedupe_key: `review_approved:${ticket.id}:${headSha}`,
       })
-      // 23505 = unique violation: the line of this review id is already there.
+      // 23505 = unique violation: the line of this ticket run at this commit is already there.
       if (error && error.code !== "23505") fail("activity insert", error)
     },
     async listEarlierAnalyses(ticketRunId, excludeIds, limit) {
