@@ -25,3 +25,27 @@ export function pollDecision(input: { visible: boolean; waiting: boolean; elapse
   if (input.elapsedMs >= POLL_MAX_MS) return "stop"
   return input.visible ? "poll" : "pause"
 }
+
+/**
+ * Backstop for a lost webhook: while a result is awaited, the client asks the server to reconcile with GitHub this often
+ * (the first call after the same time; a grade takes about a minute and a half).
+ */
+export const RECONCILE_EVERY_MS = 90_000
+
+/**
+ * Whether to call the reconcile now. Only while polling would run (visible tab, still waiting, within POLL_MAX_MS) and
+ * only when RECONCILE_EVERY_MS has passed since the previous call (or since the loop started, when there was none).
+ */
+export function reconcileDue(input: { visible: boolean; waiting: boolean; elapsedMs: number; sinceLastMs: number }): boolean {
+  if (pollDecision(input) !== "poll") return false
+  return input.sinceLastMs >= RECONCILE_EVERY_MS
+}
+
+/**
+ * The moment the reconcile interval counts from: the start of the wait, then the start of each reconcile call. Kept across loop
+ * restarts (return to the tab) so frequent returns cannot postpone the call; cleared when nothing is awaited.
+ */
+export function nextReconcileAnchor(anchor: number | null, now: number, waiting: boolean): number | null {
+  if (!waiting) return null
+  return anchor ?? now
+}

@@ -3,7 +3,8 @@
 import { useRouter } from "next/navigation"
 import { useCallback, useEffect, useRef, useState, useTransition } from "react"
 import { dashboardCopy } from "@/lib/copy"
-import { POLL_INTERVAL_MS, pollDecision, shouldCheckNow } from "@/lib/dashboard/poll-plan"
+import { reconcileTicketNow } from "@/app/app/actions"
+import { nextReconcileAnchor, POLL_INTERVAL_MS, pollDecision, reconcileDue, shouldCheckNow } from "@/lib/dashboard/poll-plan"
 import { parseTicketStatus, type TicketStatus } from "@/lib/dashboard/ticket-status"
 
 type Props = {
@@ -49,6 +50,8 @@ export function TicketLive({ code, initialWaiting, initialFingerprint }: Props) 
   const lastFingerprint = useRef(initialFingerprint)
   const inFlight = useRef(false)
   const lastCheckAt = useRef<number | null>(null)
+  // Start of the wait or of the last reconcile call; survives loop restarts (epoch), cleared when nothing is awaited.
+  const reconcileAnchor = useRef<number | null>(null)
 
   // Announce once the refreshed page has arrived (the transition ended), never on a tick without a change (adjusting state while rendering).
   const [wasRefreshing, setWasRefreshing] = useState(false)
@@ -74,6 +77,7 @@ export function TicketLive({ code, initialWaiting, initialFingerprint }: Props) 
 
   // The polling loop: one request at a time, the next tick is scheduled only after the previous answer.
   useEffect(() => {
+    reconcileAnchor.current = nextReconcileAnchor(reconcileAnchor.current, Date.now(), waiting)
     if (!waiting) return
     const startedAt = Date.now()
     const controller = new AbortController()
@@ -87,6 +91,16 @@ export function TicketLive({ code, initialWaiting, initialFingerprint }: Props) 
       if (document.visibilityState !== "visible") return
       if (inFlight.current) return schedule()
       inFlight.current = true
+      const now = Date.now()
+      if (reconcileDue({ visible: true, waiting: true, elapsedMs: now - startedAt, sinceLastMs: now - (reconcileAnchor.current ?? now) })) {
+        reconcileAnchor.current = now
+        // Failure is not an error for the user: the status check below runs anyway.
+        await reconcileTicketNow().catch(() => null)
+        if (controller.signal.aborted) {
+          inFlight.current = false
+          return
+        }
+      }
       const status = await fetchStatus(code, controller.signal)
       inFlight.current = false
       if (controller.signal.aborted) return
