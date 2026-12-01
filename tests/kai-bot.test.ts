@@ -49,4 +49,14 @@ describe("safeDetail", () => {
     expect(safeDetail("plain")).toBe("name=string")
     expect(safeDetail(new Error("jwt eyJhbGciOi.eyJpc3MiOi.sig end"))).not.toContain("eyJ")
   })
+
+  it("cuts GitHub tokens, Bearer values and URLs with credentials", () => {
+    const out = safeDetail(
+      new Error("a ghs_AbC123 b ghp_XyZ789 c github_pat_11AA_bb d Bearer sekret123 e https://user:pass@github.com/x f"),
+    )
+    expect(out).not.toMatch(/ghs_|ghp_|github_pat_|sekret|user:pass|pass@/)
+  })
+  it("cuts a bare token that is not behind a space-separated keyword", () => {
+    expect(safeDetail(new Error("x=ghs_AbC123,y"))).not.toContain("ghs_")
+  })
 })

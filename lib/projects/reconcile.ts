@@ -1,4 +1,5 @@
-import { getInviteState, safeError, type InstallationClient } from "@/lib/github/server"
+import { logError } from "@/lib/tickets/errors"
+import { getInviteState, type InstallationClient } from "@/lib/github/server"
 import { splitRepo, type InviteStatus, type RunView } from "./start-project"
 
 const RECONCILE_TIMEOUT_MS = 5000
@@ -64,7 +65,7 @@ export async function reconcileInvite(
     }
     return next
   } catch (error) {
-    console.error(`invite reconcile failed: ${safeError(error)}`)
+    logError("invite reconcile failed", error, "projects")
     return run.invite_status
   }
 }

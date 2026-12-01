@@ -1,4 +1,5 @@
-import { inviteCollaborator, safeError, type InstallationClient } from "@/lib/github/server"
+import { logError } from "@/lib/tickets/errors"
+import { inviteCollaborator, type InstallationClient } from "@/lib/github/server"
 import { inviteStatusFromResponse, splitRepo, toRunView, type RunView, type StartStore } from "./start-project"
 
 export type ResendResult = { ok: true; run: RunView } | { ok: false; reason: "forbidden" | "failed" }
@@ -34,7 +35,7 @@ export async function resendInvite(userId: string, deps: ResendDeps): Promise<Re
     await deps.store.setInviteStatus(userId, run.repo_id, status, { invitedAt })
     return { ok: true, run: { ...run, invite_status: status, invited_at: invitedAt } }
   } catch (error) {
-    console.error(`resend invite failed: ${safeError(error)}`)
+    logError("resend invite failed", error, "projects")
     return { ok: false, reason: "failed" }
   }
 }

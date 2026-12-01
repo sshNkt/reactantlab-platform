@@ -6,7 +6,8 @@
 import { loadEnvLocal } from "../lib/github/load-env.ts";
 import { requireEnv } from "../lib/github/env.ts";
 import { getInstallationClient, getOrg } from "../lib/github/client.ts";
-import { getInviteState, inviteCollaborator, requireP1RepoArg, safeError } from "../lib/github/repos.ts";
+import { getInviteState, inviteCollaborator, requireP1RepoArg } from "../lib/github/repos.ts";
+import { codeText } from "../lib/tickets/errors.ts";
 
 loadEnvLocal();
 const repo = requireP1RepoArg(process.argv[2]);
@@ -16,7 +17,7 @@ console.log("test user:", user);
 try {
   await gh.request("GET /orgs/{org}/members/{username}", { org, username: user });
   console.log("org member: yes");
-} catch (e) { console.log("org membership check:", safeError(e)); }
+} catch (e) { console.log("org membership check:", codeText(e)); }
 if (!process.argv.includes("--no-invite")) console.log("invite:", JSON.stringify(await inviteCollaborator(gh, org, repo, user)));
 const inv = await gh.paginate("GET /repos/{owner}/{repo}/invitations", { owner: org, repo });
 for (const i of inv) console.log("invitation:", JSON.stringify({ id: i.id, invitee: i.invitee?.login, inviter: i.inviter?.login, permissions: i.permissions, created_at: i.created_at, html_url: i.html_url }));

@@ -5,7 +5,8 @@ import { Octokit } from "@octokit/rest";
 import { loadEnvLocal } from "../lib/github/load-env.ts";
 import { requireEnv } from "../lib/github/env.ts";
 import { createGitHubApp, getInstallationClient, getOrg } from "../lib/github/client.ts";
-import { assertP1Repo, generateFromTemplate, safeError } from "../lib/github/repos.ts";
+import { assertP1Repo, generateFromTemplate } from "../lib/github/repos.ts";
+import { codeText } from "../lib/tickets/errors.ts";
 
 loadEnvLocal();
 const org = getOrg();
@@ -30,9 +31,9 @@ try {
   const r2 = await generateFromTemplate(gh2, { ...base, name: reduced });
   console.log(`2) reduced token -> ${r2.repo.html_url} created=${r2.created}`);
 } catch (e) {
-  console.log("2) reduced token FAILED:", safeError(e));
+  console.log("2) reduced token FAILED:", codeText(e));
 } finally {
   // Revoke the short-lived reduced token after use.
   // https://docs.github.com/en/rest/apps/installations#revoke-an-installation-access-token
-  await gh2.request("DELETE /installation/token").catch((e: unknown) => console.log("token revoke failed:", safeError(e)));
+  await gh2.request("DELETE /installation/token").catch((e: unknown) => console.log("token revoke failed:", codeText(e)));
 }

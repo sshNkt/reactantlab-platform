@@ -1,4 +1,3 @@
-import { DbError } from "../tickets/errors.ts";
 import type { InstallationClient } from "./client.ts";
 
 type Gh = InstallationClient;
@@ -7,15 +6,6 @@ function status(error: unknown): number | undefined {
   return typeof error === "object" && error !== null && "status" in error
     ? Number((error as { status: unknown }).status)
     : undefined;
-}
-
-/** Message safe for logs: status and API message only, never headers or tokens. */
-export function safeError(error: unknown): string {
-  // A database error carries the driver text: log only the fixed label of the place.
-  if (error instanceof DbError) return `db_error what="${error.what}"${error.code === null ? "" : ` code=${error.code}`}`;
-  const s = status(error);
-  const msg = error instanceof Error ? error.message : String(error);
-  return `${s ? `HTTP ${s}: ` : ""}${msg.split("\n")[0]}`;
 }
 
 const P1_REPO_PATTERN = /^p1-check-\d{8}(-noworkflows)?$/;
@@ -32,12 +22,9 @@ export function assertP1Repo(name: string | undefined): string {
 
 /** For scripts: validate the CLI argument before any network call; print a clear message and exit 1. */
 export function requireP1RepoArg(arg: string | undefined): string {
-  try {
-    return assertP1Repo(arg);
-  } catch (e) {
-    console.error(e instanceof Error ? e.message : String(e));
-    process.exit(1);
-  }
+  if (arg && (arg === P1_TEMPLATE_REPO || P1_REPO_PATTERN.test(arg))) return arg;
+  console.error(`Repository name must be ${P1_TEMPLATE_REPO} or p1-check-<yyyymmdd>[-noworkflows]`);
+  process.exit(1);
 }
 
 /** https://docs.github.com/en/rest/repos/repos#get-a-repository */
