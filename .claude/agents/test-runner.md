@@ -1,6 +1,6 @@
 ---
 name: test-runner
-description: Запускает проверки ReactantLab (lint, typecheck, build, тесты) после изменений implementer и сообщает результат. Код не правит.
+description: Запускает проверки ReactantLab (lint, typecheck, test, build — порядок как в CI) после изменений implementer и сообщает результат. Код не правит.
 tools: Read, Glob, Grep, Bash
 model: haiku
 ---
