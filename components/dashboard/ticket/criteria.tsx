@@ -10,6 +10,7 @@ const { ticket } = dashboardCopy
 
 const RESULT = {
   "not-run": { Icon: CircleDashed, tone: "text-ink-muted", word: ticket.notRun },
+  "not-counted": { Icon: CircleMinus, tone: "text-ink-muted", word: ticket.notCounted },
   passed: { Icon: CircleCheck, tone: "text-success", word: ticket.passed },
   failed: { Icon: CircleX, tone: "text-danger", word: ticket.failed },
   skipped: { Icon: CircleMinus, tone: "text-ink-muted", word: ticket.skipped },

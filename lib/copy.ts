@@ -420,6 +420,8 @@ export const dashboardCopy = {
     copied: "Copied",
     criteria: "Acceptance criteria",
     notRun: "not run yet",
+    // RL-27, approved by the owner 2026-12-01 (ТЗ дашборд, «Тикет»): the word of a criterion under the plaque of a block.
+    notCounted: "not counted",
     passed: "passed",
     failed: "failed",
     skipped: "skipped",

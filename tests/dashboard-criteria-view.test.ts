@@ -22,6 +22,20 @@ describe("criteriaRows", () => {
   it("shows every criterion as not run without a current report", () => {
     expect(criteriaRows(own, null).map((r) => r.state)).toEqual(["not-run", "not-run", "not-run"])
   })
+  it("under a blocked report every criterion of the ticket is not counted, and no regression rows are added", () => {
+    const blocked = report({ status: "error", block_reason: "secret_in_code", criteria: [], passed: 0, total: 0 })
+    const rows = criteriaRows(own, blocked)
+    expect(rows.map((r) => r.state)).toEqual(["not-counted", "not-counted", "not-counted"])
+    expect(rows.map((r) => r.text)).toEqual(["one", "two", "three"])
+    expect(rows.every((r) => r.detail === null)).toBe(true)
+    // even a (malformed) blocked report that carries results is not read
+    const withResults = report({ block_reason: "tests_or_ci_modified", criteria: [crit("SLOT-102/API/AC1", "passed"), crit("SLOT-101/API/AC1", "failed", "a", "b")] })
+    expect(criteriaRows(own, withResults)).toHaveLength(3)
+    expect(criteriaRows(own, withResults).every((r) => r.state === "not-counted")).toBe(true)
+  })
+  it("a report without a block is read as before", () => {
+    expect(criteriaRows(own, report({ block_reason: null })).map((r) => r.state)).toEqual(["passed", "failed", "not-run"])
+  })
   it("shows skipped criteria", () => {
     expect(criteriaRows(own, report({ criteria: [crit("SLOT-102/API/AC1", "skipped")] }))[0].state).toBe("skipped")
   })

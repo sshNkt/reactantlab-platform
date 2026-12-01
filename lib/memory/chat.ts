@@ -20,7 +20,7 @@ export async function rememberChatQuestion(
   try {
     const note = chatRedNote({ code: input.code, criteria: input.criteria, ticketRunId: input.ticketRunId, messageId: input.messageId })
     if (!note) {
-      skip(input.criteria.every((c) => c.state === "not-run") ? "no current report" : "no red criterion")
+      skip(input.criteria.every((c) => c.state === "not-run" || c.state === "not-counted") ? "no current report" : "no red criterion")
       return false
     }
     // A topic the user deleted is answered by the store ("deleted"); for any other, the limit per persona applies as for the rules.
