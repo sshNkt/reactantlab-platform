@@ -3,7 +3,8 @@
 // Docs: see lib/github/repos.ts for each endpoint.
 import { loadEnvLocal } from "../lib/github/load-env.ts";
 import { getInstallationClient, getOrg } from "../lib/github/client.ts";
-import { assertP1Repo, ensureOrgRepo, markAsTemplate, putFile, safeError } from "../lib/github/repos.ts";
+import { assertP1Repo, ensureOrgRepo, markAsTemplate, putFile } from "../lib/github/repos.ts";
+import { codeText } from "../lib/tickets/errors.ts";
 import { GRADE_WORKFLOW, TEMPLATE_FILES } from "../lib/github/p1-template.ts";
 
 loadEnvLocal();
@@ -28,7 +29,7 @@ try {
     }),
   );
 } catch (e) {
-  console.log("WORKFLOW FILE FAILED:", safeError(e));
+  console.log("WORKFLOW FILE FAILED:", codeText(e));
   process.exit(2);
 }
 await markAsTemplate(gh, org, name);

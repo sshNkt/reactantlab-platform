@@ -10,7 +10,6 @@ export {
   getRepo,
   inviteCollaborator,
   protectMain,
-  safeError,
   waitForBranch,
 } from "./repos.ts"
 export type { InviteState, Invitee } from "./repos.ts"

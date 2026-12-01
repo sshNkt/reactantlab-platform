@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 import { baseRepoName, startProject, type InviteStatus, type RunRecord, type StartStore } from "@/lib/projects/start-project"
 import { resendInvite } from "@/lib/projects/resend-invite"
 import { reconcileInvite } from "@/lib/projects/reconcile"
-import { getInviteState, safeError } from "@/lib/github/server"
+import { getInviteState } from "@/lib/github/server"
 import { DbError } from "@/lib/tickets/errors"
 
 type Call = { route: string; params: Record<string, unknown> }
@@ -366,11 +366,57 @@ describe("startProject: ticket runs", () => {
     expect(result).toMatchObject({ ok: true })
     const logged = spy.mock.calls.map((c) => c.join(" ")).join("\n")
     spy.mockRestore()
-    expect(logged).toContain('db_error what="ticket_runs insert"')
+    expect(logged).toContain('db_error at=ticket_runs insert')
     expect(logged).not.toMatch(/duplicate|violates|constraint|pkey/)
   })
 
-  it("safeError prints only the label for a DbError", () => {
-    expect(safeError(new DbError("users select", "connection to server at 10.0.0.1 failed"))).toBe('db_error what="users select"')
+  const SECRET = "https://x.test/a?t=1 ghs_abcDEF123 connection to 10.0.0.1 failed"
+  const capture = async (run: () => Promise<unknown>): Promise<string> => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    try {
+      await run()
+      return spy.mock.calls.map((c) => c.join(" ")).join("\n")
+    } finally {
+      spy.mockRestore()
+    }
+  }
+  const noText = (logged: string) => expect(logged).not.toMatch(/https:|ghs_|10\.0\.0\.1|connection|failed to/)
+  const http404 = () => Object.assign(new Error(SECRET), { status: 404 })
+
+  it("start project failure is logged by code and status only, never the error text", async () => {
+    const { store } = fakeStore()
+    const logged = await capture(() => startProject("u1", { ...base(store, fakeGh().gh), getGh: async () => Promise.reject(http404()) }))
+    expect(logged).toContain("[projects] start project failed github_http status=404")
+    noText(logged)
+  })
+
+  it("start project logs a DbError by its label", async () => {
+    const { store } = fakeStore()
+    const failing = { ...store, getUser: async () => Promise.reject(new DbError("users select", SECRET)) }
+    const logged = await capture(() => startProject("u1", base(failing, fakeGh().gh)))
+    expect(logged).toContain("[projects] start project failed db_error at=users select")
+    noText(logged)
+  })
+
+  it("ticket runs failure is logged by code, never the error text", async () => {
+    const { store } = fakeStore()
+    const logged = await capture(() => startProject("u1", base(store, fakeGh().gh, { ensureTicketRuns: async () => Promise.reject(http404()) })))
+    expect(logged).toContain("[projects] start project: ticket runs not created github_http status=404")
+    noText(logged)
+  })
+
+  it("resend invite failure is logged by code, never the error text", async () => {
+    const { store } = fakeStore("active", "Octo-Cat", [done("expired")])
+    const logged = await capture(() => resendInvite("u1", { store, getGh: async () => Promise.reject(http404()) }))
+    expect(logged).toContain("[projects] resend invite failed github_http status=404")
+    noText(logged)
+  })
+
+  it("invite reconcile failure is logged by code, never the error text", async () => {
+    const run = { id: "r1", repo: "org/slotly-octo", repo_id: 1, invite_status: "pending" as const, invited_at: new Date().toISOString(), invite_checked_at: null }
+    const d = { getGh: async () => Promise.reject(new DbError("users select", SECRET)) as never, setStatus: async () => undefined, markChecked: async () => undefined }
+    const logged = await capture(() => reconcileInvite(run, { id: 42, login: "octo" }, d))
+    expect(logged).toContain("[projects] invite reconcile failed db_error at=users select")
+    noText(logged)
   })
 })

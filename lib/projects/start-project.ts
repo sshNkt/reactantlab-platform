@@ -1,10 +1,10 @@
 import { randomBytes } from "node:crypto"
+import { logError } from "@/lib/tickets/errors"
 import {
   generateFromTemplate,
   getRepo,
   inviteCollaborator,
   protectMain,
-  safeError,
   waitForBranch,
   type InstallationClient,
 } from "@/lib/github/server"
@@ -126,7 +126,7 @@ async function prepareTickets(deps: StartDeps, runId: string): Promise<void> {
   try {
     await deps.ensureTicketRuns?.(runId)
   } catch (error) {
-    console.error(`start project: ticket runs not created: ${safeError(error)}`)
+    logError("start project: ticket runs not created", error, "projects")
   }
 }
 
@@ -143,13 +143,13 @@ export async function startProject(userId: string, deps: StartDeps): Promise<Sta
     // Re-checked on the server: the button is hidden for waiting users, but the action is callable directly.
     if (!user || user.access_status !== "active") return { ok: false, reason: "forbidden" }
     if (!GITHUB_LOGIN.test(user.github_login)) {
-      console.error("start project: unexpected github_login format")
+      console.error("[projects] start project: unexpected github_login format")
       return { ok: false, reason: "failed" }
     }
 
     const sprint = await store.getSprint()
     if (!sprint) {
-      console.error("start project: sprint 1 of Slotly is not seeded")
+      console.error("[projects] start project: sprint 1 of Slotly is not seeded")
       return { ok: false, reason: "unavailable" }
     }
 
@@ -164,7 +164,7 @@ export async function startProject(userId: string, deps: StartDeps): Promise<Sta
     if (!run) {
       run = await reserve(deps, gh, userId, sprint.id, baseRepoName(sprint.projectName, user.github_login))
       if (!run) {
-        console.error("start project: no free repository name")
+        console.error("[projects] start project: no free repository name")
         return { ok: false, reason: "failed" }
       }
       const finished = toRunView(run)
@@ -176,7 +176,7 @@ export async function startProject(userId: string, deps: StartDeps): Promise<Sta
 
     const parts = run.repo ? splitRepo(run.repo) : null
     if (!parts) {
-      console.error("start project: reserved run has no valid repository name")
+      console.error("[projects] start project: reserved run has no valid repository name")
       return { ok: false, reason: "failed" }
     }
     const [owner, name] = parts
@@ -193,14 +193,14 @@ export async function startProject(userId: string, deps: StartDeps): Promise<Sta
     if (!created) {
       const from = repo.template_repository?.full_name?.toLowerCase()
       if (from !== `${org}/${sprint.templateRepo}`.toLowerCase()) {
-        console.error(`start project: ${run.repo} exists but was not created from the template`)
+        console.error(`[projects] start project: ${run.repo} exists but was not created from the template`)
         return { ok: false, reason: "failed" }
       }
     }
 
     const hasMain = await (deps.waitForMain ?? waitForBranch)(gh, owner, name, "main")
     if (!hasMain) {
-      console.error(`start project: branch main did not appear in ${run.repo}`)
+      console.error(`[projects] start project: branch main did not appear in ${run.repo}`)
       return { ok: false, reason: "failed" }
     }
     await protectMain(gh, owner, name, REQUIRED_CHECK)
@@ -216,7 +216,7 @@ export async function startProject(userId: string, deps: StartDeps): Promise<Sta
     await prepareTickets(deps, completed.id)
     return { ok: true, run: completed, created }
   } catch (error) {
-    console.error(`start project failed: ${safeError(error)}`)
+    logError("start project failed", error, "projects")
     return { ok: false, reason: "failed" }
   }
 }
