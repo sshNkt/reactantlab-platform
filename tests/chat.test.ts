@@ -237,7 +237,7 @@ describe("chat without a key", () => {
 })
 
 describe("offer after the second red run in a row", () => {
-  const store = (runs: Array<{ passed: number; total: number; status?: string | null }>) => {
+  const store = (runs: Array<{ passed: number; total: number; status?: string | null; blocked?: boolean }>) => {
     const notes: Array<{ text: string; dedupeKey: string }> = []
     const keys = new Set<string>()
     return {
@@ -268,6 +268,17 @@ describe("offer after the second red run in a row", () => {
   it("goes by status when it is stored, by passed < total for old rows", async () => {
     expect(await offerHelpAfterSecondRed(store([{ passed: 0, total: 0, status: "failed" }, { passed: 0, total: 0, status: "failed" }]).store, TR, "u1")).toBe(true)
     expect(await offerHelpAfterSecondRed(store([{ passed: 1, total: 3, status: "passed" }, { passed: 1, total: 3, status: "failed" }]).store, TR, "u1")).toBe(false)
+  })
+  it("a block ends the series: red, blocked, red is not two in a row", async () => {
+    const red = { passed: 1, total: 3, status: "failed" }
+    const blocked = { passed: 0, total: 0, status: null, blocked: true }
+    expect(await offerHelpAfterSecondRed(store([red, blocked]).store, TR, "u1")).toBe(false)
+    expect(await offerHelpAfterSecondRed(store([blocked, red]).store, TR, "u1")).toBe(false)
+    expect(await offerHelpAfterSecondRed(store([red, red]).store, TR, "u1")).toBe(true)
+  })
+  it("build failures and runs without a report are not in the list (recentTestRuns), so red, build failed, red still offers help", async () => {
+    // the store returns only tests_result and tests_blocked rows: the middle build_failed row is simply absent
+    expect(await offerHelpAfterSecondRed(store([{ passed: 1, total: 3, status: "failed" }, { passed: 0, total: 3, status: "failed" }]).store, TR, "u1")).toBe(true)
   })
   it("does nothing after a single red run or when a green run is between", async () => {
     expect(await offerHelpAfterSecondRed(store([{ passed: 1, total: 3 }]).store, TR, "u1")).toBe(false)

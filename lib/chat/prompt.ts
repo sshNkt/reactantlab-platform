@@ -33,7 +33,7 @@ export type ChatTicketContext = {
 
 const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max)}…` : text)
 
-const STATE_LABEL: Record<CriterionRow["state"], string> = { "not-run": "not run yet", passed: "passed", failed: "failed", skipped: "skipped" }
+const STATE_LABEL: Record<CriterionRow["state"], string> = { "not-run": "not run yet", "not-counted": "not counted", passed: "passed", failed: "failed", skipped: "skipped" }
 
 /**
  * The variable part of the system prompt: only our own content (code, title, description, criterion text and its state).

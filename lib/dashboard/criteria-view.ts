@@ -1,7 +1,8 @@
 import type { BlockDetail, TestsResult } from "@/lib/tickets/types"
 import { dashboardCopy } from "@/lib/copy"
 
-export type CriterionState = "not-run" | "passed" | "failed" | "skipped"
+/** "not-counted": the current report is blocked (secret in code, tests or CI changed, ...): the run was not counted, so no criterion has a result. */
+export type CriterionState = "not-run" | "not-counted" | "passed" | "failed" | "skipped"
 export type CriterionRow = { id: string; text: string; state: CriterionState; detail: string | null }
 export type TicketCriterion = { id: string; text: string }
 
@@ -35,9 +36,11 @@ const detailOf = (expected: string | null, got: string | null): string | null =>
 /**
  * Criteria of the ticket with the result from the current report by id (not in the report -> not run yet).
  * Red criteria of other suites (regressions) follow as extra rows; their text is the id itself.
- * Without a current report every row is "not run yet".
+ * Without a current report every row is "not run yet". Under a blocked report (`block_reason`) every criterion of the ticket is "not counted"
+ * (RL-27, ТЗ дашборд, «Тикет»); a blocked report has no criteria of its own, so there are no regression rows.
  */
 export function criteriaRows(criteria: ReadonlyArray<TicketCriterion>, report: TestsResult | null): CriterionRow[] {
+  if (report?.block_reason) return criteria.map((c) => ({ id: c.id, text: c.text, state: "not-counted", detail: null }))
   const byId = new Map((report?.criteria ?? []).map((c) => [c.id, c]))
   const rows: CriterionRow[] = criteria.map((c) => {
     const hit = byId.get(c.id)

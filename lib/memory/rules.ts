@@ -112,10 +112,10 @@ export function deriveNotes(history: MemoryHistory): DesiredNote[] {
 /**
  * Kai, a question in the chat: the first red criterion of the ticket's own set, by the order of the ticket. `rows` are the ticket's own
  * criteria with the state from the current report (regressions of other suites are not in it). Everything green or not run: null (no note).
- * The name is our own criterion text, not cut.
+ * The name is our own criterion text, not cut; only its trailing dots are dropped (the note puts it in quotes and ends the sentence itself).
  */
 export function chatRedNote(input: { code: string; criteria: ReadonlyArray<{ text: string; state: string }>; ticketRunId: string; messageId: string }): DesiredNote | null {
   const red = input.criteria.find((c) => c.state === "failed")
   if (!red) return null
-  return { persona: "kai", topic: TOPIC.chatRed, kind: "work_on", note: memory.chatRed(red.text, input.code), source: `chat:${input.messageId}`, ticketRunId: input.ticketRunId }
+  return { persona: "kai", topic: TOPIC.chatRed, kind: "work_on", note: memory.chatRed(red.text.replace(/\.+$/, ""), input.code), source: `chat:${input.messageId}`, ticketRunId: input.ticketRunId }
 }

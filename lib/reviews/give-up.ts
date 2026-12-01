@@ -27,7 +27,7 @@ async function lastApprove(deps: ReviewDeps, row: ReviewRow, token: string): Pro
     // The last check of the lease (it is extended too): only the POST follows.
     if (!(await deps.store.setLeaseUntil(row.id, token, new Date(leaseEnd(deps))))) return "done"
     const reviewId = existing ?? (await deps.github.approve(target.repo, target.pr, row.head_sha, null))
-    if (reviewId !== row.github_review_id) await recordApprovedSafely(deps, ticket, reviewId)
+    if (reviewId !== row.github_review_id) await recordApprovedSafely(deps, ticket, row.head_sha)
     await deps.store.update(row.id, token, { status: "done", github_review_id: reviewId, ...(row.ai_outcome === null ? { ai_outcome: "error" as const } : {}) })
     return "done"
   } catch (e) {
@@ -47,7 +47,7 @@ async function approvedAlready(deps: ReviewDeps, row: ReviewRow, token: string):
     if (!target || !ticket) return false
     const reviewId = await findOwnApprove(deps, row, target)
     if (reviewId === null) return false
-    if (reviewId !== row.github_review_id) await recordApprovedSafely(deps, ticket, reviewId)
+    if (reviewId !== row.github_review_id) await recordApprovedSafely(deps, ticket, row.head_sha)
     await deps.store.update(row.id, token, { status: "done", github_review_id: reviewId, ...(row.ai_outcome === null ? { ai_outcome: "error" as const } : {}) })
     return true
   } catch (e) {

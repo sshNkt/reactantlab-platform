@@ -6,11 +6,14 @@ begin;
 do $$
 declare
   c_user constant uuid := 'f0000000-0000-4000-8000-000000000001';
+  c_other constant uuid := 'f0000000-0000-4000-8000-000000000002';
   c_kai constant uuid := '00000000-0000-4000-8000-000000000302';
   v_sprint uuid;
   v_ticket uuid;
   v_sprint_run uuid;
   v_ticket_run uuid;
+  v_other_sprint_run uuid;
+  v_other_ticket_run uuid;
   v_out text;
   v_n integer;
   v_row public.memories;
@@ -62,12 +65,18 @@ begin
   select count(*) into v_n from public.activity where user_id = c_user and kind = 'memory_noted';
   if v_n <> 1 then raise exception 'smoke: a deleted topic wrote an event (found %)', v_n; end if;
 
-  -- 4. a ticket run of another user is refused
+  -- 4. a real ticket run of another user (created the same way as the first) is refused
+  insert into auth.users (id) values (c_other);
+  insert into public.users (id, github_id, github_login) values (c_other, 9000000002, 'rl11-smoke-other');
+  insert into public.sprint_runs (user_id, sprint_id) values (c_other, v_sprint) returning id into v_other_sprint_run;
+  insert into public.ticket_runs (user_id, sprint_run_id, ticket_id) values (c_other, v_other_sprint_run, v_ticket) returning id into v_other_ticket_run;
   begin
-    perform public.upsert_memory(c_user, c_kai, 'first_try', 'strength', 'x', 'merge:x', gen_random_uuid(), v_sprint_run);
+    perform public.upsert_memory(c_user, c_kai, 'first_try', 'strength', 'x', 'merge:x', v_other_ticket_run, v_sprint_run);
     raise exception 'smoke: a foreign ticket run was accepted';
   exception when foreign_key_violation then
-    null;
+    if sqlerrm not like '%ticket run does not belong%' then
+      raise exception 'smoke: foreign run refused by another check: %', sqlerrm;
+    end if;
   end;
 end;
 $$;

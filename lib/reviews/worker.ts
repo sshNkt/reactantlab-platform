@@ -31,8 +31,8 @@ async function processClaimed(row: ReviewRow, token: string, deps: ReviewDeps, w
   // A failure after this point must see what is stored now (the outcome and the text of this claim), see onFailure.
   written(decision.patch)
   const reviewId = existing ?? (await deps.github.approve(target.repo, target.pr, row.head_sha, decision.comment))
-  // A feed line for an id that is not the stored one (new, or adopted from GitHub); the same id never makes a second line.
-  if (reviewId !== row.github_review_id) await recordApprovedSafely(deps, ticket, reviewId)
+  // A feed line for an approve that is not the stored one (new, or adopted from GitHub); the same commit of the ticket never makes a second line.
+  if (reviewId !== row.github_review_id) await recordApprovedSafely(deps, ticket, row.head_sha)
   await write({ status: "done", github_review_id: reviewId })
 }
 

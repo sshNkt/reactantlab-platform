@@ -27,10 +27,10 @@ export async function findOwnApprove(deps: ReviewDeps, row: ReviewRow, target: T
   return reviews.find((r) => r.state === "APPROVED" && r.commitId === row.head_sha && r.authorId === bot.id)?.id ?? null
 }
 
-/** The feed line "Ana approved SLOT-NNN" for the id of a GitHub review that differs from the one already stored (called only for such an id). A failure is logged and never fails the review. */
-export async function recordApprovedSafely(deps: ReviewDeps, ticket: ReviewTicket, githubReviewId: number): Promise<void> {
+/** The feed line "Ana approved SLOT-NNN" for the approved commit (called only when the GitHub review id differs from the stored one; the line itself is unique per ticket run and commit). A failure is logged and never fails the review. */
+export async function recordApprovedSafely(deps: ReviewDeps, ticket: ReviewTicket, headSha: string): Promise<void> {
   try {
-    await deps.store.recordApproved(ticket, githubReviewId)
+    await deps.store.recordApproved(ticket, headSha)
   } catch (error) {
     logError("review feed line failed", error, "reviews")
   }

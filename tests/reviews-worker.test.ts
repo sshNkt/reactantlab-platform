@@ -61,7 +61,7 @@ describe("runReview: the normal path", () => {
     await runReview(id, f.deps)
     expect(f.calls.approve).toEqual([{ commitId: HEAD, body: "kept" }])
     expect(m.rows.get(id)).toMatchObject({ status: "done", github_review_id: 4242 })
-    expect([...m.activities.keys()]).toEqual(["review_approved:4242"])
+    expect([...m.activities.keys()]).toEqual([`review_approved:t1:${HEAD}`])
   })
 
   it.each(["ok", "reused"] as const)("%s with the same diff hash: the AI is not called, the own comment is used", async (outcome) => {
@@ -85,6 +85,24 @@ describe("runReview: the normal path", () => {
     expect(f.ai).not.toHaveBeenCalled()
     expect(m.rows.get(id)).toMatchObject({ ai_outcome: "reused", reused_from: earlier, comment: "earlier text", rubric_scores: { clarity: 4 }, status: "done" })
     expect(f.calls.approve[0].commitId).toBe(HEAD)
+  })
+
+  it("a chain of copies: A ok, B reused from A, C finds B and points at A (reused_from is the original)", async () => {
+    const m = memoryReviewStore()
+    const a = await seedPending(m)
+    Object.assign(m.rows.get(a)!, { head_sha: HEAD2, status: "done", ai_outcome: "ok", comment: "original", rubric_scores: { clarity: 4 }, diff_hash: hashOf(DIFF) })
+    const b = (await m.store.upsertForGrade({ userId: "u1", ticketRunId: "t1", headSha: "b".repeat(40), gradeRunId: 901, gradeRunAttempt: 1, verdict: "approve", blockReason: null, status: "done" })).id
+    Object.assign(m.rows.get(b)!, { ai_outcome: "reused", reused_from: a, comment: "original", rubric_scores: { clarity: 4 }, diff_hash: hashOf(DIFF) })
+    // Only B can be found for C: A goes behind B in the lookup order of the stub, and B is what the store returns first.
+    const rowA = m.rows.get(a)!
+    m.rows.delete(a)
+    m.rows.set(a, rowA)
+    const c = (await m.store.upsertForGrade({ userId: "u1", ticketRunId: "t1", headSha: HEAD, gradeRunId: 902, gradeRunAttempt: 1, verdict: "approve", blockReason: null, status: "pending" })).id
+    m.tickets.set("t1", baseTicket({ testsResult: testsResult({ run: { id: 902, attempt: 1, url: null, completed_at: "x" } }) }))
+    const f = fakeReviewDeps(m)
+    await runReview(c, f.deps)
+    expect(f.ai).not.toHaveBeenCalled()
+    expect(m.rows.get(c)).toMatchObject({ ai_outcome: "reused", reused_from: a, comment: "original", status: "done" })
   })
 
   it.each([

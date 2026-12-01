@@ -80,8 +80,8 @@ export interface ReviewStore {
   claim(id: string, leaseSeconds: number): Promise<ReviewRow | null>
   /** One guarded write: where id, lease_token and status = 'pending'. False = no row matched (the lease was lost or a new grade reset the row). Sets updated_at. */
   update(id: string, leaseToken: string, patch: ReviewPatch): Promise<boolean>
-  /** The feed line "Ana approved SLOT-NNN" for a GitHub review id; written once per id (dedupe key `review_approved:<id>`), a repeat does nothing. */
-  recordApproved(ticket: Pick<ReviewTicket, "userId" | "sprintRunId" | "id" | "code">, githubReviewId: number): Promise<void>
+  /** The feed line "Ana approved SLOT-NNN" for a ticket run at a commit; written once per pair (dedupe key `review_approved:<ticket_run_id>:<head_sha>`): a repeat approve of the same commit does nothing, an approve of a new commit gets its own line. */
+  recordApproved(ticket: Pick<ReviewTicket, "userId" | "sprintRunId" | "id" | "code">, headSha: string): Promise<void>
   /**
    * Finished reviews with Ana's own text (ai_outcome ok; a reused row is a copy of an analysis that is listed or current) of the ticket run,
    * newest first, except `excludeIds`: only id, time and rubric_scores.

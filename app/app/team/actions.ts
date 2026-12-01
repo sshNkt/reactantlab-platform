@@ -4,8 +4,7 @@ import { revalidatePath } from "next/cache"
 import { createClient } from "@/lib/supabase/server"
 import { deleteNote } from "@/lib/memory/store"
 import { errorLine } from "@/lib/tickets/errors"
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+import { isUuid } from "@/lib/uuid"
 
 /**
  * Delete one memory note. The user comes from the session, never from the request; the id is checked as a uuid. A note that does not
@@ -14,7 +13,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
  * https://nextjs.org/docs/app/getting-started/mutating-data
  */
 export async function deleteMemoryNoteAction(id: unknown): Promise<{ ok: boolean }> {
-  if (typeof id !== "string" || !UUID.test(id)) return { ok: false }
+  if (!isUuid(id)) return { ok: false }
   const supabase = await createClient()
   const {
     data: { user },

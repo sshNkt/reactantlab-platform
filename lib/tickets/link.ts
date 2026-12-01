@@ -90,10 +90,6 @@ async function findTicket(deps: TicketDeps, loop: Loop, pr: PullRef): Promise<{ 
   return open.length === 1 && open[0].number === pr.number ? { ticket: candidates[0], reason: "only-open" } : null
 }
 
-export async function findTicketForPull(deps: TicketDeps, loop: Loop, pr: PullRef): Promise<TicketRun | null> {
-  return (await findTicket(deps, loop, pr))?.ticket ?? null
-}
-
 /**
  * pull_request opened / reopened / synchronize (and the reconcile): binds the PR to its ticket and records the head.
  * `announce` writes "You opened PR #N" (opened/reopened and reconcile only; once per PR by the dedupe key).

@@ -81,8 +81,8 @@ export function memoryReviewStore(clock: { now: number } = { now: Date.parse("20
       Object.assign(r, patch, { updated_at: iso() })
       return true
     },
-    async recordApproved(ticket, githubReviewId) {
-      const key = `review_approved:${githubReviewId}`
+    async recordApproved(ticket, headSha) {
+      const key = `review_approved:${ticket.id}:${headSha}`
       if (!activities.has(key)) activities.set(key, { kind: "review_approved", ticket: ticket.code, ticketRunId: ticket.id })
     },
     async listEarlierAnalyses(ticketRunId, excludeIds, limit) {

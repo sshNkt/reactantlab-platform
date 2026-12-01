@@ -43,7 +43,7 @@ describe("close_reason", () => {
     expect(m.rows.get(id)).toMatchObject({ status: "done", github_review_id: 55, ai_outcome: "error" })
     expect(m.rows.get(id)?.close_reason).toBeNull()
     expect(err).not.toHaveBeenCalledWith(expect.stringContaining("gave_up"))
-    expect([...m.activities.keys()]).toEqual(["review_approved:55"])
+    expect([...m.activities.keys()]).toEqual([`review_approved:t1:${HEAD}`])
   })
 
   it("gave_up as before when the check of our approve fails too", async () => {
@@ -129,21 +129,38 @@ describe("close_reason", () => {
 })
 
 describe("the feed line 'Ana approved'", () => {
-  it("is written when the approve id is stored, once per id", async () => {
+  it("is written when the approve id is stored, once per ticket run and commit", async () => {
     const m = memoryReviewStore()
     const id = await seedPending(m)
     await runReview(id, fakeReviewDeps(m).deps)
-    expect([...m.activities.entries()]).toEqual([["review_approved:4242", { kind: "review_approved", ticket: "SLOT-101", ticketRunId: "t1" }]])
+    expect([...m.activities.entries()]).toEqual([[`review_approved:t1:${HEAD}`, { kind: "review_approved", ticket: "SLOT-101", ticketRunId: "t1" }]])
   })
 
-  it("an adopted approve is recorded under its own id; the same id twice is one line", async () => {
+  it("an adopted approve is recorded for its commit; the same commit twice is one line", async () => {
     const m = memoryReviewStore()
     const id = await seedPending(m)
     const f = fakeReviewDeps(m, { reviews: [{ id: 31, state: "APPROVED", commitId: HEAD, authorId: BOT_ID }] })
     await runReview(id, f.deps)
-    expect([...m.activities.keys()]).toEqual(["review_approved:31"])
-    await m.store.recordApproved({ id: "t1", userId: "u1", sprintRunId: "sr1", code: "SLOT-101" }, 31)
+    expect([...m.activities.keys()]).toEqual([`review_approved:t1:${HEAD}`])
+    await m.store.recordApproved({ id: "t1", userId: "u1", sprintRunId: "sr1", code: "SLOT-101" }, HEAD)
     expect(m.activities.size).toBe(1)
+  })
+
+  it("a second approve of the same commit (the first was dismissed, a new review id) adds no line", async () => {
+    const m = memoryReviewStore()
+    const id = await seedPending(m, { github_review_id: 99, ai_outcome: "ok", comment: "kept", diff_hash: hashOf(DIFF) })
+    await m.store.recordApproved({ id: "t1", userId: "u1", sprintRunId: "sr1", code: "SLOT-101" }, HEAD)
+    await runReview(id, fakeReviewDeps(m, { reviews: [{ id: 99, state: "DISMISSED", commitId: HEAD, authorId: BOT_ID }] }).deps)
+    expect(m.rows.get(id)).toMatchObject({ status: "done", github_review_id: 4242 })
+    expect([...m.activities.keys()]).toEqual([`review_approved:t1:${HEAD}`])
+  })
+
+  it("an approve of a new commit of the same ticket run gets its own line", async () => {
+    const m = memoryReviewStore()
+    const id = await seedPending(m)
+    await m.store.recordApproved({ id: "t1", userId: "u1", sprintRunId: "sr1", code: "SLOT-101" }, HEAD2)
+    await runReview(id, fakeReviewDeps(m).deps)
+    expect([...m.activities.keys()]).toEqual([`review_approved:t1:${HEAD2}`, `review_approved:t1:${HEAD}`])
   })
 
   it("the stored id is found again on GitHub: no new line", async () => {
@@ -158,7 +175,7 @@ describe("the feed line 'Ana approved'", () => {
     const m = memoryReviewStore()
     const id = await seedPending(m, { attempts: MAX_CLAIMS })
     await runReview(id, fakeReviewDeps(m).deps)
-    expect([...m.activities.keys()]).toEqual(["review_approved:4242"])
+    expect([...m.activities.keys()]).toEqual([`review_approved:t1:${HEAD}`])
   })
 
   it("nothing for a review without an approve (stale, gave_up)", async () => {

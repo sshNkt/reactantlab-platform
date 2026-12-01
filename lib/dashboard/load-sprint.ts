@@ -17,6 +17,7 @@ import { aiTipOf, asTestsResult, parseCriteria, type TicketCriterion } from "./c
 import { visibleActivity, type ActivityRow } from "./feed"
 import { guardedReconcile } from "./reconcile-guard"
 import { TICKET_CONTENT_COLUMNS } from "./ticket-columns"
+import { onlyUuids } from "@/lib/uuid"
 
 /** The screen waits for GitHub no longer than this; the reconcile itself keeps running after the response (`after`). */
 export const RECONCILE_WAIT_MS = 3000
@@ -142,7 +143,7 @@ export async function loadActivity(userId: string, limit: number): Promise<Activ
   const db = createAdminClient()
   const deleted = await db.from("memories").select("id").eq("user_id", userId).not("deleted_at", "is", null)
   if (deleted.error) throw new DbError("memories select", deleted.error.message, deleted.error.code)
-  const ids = (deleted.data ?? []).map((r) => r.id as string).filter((id) => /^[0-9a-f-]{36}$/i.test(id))
+  const ids = onlyUuids((deleted.data ?? []).map((r) => r.id as string))
   let query = db
     .from("activity")
     .select("id, kind, params, url, created_at, memory:memories(note, deleted_at)")
