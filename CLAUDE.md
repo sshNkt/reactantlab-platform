@@ -41,7 +41,7 @@
 - React Bits — только на лендинге, не больше трёх компонентов на странице (сейчас: FaultyTerminal, MagicBento).
 - Supabase: Postgres, вход через GitHub. Таблицы `waitlist` нет — лист ожидания отменён; модель данных — в «План MVP.md».
 - PostHog для аналитики.
-- Дашборд: GitHub App (`@octokit/app`, `@octokit/rest`), вебхуки с проверкой подписи (`@octokit/webhooks-methods`), ИИ — `@anthropic-ai/sdk`. Чат Kai — свой компонент (`components/dashboard/ticket/kai-chat.tsx`); assistant-ui не используется.
+- Дашборд: GitHub App (`@octokit/app`, `@octokit/rest`), вебхуки с проверкой подписи HMAC SHA-256 на `node:crypto` (`lib/github/webhook.ts`; `@octokit/webhooks-methods` — только для подписи тестовых доставок в `scripts/`), ИИ — `@anthropic-ai/sdk`. Чат Kai — свой компонент (`components/dashboard/ticket/kai-chat.tsx`); assistant-ui не используется.
 
 ## Правила
 
