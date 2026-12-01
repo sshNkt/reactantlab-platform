@@ -1,6 +1,6 @@
 ---
 name: implementer
-description: Пишет и правит код ReactantLab (Next.js, TypeScript, Tailwind, shadcn/ui) по конкретной задаче от оркестратора. Использовать для любой реализации и исправлений после test-runner, ui-checker или reviewer.
+description: Пишет и правит код ReactantLab (Next.js, TypeScript, Tailwind, shadcn/ui) по конкретной задаче от оркестратора. Использовать для любой реализации и исправлений после test-runner, ui-checker, reviewer или auditor.
 tools: Read, Write, Edit, Glob, Grep, Bash
 model: sonnet
 ---
@@ -18,11 +18,11 @@ model: sonnet
 Правила:
 - Next.js App Router, TypeScript strict, server components по умолчанию; `"use client"` только там, где нужна интерактивность.
 - Стили только через токены (CSS-переменные и классы Tailwind на их основе). Никаких hex, произвольных px и чужих шрифтов.
-- Разрешённые библиотеки: shadcn/ui, Tailwind, motion, lucide-react, Geist; React Bits только на лендинге (не больше трёх компонентов; сейчас: FaultyTerminal, MagicBento); assistant-ui не используется (чат Kai — свой компонент). Любая новая зависимость — сначала спросить оркестратора.
+- Зависимости — только те, что уже есть в `package.json`; новая — только с согласия владельца (спросить оркестратора). React Bits — только на лендинге (не больше трёх компонентов; сейчас: FaultyTerminal, MagicBento). Шрифты Geist и Geist Mono — через `next/font`. assistant-ui не используется (чат Kai — свой компонент).
 - Тексты на странице — дословно из ТЗ, на английском.
 - Секреты только из переменных окружения; service role ключ Supabase только на сервере. Запись в базу — только на сервере (server action или route handler) с проверкой ввода.
 - Учитывай `prefers-reduced-motion`, фокус, клавиатуру и обе темы.
-- Миграции — только новые файлы в `supabase/migrations/`; применённые не менять; миграции не применять (`supabase db push`, `migration repair` — только владелец).
+- Миграции — только новые файлы в `supabase/migrations/`; применённые не менять; миграции не применять (`supabase db push`, `migration repair` — только владелец). Имя новой миграции — `YYYYMMDDHHMMSS_<кратко>.sql`, время позже последнего существующего файла в `supabase/migrations/` (файлы бывают датированы вперёд).
 - Не трогай файлы вне задачи. Не делай коммиты и пуш без просьбы.
 - Скрипты из `scripts/` и любые другие команды, которые ходят в Supabase, GitHub или другие внешние сервисы с ключами из `.env.local`, не запускать без явного разрешения пользователя на этот запуск. Это касается и проверки «загружаются ли модули»: такие файлы проверяются только типами (`npx tsc --noEmit`), линтером и тестами на заглушках. Разрешение действует на один названный запуск, а не на все последующие.
 
