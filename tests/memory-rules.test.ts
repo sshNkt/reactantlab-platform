@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { dashboardCopy } from "@/lib/copy"
 import { chatRedNote, deriveNotes, finalLevels, rubricKind } from "@/lib/memory/rules"
 import { rememberChatQuestion } from "@/lib/memory/chat"
-import type { MemoryHistory, TicketHistory } from "@/lib/memory/types"
+import type { MemoryHistory, StoredNote, TicketHistory } from "@/lib/memory/types"
 import { RUBRIC_KEYS, type Level, type RubricKey } from "@/lib/reviews/rubrics"
 
 const G: Level = "good"
@@ -197,27 +197,67 @@ describe("Kai: a question while a criterion is red", () => {
     expect(chatRedNote({ code: "SLOT-102", criteria: [{ text: "a", state: "passed" }, { text: "b", state: "not-run" }, { text: "c", state: "skipped" }], ticketRunId: "tr", messageId: "m" })).toBeNull()
     expect(chatRedNote({ code: "SLOT-102", criteria: [], ticketRunId: "tr", messageId: "m" })).toBeNull()
   })
+  it("strips the trailing dots of the criterion, nothing else", () => {
+    const note = (text: string) => chatRedNote({ code: "SLOT-101", criteria: [{ text, state: "failed" }], ticketRunId: "tr", messageId: "m" })?.note
+    expect(note("none of the archived ones.")).toBe('You got stuck on "none of the archived ones" in SLOT-101: read the expected and got lines first')
+    expect(note("ends with dots...")).toContain('"ends with dots"')
+    expect(note("Is it ok?")).toContain('"Is it ok?"')
+    expect(note("a.b")).toContain('"a.b"')
+  })
+  describe("chat_red and the limit of topics per persona", () => {
+    const stored = (topic: string, over: Partial<StoredNote> = {}): StoredNote => ({ id: topic, persona: "kai", topic, kind: "work_on", note: "n", source: "s", ticketRunId: null, ticketCode: null, updatedAt: "t", deletedAt: null, ...over })
+    const eight = Array.from({ length: 8 }, (_, i) => stored(`t${i}`))
+    const base = { userId: "u", sprintRunId: "sr", ticketRunId: "tr", code: "SLOT-102", messageId: "m1" }
+    const run = async (existing: StoredNote[]) => {
+      const calls: unknown[] = []
+      const info: string[] = []
+      const store = { listAll: async () => existing, upsert: async (x: unknown) => (calls.push(x), "inserted" as const) }
+      const written = await rememberChatQuestion(store, { ...base, criteria: rows }, { info: (l) => void info.push(l), error: () => {} })
+      return { written, calls, info }
+    }
+    it("Kai has 8 active topics and chat_red is not one of them: nothing is written, one log line", async () => {
+      const r = await run(eight)
+      expect(r).toEqual({ written: false, calls: [], info: ["[memory] memory skipped: persona limit ticket=SLOT-102 message=m1"] })
+    })
+    it("chat_red is among the 8 already: it is updated", async () => {
+      const r = await run([...eight.slice(0, 7), stored("chat_red")])
+      expect(r.written).toBe(true)
+      expect(r.calls).toHaveLength(1)
+    })
+    it("7 active topics: the note is written", async () => {
+      expect((await run(eight.slice(0, 7))).written).toBe(true)
+    })
+    it("deleted topics take no place", async () => {
+      expect((await run([...eight.slice(0, 7), stored("t7", { deletedAt: "d" })])).written).toBe(true)
+    })
+    it("a deleted chat_red is still answered by the store (topic deleted)", async () => {
+      const info: string[] = []
+      const store = { listAll: async () => [...eight.slice(0, 8), stored("chat_red", { deletedAt: "d" })], upsert: async () => "deleted" as const }
+      expect(await rememberChatQuestion(store, { ...base, criteria: rows }, { info: (l) => void info.push(l), error: () => {} })).toBe(false)
+      expect(info).toEqual(["[memory] memory skipped: topic deleted ticket=SLOT-102 message=m1"])
+    })
+  })
   it("rememberChatQuestion writes through the store, never throws, and writes nothing when all is green", async () => {
     const calls: unknown[] = []
-    const store = { upsert: async (x: unknown) => (calls.push(x), "inserted" as const) }
+    const store = { listAll: async () => [], upsert: async (x: unknown) => (calls.push(x), "inserted" as const) }
     const base = { userId: "u", sprintRunId: "sr", ticketRunId: "tr", code: "SLOT-102", messageId: "m1" }
     expect(await rememberChatQuestion(store, { ...base, criteria: rows })).toBe(true)
     expect(await rememberChatQuestion(store, { ...base, criteria: [{ text: "a", state: "passed" }] })).toBe(false)
     expect(calls).toHaveLength(1)
     const seen: unknown[] = []
-    expect(await rememberChatQuestion({ upsert: async () => Promise.reject(new Error("db")) }, { ...base, criteria: rows }, { error: (l) => seen.push(l) })).toBe(false)
+    expect(await rememberChatQuestion({ listAll: async () => [], upsert: async () => Promise.reject(new Error("db")) }, { ...base, criteria: rows }, { error: (l) => seen.push(l) })).toBe(false)
     expect(seen).toEqual(["[memory] chat memory failed unknown"])
-    expect(await rememberChatQuestion({ upsert: async () => "deleted" as const }, { ...base, criteria: rows })).toBe(false)
+    expect(await rememberChatQuestion({ listAll: async () => [], upsert: async () => "deleted" as const }, { ...base, criteria: rows })).toBe(false)
   })
   it("logs one line per quiet exit, with the ticket code and the message id only", async () => {
     const info: string[] = []
     const log = { info: (l: string) => void info.push(l), error: () => {} }
-    const store = { upsert: async () => "inserted" as const }
+    const store = { listAll: async () => [], upsert: async () => "inserted" as const }
     const base = { userId: "u", sprintRunId: "sr", ticketRunId: "tr", code: "SLOT-102", messageId: "m1" }
     await rememberChatQuestion(store, { ...base, criteria: [{ text: "Secret criterion", state: "not-run" }, { text: "b", state: "not-run" }] }, log)
     await rememberChatQuestion(store, { ...base, criteria: [] }, log)
     await rememberChatQuestion(store, { ...base, criteria: [{ text: "Secret criterion", state: "passed" }, { text: "b", state: "skipped" }] }, log)
-    await rememberChatQuestion({ upsert: async () => "deleted" as const }, { ...base, criteria: rows }, log)
+    await rememberChatQuestion({ listAll: async () => [], upsert: async () => "deleted" as const }, { ...base, criteria: rows }, log)
     expect(info).toEqual([
       "[memory] memory skipped: no current report ticket=SLOT-102 message=m1",
       "[memory] memory skipped: no current report ticket=SLOT-102 message=m1",
