@@ -227,12 +227,13 @@ describe("a PR that is linked already", () => {
       expect(t201(w).pr_number).toBe(8)
     })
 
-    it(`${via}: a merged PR of a done ticket is not touched`, async () => {
+    it(`${via}: an open PR of a done ticket is not touched`, async () => {
       const w = await linked()
       const row = w.ticketRuns.get(t201(w).id)!
       row.status = "done"
       rename(w, { title: "SLOT-103 retry" })
-      // The stub store also refuses to unlink a done ticket; the spy proves the check in link.ts stops it before the store is asked.
+      // The `status !== "done"` check in lib/tickets/link.ts is proven by the webhook variant (the unlinkPr spy); the reconcile variant never reaches it,
+      // because reconcile does not re-read done tickets (lib/tickets/reconcile.ts:40). The stub store also refuses to unlink a done ticket.
       const unlink = vi.spyOn(w.deps.store, "unlinkPr")
       await run(w)
       expect(unlink).not.toHaveBeenCalled()

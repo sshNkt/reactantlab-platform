@@ -256,11 +256,13 @@ describe("Kai: a question while a criterion is red", () => {
     const base = { userId: "u", sprintRunId: "sr", ticketRunId: "tr", code: "SLOT-102", messageId: "m1" }
     await rememberChatQuestion(store, { ...base, criteria: [{ text: "Secret criterion", state: "not-run" }, { text: "b", state: "not-run" }] }, log)
     await rememberChatQuestion(store, { ...base, criteria: [] }, log)
+    await rememberChatQuestion(store, { ...base, criteria: [{ text: "Secret criterion", state: "not-counted" }, { text: "b", state: "not-counted" }] }, log)
     await rememberChatQuestion(store, { ...base, criteria: [{ text: "Secret criterion", state: "passed" }, { text: "b", state: "skipped" }] }, log)
     await rememberChatQuestion({ listAll: async () => [], upsert: async () => "deleted" as const }, { ...base, criteria: rows }, log)
     expect(info).toEqual([
       "[memory] memory skipped: no current report ticket=SLOT-102 message=m1",
       "[memory] memory skipped: no current report ticket=SLOT-102 message=m1",
+      "[memory] memory skipped: report not counted ticket=SLOT-102 message=m1",
       "[memory] memory skipped: no red criterion ticket=SLOT-102 message=m1",
       "[memory] memory skipped: topic deleted ticket=SLOT-102 message=m1",
     ])

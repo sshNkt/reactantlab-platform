@@ -74,7 +74,9 @@ begin
     perform public.upsert_memory(c_user, c_kai, 'first_try', 'strength', 'x', 'merge:x', v_other_ticket_run, v_sprint_run);
     raise exception 'smoke: a foreign ticket run was accepted';
   exception when foreign_key_violation then
-    null;
+    if sqlerrm not like '%ticket run does not belong%' then
+      raise exception 'smoke: foreign run refused by another check: %', sqlerrm;
+    end if;
   end;
 end;
 $$;
