@@ -54,7 +54,7 @@ function view(step: NextStep, repoUrl: string | null): View {
     case "tests-error":
       return { lines: [nextStep.testsDidntRun(step.code)], action: ticketLink(step.code, nextStep.seeResults) }
     case "tests-blocked":
-      return { lines: [nextStep.testsBlocked], action: ticketLink(step.code, nextStep.seeResults) }
+      return { lines: [step.reason === "diff_outside_ticket" ? nextStep.testsBlocked.diff_outside_ticket(step.code) : nextStep.testsBlocked[step.reason]], action: ticketLink(step.code, nextStep.seeResults) }
     case "open-ticket":
       return {
         lines: [nextStep.continueTicket(step.code)],

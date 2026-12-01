@@ -1,6 +1,7 @@
 import { dashboardCopy } from "@/lib/copy"
+import type { GradeBlockReason } from "@/lib/tickets/types"
 import { RUBRIC_KEYS, isLevel, type Level, type RubricKey } from "@/lib/reviews/rubrics"
-import { TOPIC, type DesiredNote, type MemoryHistory, type MemoryKind, type TicketHistory } from "./types"
+import { BLOCK_TOPIC, TOPIC, type DesiredNote, type MemoryHistory, type MemoryKind, type TicketHistory } from "./types"
 
 const { memory } = dashboardCopy
 
@@ -48,6 +49,12 @@ export function rubricKind(levels: ReadonlyArray<Level>): MemoryKind | null {
   return kind
 }
 
+const BLOCK_NOTE: Record<GradeBlockReason, string> = {
+  tests_or_ci_modified: memory.blockTestsOrCiModified,
+  secret_in_code: memory.blockSecretInCode,
+  diff_outside_ticket: memory.blockDiffOutsideTicket,
+}
+
 const byMerge = (a: TicketHistory, b: TicketHistory): number => Date.parse(a.mergedAt) - Date.parse(b.mergedAt) || a.code.localeCompare(b.code)
 
 /** A ticket that counts for Kai's red runs and Noor's first try: not a code review ticket (Kai's PR) and not merged without passing first. */
@@ -56,7 +63,7 @@ const countsForRuns = (t: TicketHistory): boolean => t.type !== "code_review" &&
 /**
  * History -> notes (pure; the same history gives the same notes, so the recompute is idempotent). One note per topic; the source is the latest ticket:
  *  - Ana, one note per rubric (rubricKind), source = the final review of the latest ticket where the rubric has the level of the kind;
- *  - Ana, tests or CI changed in a PR (`block`);
+ *  - Ana, one note per reason of a block (tests or CI changed, a secret, files outside the ticket; RL-30), source = the latest block of the reason;
  *  - Kai, `red_runs`: the latest ticket with 3 or more red runs;
  *  - Noor, `first_try`: the latest ticket merged without a red run.
  * The text is only a template with a ticket code or a number: nothing that the student wrote.
@@ -86,15 +93,8 @@ export function deriveNotes(history: MemoryHistory): DesiredNote[] {
     })
   }
 
-  if (history.block) {
-    notes.push({
-      persona: "ana",
-      topic: TOPIC.blockTestsOrCi,
-      kind: "work_on",
-      note: memory.blockTestsOrCiModified,
-      source: `block:${history.block.reviewId}`,
-      ticketRunId: history.block.ticketRunId,
-    })
+  for (const block of history.blocks) {
+    notes.push({ persona: "ana", topic: BLOCK_TOPIC[block.reason], kind: "work_on", note: BLOCK_NOTE[block.reason], source: `block:${block.blockId}`, ticketRunId: block.ticketRunId })
   }
 
   const counted = tickets.filter(countsForRuns)

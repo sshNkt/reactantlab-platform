@@ -48,6 +48,7 @@ export default async function HomePage() {
             passed: report?.passed ?? 0,
             total: report?.total ?? 0,
             blocked: report?.block_reason != null,
+            blockReason: report?.block_reason ?? null,
             approved: signals.approved,
             reviewGaveUp: signals.reviewGaveUp,
             pr: current.pr_number,

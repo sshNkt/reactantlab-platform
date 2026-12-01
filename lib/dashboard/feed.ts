@@ -72,8 +72,11 @@ export function feedEvent(row: ActivityRow): FeedEvent | null {
       return make(ticket === null ? null : activity.testsBuildFailed(ticket), null)
     case "tests_no_report":
       return make(ticket === null ? null : activity.testsNoReport(ticket), null)
-    case "tests_blocked":
-      return make(ticket === null ? null : activity.testsBlocked(ticket), null)
+    case "tests_blocked": {
+      // RL-30: params.reason (rows written before it have none: tests or CI).
+      const text = p.reason === "secret_in_code" ? activity.testsBlockedSecret : p.reason === "diff_outside_ticket" ? activity.testsBlockedOutside : activity.testsBlocked
+      return make(ticket === null ? null : text(ticket), null)
+    }
     case "merged":
       return make(ticket === null ? null : activity.merged(ticket), null)
     case "merged_unpassed": {

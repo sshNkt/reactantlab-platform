@@ -200,7 +200,7 @@ describe("the review block on the screen", () => {
     for (const note of ["limit", "offline", "too-big", null] as const) expect(section({ kind: "approved", at: AT, detail: null, note })).not.toContain("Advisory")
     expect(section({ kind: "gave-up" })).not.toContain("Advisory")
     expect(section({ kind: "pending" })).not.toContain("Advisory")
-    expect(section({ kind: "blocked", at: AT })).not.toContain("Advisory")
+    expect(section({ kind: "blocked", at: AT, reason: "tests_or_ci_modified" })).not.toContain("Advisory")
   })
 
   it("error or stub: only the header", () => {
@@ -217,7 +217,7 @@ describe("the review block on the screen", () => {
   })
 
   it("blocked: Changes requested and the red banner with the approved block text", () => {
-    const out = section({ kind: "blocked", at: AT })
+    const out = section({ kind: "blocked", at: AT, reason: "tests_or_ci_modified" })
     expect(out).toContain("Changes requested")
     expect(out).toContain('role="alert"')
     expect(out).toContain("This PR changes tests or CI settings. Revert the changes in .github/ and tests/, then push again.")

@@ -62,7 +62,24 @@ export type TicketRun = {
   started_at: string | null
   merged_at: string | null
   tests_result: TestsResult | null
+  /** From `tickets.scope_paths` (RL-30): masks of the files of the ticket; null = no "outside the ticket" check. */
+  scope_paths: string[] | null
+  /** From `tickets.outside_limit` (RL-30): the PR is blocked when MORE files than this are outside the masks. */
+  outside_limit: number
 }
+
+/** Why a grade run is not counted (hard block). RL-30: the order of checks is secret, tests or CI, outside the ticket (lib/tickets/blocks.ts). */
+export type GradeBlockReason = "tests_or_ci_modified" | "secret_in_code" | "diff_outside_ticket"
+export const GRADE_BLOCK_REASONS: readonly GradeBlockReason[] = ["tests_or_ci_modified", "secret_in_code", "diff_outside_ticket"]
+export const isGradeBlockReason = (v: unknown): v is GradeBlockReason => GRADE_BLOCK_REASONS.includes(v as GradeBlockReason)
+
+/**
+ * What the screen needs to say why a run is blocked (RL-30). Never the content of a secret: only file paths.
+ * `secret_in_code`: `paths` = files with a secret (first MAX_BLOCK_PATHS), `count` = how many; `limit` null.
+ * `diff_outside_ticket`: `paths` = files outside the ticket (first MAX_BLOCK_PATHS), `count` = how many, `limit` = the limit of the ticket.
+ * `tests_or_ci_modified` has no detail.
+ */
+export type BlockDetail = { paths: string[]; count: number; limit: number | null }
 
 export type CriterionResult = {
   id: string
@@ -84,7 +101,9 @@ export type TestsResult = {
   /** Derived by the platform (lib/grading/derive-status.ts), never the status field of the report. */
   status: "passed" | "failed" | "error"
   error_kind: DerivedErrorKind | null
-  block_reason: "tests_or_ci_modified" | null
+  block_reason: GradeBlockReason | null
+  /** RL-30: paths (and counts) for `secret_in_code` and `diff_outside_ticket`; absent for other results. Never holds a secret. */
+  block_detail?: BlockDetail
   /** Only criteria of the ticket's own suite (suite === ticket), not skipped. */
   passed: number
   total: number
@@ -143,6 +162,15 @@ export type ApplyTestRunInput = {
   nextStatus: "in_review" | "in_progress"
   /** False for a blocked run (tests or CI changed): the run is marked as handled, but `attempts` does not grow. Default true. */
   countAttempt?: boolean
+}
+/** A fact of a block (RL-30), kept in `ticket_blocks` (insert only). `paths`: files with a secret or files outside the ticket; never a secret itself. */
+export type NewTicketBlock = {
+  user_id: string
+  ticket_run_id: string
+  head_sha: string
+  pr_number: number
+  reason: GradeBlockReason
+  paths: string[]
 }
 export type ApplyTestRunOutcome = "applied" | "duplicate" | "stale"
 

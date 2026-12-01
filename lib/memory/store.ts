@@ -2,6 +2,7 @@ import "server-only"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { isRedRun } from "@/lib/chat/red-run"
 import { DB_NOT_FOUND, DbError } from "@/lib/tickets/errors"
+import { isGradeBlockReason, type GradeBlockReason } from "@/lib/tickets/types"
 import type { MemoryStore } from "./ensure"
 import { finalLevels } from "./rules"
 import { PERSONA_NAMES, isMemoryKind, isMemoryPersona, type BlockHistory, type MemoryPersona, type StoredNote, type TicketHistory } from "./types"
@@ -43,17 +44,19 @@ async function personaId(db: Db, persona: MemoryPersona): Promise<string> {
   return data.id as string
 }
 
-async function loadBlock(db: Db, userId: string): Promise<BlockHistory | null> {
-  const { data, error } = await db
-    .from("reviews")
-    .select("id, ticket_run_id")
-    .eq("user_id", userId)
-    .eq("block_reason", "tests_or_ci_modified")
-    .order("updated_at", { ascending: false })
-    .limit(1)
-  if (error) fail("reviews select", error)
-  const row = data?.[0]
-  return row ? { reviewId: row.id as string, ticketRunId: (row.ticket_run_id as string | null) ?? null } : null
+/**
+ * The latest block of each reason from `ticket_blocks` (RL-30; the facts are kept apart from `reviews`, whose `block_reason` a new grade run overwrites).
+ * Only the id, the reason and the ticket run are read: no paths. https://supabase.com/docs/reference/javascript/select
+ */
+async function loadBlocks(db: Db, userId: string): Promise<BlockHistory[]> {
+  const { data, error } = await db.from("ticket_blocks").select("id, ticket_run_id, reason").eq("user_id", userId).order("created_at", { ascending: false })
+  if (error) fail("ticket_blocks select", error)
+  const latest = new Map<GradeBlockReason, BlockHistory>()
+  for (const row of data ?? []) {
+    if (!isGradeBlockReason(row.reason) || latest.has(row.reason)) continue
+    latest.set(row.reason, { blockId: row.id as string, reason: row.reason, ticketRunId: (row.ticket_run_id as string | null) ?? null })
+  }
+  return [...latest.values()]
 }
 
 export function createSupabaseMemoryStore(db: Db = createAdminClient()): MemoryStore {
@@ -75,8 +78,8 @@ export function createSupabaseMemoryStore(db: Db = createAdminClient()): MemoryS
         .not("merged_at", "is", null)
       if (done.error) fail("ticket_runs select", done.error)
       const runs = done.data ?? []
-      const block = await loadBlock(db, userId)
-      if (runs.length === 0) return { tickets: [], block }
+      const blocks = await loadBlocks(db, userId)
+      if (runs.length === 0) return { tickets: [], blocks }
       const ids = runs.map((r) => r.id as string)
 
       // Final review: the row at the merged head, finished by the AI (ok or reused). Explicit columns: no comment, no ids of the model call.
@@ -120,7 +123,7 @@ export function createSupabaseMemoryStore(db: Db = createAdminClient()): MemoryS
           },
         ]
       })
-      return { tickets, block }
+      return { tickets, blocks }
     },
 
     async listAll(userId) {

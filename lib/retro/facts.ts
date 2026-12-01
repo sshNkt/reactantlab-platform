@@ -35,7 +35,7 @@ export async function countRedRuns(db: Db, userId: string, ticketRunIds: string[
 
 async function loadReviewRows(db: Db, userId: string, ticketRunIds: string[]): Promise<ReviewFactRow[]> {
   // Explicit columns: no comment text, no ids of the model call.
-  const { data, error } = await db.from("reviews").select("id, ticket_run_id, head_sha, status, ai_outcome, block_reason, rubric_scores, created_at").eq("user_id", userId).in("ticket_run_id", ticketRunIds)
+  const { data, error } = await db.from("reviews").select("id, ticket_run_id, head_sha, status, ai_outcome, rubric_scores, created_at").eq("user_id", userId).in("ticket_run_id", ticketRunIds)
   if (error) fail("reviews select", error)
   return (data ?? []).map((r) => ({
     id: r.id as string,
@@ -43,19 +43,25 @@ async function loadReviewRows(db: Db, userId: string, ticketRunIds: string[]): P
     headSha: r.head_sha as string,
     status: r.status as string,
     aiOutcome: (r.ai_outcome as string | null) ?? null,
-    blockReason: (r.block_reason as string | null) ?? null,
     rubricScores: r.rubric_scores,
     createdAt: r.created_at as string,
   }))
 }
 
+/** Ticket runs that were ever blocked (any reason), from `ticket_blocks` (RL-30): the fact, not the last state of a review. https://supabase.com/docs/reference/javascript/select */
+export async function loadBlockedRuns(db: Db, userId: string, ticketRunIds: string[]): Promise<Set<string>> {
+  const { data, error } = await db.from("ticket_blocks").select("ticket_run_id").eq("user_id", userId).in("ticket_run_id", ticketRunIds)
+  if (error) fail("ticket_blocks select", error)
+  return new Set((data ?? []).map((r) => r.ticket_run_id as string))
+}
+
 /** Facts of the sprint for the replies of the team. */
 export async function loadRemarkTickets(db: Db, userId: string, runs: RunRef[]): Promise<RemarkTicket[]> {
   const ids = runs.map((r) => r.id)
-  const [reviews, red] = await Promise.all([loadReviewRows(db, userId, ids), countRedRuns(db, userId, ids)])
+  const [reviews, red, blockedRuns] = await Promise.all([loadReviewRows(db, userId, ids), countRedRuns(db, userId, ids), loadBlockedRuns(db, userId, ids)])
   const facts = reviewFacts(runs.map((r) => ({ ticketRunId: r.id, headSha: r.head_sha })), reviews)
   return runs.map((r) => {
     const f = facts.get(r.id)
-    return { code: r.code, position: r.position, type: r.type, redRuns: red.get(r.id) ?? 0, hasFinalReview: f?.hasFinalReview ?? false, firstReviewHadNotes: f?.firstReviewHadNotes ?? false, blocked: f?.blocked ?? false }
+    return { code: r.code, position: r.position, type: r.type, redRuns: red.get(r.id) ?? 0, hasFinalReview: f?.hasFinalReview ?? false, firstReviewHadNotes: f?.firstReviewHadNotes ?? false, blocked: blockedRuns.has(r.id) }
   })
 }

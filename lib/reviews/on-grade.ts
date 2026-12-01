@@ -6,14 +6,14 @@ export type ReviewPlan = { verdict: ReviewVerdict; blockReason: BlockReason | nu
 
 /**
  * What a counted grade run means for the review (RL-09):
- * - blocked (tests or CI changed): done, changes_requested, tests_or_ci_modified;
+ * - blocked (a secret in the diff, tests or CI changed, files outside the ticket; RL-30): done, changes_requested, the reason of the block (no AI review);
  * - tests failed: done, changes_requested, tests_failed;
  * - the run itself failed (error): done, changes_requested, no block reason;
  * - green: pending (the worker reviews the diff and approves); but a code_review ticket (the PR is Kai's) is done at once:
  *   verdict approve, no AI review, and the bot never approves it.
  */
 export function planReview(ticketType: string, result: Pick<TestsResult, "status" | "block_reason">): ReviewPlan {
-  if (result.block_reason) return { verdict: "changes_requested", blockReason: "tests_or_ci_modified", status: "done" }
+  if (result.block_reason) return { verdict: "changes_requested", blockReason: result.block_reason, status: "done" }
   if (result.status === "failed") return { verdict: "changes_requested", blockReason: "tests_failed", status: "done" }
   if (result.status === "error") return { verdict: "changes_requested", blockReason: null, status: "done" }
   return { verdict: "approve", blockReason: null, status: ticketType === "code_review" ? "done" : "pending" }

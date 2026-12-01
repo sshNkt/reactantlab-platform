@@ -83,7 +83,7 @@ describe("a deleted note never comes back", () => {
     expect(w.remove("u1", "nope")).toBe(false)
   })
   it("the recompute does not write a deleted topic again", async () => {
-    const history: MemoryHistory = { tickets: [], block: { reviewId: "rv1", ticketRunId: null } }
+    const history: MemoryHistory = { tickets: [], blocks: [{ blockId: "bl1", reason: "tests_or_ci_modified", ticketRunId: null }] }
     const w = memoryWorld({ history: () => history })
     await ensureMemory(w.store, { userId: "u1", sprintRunId: SR })
     w.remove("u1", w.active("u1")[0].id)
@@ -123,7 +123,7 @@ describe("ensureMemory", () => {
       redRuns: 0,
       review: { id: `rv-${i}`, levels: Object.fromEntries(RUBRIC_KEYS.map((k) => [k, "good"])) as never },
     })),
-    block: null,
+    blocks: [],
   }
   it("writes the notes once; a second call writes nothing", async () => {
     const w = memoryWorld({ history: () => history })

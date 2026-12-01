@@ -1,4 +1,4 @@
-import type { TestsResult } from "@/lib/tickets/types"
+import type { BlockDetail, TestsResult } from "@/lib/tickets/types"
 import { dashboardCopy } from "@/lib/copy"
 
 export type CriterionState = "not-run" | "passed" | "failed" | "skipped"
@@ -62,6 +62,42 @@ export type Notice = { text: string; hard: boolean }
 /** `SLOT-102` -> `102`, `AB1-102` -> `102` (the number follows the last hyphen). */
 export const ticketNumber = (code: string): string => code.slice(code.lastIndexOf("-") + 1)
 
+/** How many paths the text of a block shows before "and {k} more". */
+export const SHOWN_BLOCK_PATHS = 5
+
+const asBlockDetail = (report: TestsResult): BlockDetail => {
+  const d = report.block_detail
+  const paths = d && Array.isArray(d.paths) ? d.paths.filter((p): p is string => typeof p === "string") : []
+  return { paths, count: d && typeof d.count === "number" ? Math.max(d.count, paths.length) : paths.length, limit: d && typeof d.limit === "number" ? d.limit : null }
+}
+
+/**
+ * The text of a hard block (RL-30, ТЗ дашборд «Блокировки secret_in_code и diff_outside_ticket»), from the report of the current head.
+ * Paths come from the report (`block_detail`), never a secret. Used by the plaque of the ticket and by the card of Ana's review.
+ */
+export function blockText(report: TestsResult, code: string): string | null {
+  const { notices } = dashboardCopy.ticket
+  switch (report.block_reason) {
+    case "tests_or_ci_modified":
+      return notices.testsOrCiChanged
+    case "secret_in_code": {
+      const { paths, count } = asBlockDetail(report)
+      if (paths.length === 0) return notices.secretInCodeNoFiles
+      const rest = count - 1
+      return notices.secretInCode(`${paths[0]}${rest > 0 ? ` ${notices.andMore(rest)}` : ""}`)
+    }
+    case "diff_outside_ticket": {
+      const { paths, count, limit } = asBlockDetail(report)
+      if (paths.length === 0) return notices.diffOutsideTicketNoFiles(code)
+      const shown = paths.slice(0, SHOWN_BLOCK_PATHS)
+      const rest = count - shown.length
+      return notices.diffOutsideTicket(count, code, limit ?? 0, `${shown.join(", ")}${rest > 0 ? ` ${notices.andMore(rest)}` : ""}`)
+    }
+    default:
+      return null
+  }
+}
+
 /**
  * Plaque instead of the summary for an error or a block ("Дополнения P6"). Only the block (tests or CI changed)
  * is a hard one (danger colour). Null when the report is missing or fine.
@@ -69,7 +105,10 @@ export const ticketNumber = (code: string): string => code.slice(code.lastIndexO
 export function noticeOf(report: TestsResult | null, code: string, prefix: string, type?: string): Notice | null {
   if (!report) return null
   const { notices } = dashboardCopy.ticket
-  if (report.block_reason) return { text: notices.testsOrCiChanged, hard: true }
+  if (report.block_reason) {
+    const text = blockText(report, code)
+    if (text !== null) return { text, hard: true }
+  }
   if (report.status !== "error") return null
   switch (report.error_kind) {
     case "build_failed":

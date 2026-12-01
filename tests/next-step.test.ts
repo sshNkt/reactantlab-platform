@@ -35,7 +35,7 @@ describe("pickNextStep", () => {
     expect(accepted(working({ tests: "passed", passed: 3, total: 3 }))).toEqual({ key: "tests-passed", code: "SLOT-102" })
     expect(accepted(working({ tests: "passed", approved: true, pr: 4 }))).toEqual({ key: "approved", code: "SLOT-102", pr: 4 })
     expect(accepted(working({ tests: "error" }))).toEqual({ key: "tests-error", code: "SLOT-102" })
-    expect(accepted(working({ tests: "error", blocked: true }))).toEqual({ key: "tests-blocked", code: "SLOT-102" })
+    expect(accepted(working({ tests: "error", blocked: true }))).toEqual({ key: "tests-blocked", code: "SLOT-102", reason: "tests_or_ci_modified" })
   })
 
   it("an approve or a gave-up review does not change anything unless the tests are green", () => {
