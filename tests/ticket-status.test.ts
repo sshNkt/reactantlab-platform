@@ -56,7 +56,7 @@ describe("isWaiting", () => {
   })
   it("error report and a hard block: not waiting", () => {
     expect(isWaiting(run({ tests_result: report({ status: "error" }) }), none)).toBe(false)
-    expect(isWaiting(run({ tests_result: report({ block_reason: "tests_or_ci_modified" }) }), { kind: "blocked", at: "t" })).toBe(false)
+    expect(isWaiting(run({ tests_result: report({ block_reason: "tests_or_ci_modified" }) }), { kind: "blocked", at: "t", reason: "tests_or_ci_modified" })).toBe(false)
   })
   it("green and Ana is reviewing: waiting", () => {
     expect(isWaiting(run({ tests_result: report() }), pending)).toBe(true)

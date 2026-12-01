@@ -81,7 +81,7 @@ export function TicketScreen({ ticket, opensAfter, repo, ticketPrefix, chat, rev
               merged={ticket.status === "done"}
             />
             {/* Review of Ana: no block at all until there is something to show (RL-06, RL-09). */}
-            {review ? <ReviewSection state={review.state} earlier={review.earlier} now={now} /> : null}
+            {review ? <ReviewSection state={review.state} earlier={review.earlier} now={now} blockText={notice?.hard ? notice.text : null} /> : null}
           </>
         ) : null}
       </div>

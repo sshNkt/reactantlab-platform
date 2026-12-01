@@ -21,7 +21,7 @@ export type RemarkTicket = {
   hasFinalReview: boolean
   /** Ana's first review of the ticket had remarks (`rubric_scores.remarks` not empty). */
   firstReviewHadNotes: boolean
-  /** A review of the ticket was blocked for changed test or CI files (`block_reason = tests_or_ci_modified`). */
+  /** The PR of the ticket was blocked, for any reason (a row in `ticket_blocks`, RL-30; set by loadRemarkTickets). */
   blocked: boolean
 }
 
@@ -71,20 +71,19 @@ export type ReviewFactRow = {
   headSha: string
   status: string
   aiOutcome: string | null
-  blockReason: string | null
   rubricScores: unknown
   createdAt: string
   id: string
 }
 export type ReviewFactRun = { ticketRunId: string; headSha: string | null }
-export type ReviewFacts = { hasFinalReview: boolean; firstReviewHadNotes: boolean; blocked: boolean }
+export type ReviewFacts = { hasFinalReview: boolean; firstReviewHadNotes: boolean }
 
 /** A review that Ana wrote: finished, the AI part ok or reused, a valid version 1 record (same test as the final review of RL-11, without the head). */
 const isAnaReview = (r: ReviewFactRow): boolean => r.status === "done" && (r.aiOutcome === "ok" || r.aiOutcome === "reused") && finalLevels(r.rubricScores) !== null
 
 /**
  * Reviews of the tickets of a sprint -> per ticket run: does it have a final review (an Ana review at the merged head), did the FIRST
- * Ana review (the oldest by `created_at`, then id) have remarks, was a review blocked for test/CI changes.
+ * Ana review (the oldest by `created_at`, then id) have remarks.
  * "Notes" = `rubric_scores.remarks` of that review is not empty (the list the PR comment is built from; a Needs attention level always has one).
  * A ticket without a final review of Ana (a PR by Kai, no AI review) is skipped.
  */
@@ -96,7 +95,7 @@ export function reviewFacts(runs: ReadonlyArray<ReviewFactRun>, reviews: Readonl
     const hasFinalReview = run.headSha !== null && ana.some((r) => r.headSha === run.headSha)
     const first = ana[0]
     const notes = first ? toRemarks((first.rubricScores as { remarks?: unknown }).remarks).length > 0 : false
-    out.set(run.ticketRunId, { hasFinalReview, firstReviewHadNotes: hasFinalReview && notes, blocked: own.some((r) => r.blockReason === "tests_or_ci_modified") })
+    out.set(run.ticketRunId, { hasFinalReview, firstReviewHadNotes: hasFinalReview && notes })
   }
   return out
 }

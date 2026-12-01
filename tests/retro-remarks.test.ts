@@ -88,7 +88,7 @@ const scores = (remarks: Array<{ rubric: string; text: string }>) => ({
   rubrics: Object.fromEntries(["edge_cases", "structure", "readability", "robustness", "fits_codebase"].map((k) => [k, { level: "good", note: "" }])),
 })
 const row = (id: string, run: string, head: string, at: string, over: Partial<ReviewFactRow> = {}): ReviewFactRow => ({
-  id, ticketRunId: run, headSha: head, status: "done", aiOutcome: "ok", blockReason: null, rubricScores: scores([]), createdAt: at, ...over,
+  id, ticketRunId: run, headSha: head, status: "done", aiOutcome: "ok", rubricScores: scores([]), createdAt: at, ...over,
 })
 
 describe("reviewFacts: what 'notes' means in the stored data", () => {
@@ -98,7 +98,7 @@ describe("reviewFacts: what 'notes' means in the stored data", () => {
       row("b", "r1", "h2", "2027-01-12T11:00:00Z"),
       row("a", "r1", "h1", "2027-01-12T10:00:00Z", { rubricScores: withNotes }),
     ])
-    expect(facts.get("r1")).toEqual({ hasFinalReview: true, firstReviewHadNotes: true, blocked: false })
+    expect(facts.get("r1")).toEqual({ hasFinalReview: true, firstReviewHadNotes: true })
   })
   it("a clean first review and a later one with notes -> no notes (only the first one counts)", () => {
     const facts = reviewFacts([{ ticketRunId: "r1", headSha: "h2" }], [
@@ -117,18 +117,10 @@ describe("reviewFacts: what 'notes' means in the stored data", () => {
       row("c", "r1", "h1", "2027-01-12T10:00:00Z", { aiOutcome: null }),
       row("d", "r1", "h1", "2027-01-12T10:00:00Z", { rubricScores: {} }),
     ]
-    expect(reviewFacts([{ ticketRunId: "r1", headSha: "h1" }], bad).get("r1")).toEqual({ hasFinalReview: false, firstReviewHadNotes: false, blocked: false })
+    expect(reviewFacts([{ ticketRunId: "r1", headSha: "h1" }], bad).get("r1")).toEqual({ hasFinalReview: false, firstReviewHadNotes: false })
   })
   it("a reused review counts", () => {
     expect(reviewFacts([{ ticketRunId: "r1", headSha: "h1" }], [row("a", "r1", "h1", "2027-01-12T10:00:00Z", { aiOutcome: "reused" })]).get("r1")?.hasFinalReview).toBe(true)
-  })
-  it("a block is found by tests_or_ci_modified only, per ticket run", () => {
-    const facts = reviewFacts(
-      [{ ticketRunId: "r1", headSha: null }, { ticketRunId: "r2", headSha: null }],
-      [row("a", "r1", "h1", "2027-01-12T10:00:00Z", { aiOutcome: null, blockReason: "tests_or_ci_modified" }), row("b", "r2", "h1", "2027-01-12T10:00:00Z", { aiOutcome: null, blockReason: "tests_failed" })],
-    )
-    expect(facts.get("r1")?.blocked).toBe(true)
-    expect(facts.get("r2")?.blocked).toBe(false)
   })
 })
 

@@ -6,7 +6,7 @@ import { evMirrored as ev, greenRun, HEAD, openPull, passReport, pullPayload, pu
 
 /** A memory store that only counts the recomputes: ensureMemorySafe(deps.memory) reads the history first. */
 const spyMemory = () => {
-  const loadHistory = vi.fn(async () => ({ tickets: [], block: null }))
+  const loadHistory = vi.fn(async () => ({ tickets: [], blocks: [] }))
   const memory: MemoryStore = { loadHistory, listAll: async () => [], upsert: async () => "inserted" }
   return { memory, loadHistory }
 }

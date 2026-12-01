@@ -1,4 +1,5 @@
 import type { Level, RubricKey } from "@/lib/reviews/rubrics"
+import type { GradeBlockReason } from "@/lib/tickets/types"
 
 export type MemoryPersona = "ana" | "kai" | "noor"
 export type MemoryKind = "strength" | "work_on"
@@ -11,12 +12,22 @@ export const isMemoryKind = (v: unknown): v is MemoryKind => v === "strength" ||
 export const TOPIC = {
   rubric: (key: RubricKey) => `rubric:${key}`,
   blockTestsOrCi: "block:tests_or_ci_modified",
+  blockSecretInCode: "block:secret_in_code",
+  blockDiffOutsideTicket: "block:diff_outside_ticket",
   redRuns: "red_runs",
   chatRed: "chat_red",
   firstTry: "first_try",
   /** Written by the retro (lib/retro/work-on-next.ts); the prompts of Ana and Kai only read it. */
   workOnNext: "work_on_next",
 } as const
+
+/** The topic of the note of Ana for each reason of a block (RL-30). Ana has 5 rubrics + these 3 = 8 topics: all of MAX_ACTIVE_NOTES. */
+export const BLOCK_TOPIC: Record<GradeBlockReason, string> = {
+  tests_or_ci_modified: TOPIC.blockTestsOrCi,
+  secret_in_code: TOPIC.blockSecretInCode,
+  diff_outside_ticket: TOPIC.blockDiffOutsideTicket,
+}
+export const BLOCK_TOPICS: readonly string[] = Object.values(BLOCK_TOPIC)
 
 /** At most this many active notes per persona (the database evicts the least recently updated one beyond it). */
 export const MAX_ACTIVE_NOTES = 8
@@ -27,7 +38,7 @@ export type DesiredNote = {
   topic: string
   kind: MemoryKind
   note: string
-  /** `review:<id>`, `block:<review id>`, `merge:<ticket run id>`, `chat:<message id>`. */
+  /** `review:<id>`, `block:<ticket_blocks id>`, `merge:<ticket run id>`, `chat:<message id>`. */
   source: string
   ticketRunId: string | null
 }
@@ -48,9 +59,11 @@ export type TicketHistory = {
   review: { id: string; levels: Record<RubricKey, Level> } | null
 }
 
-export type BlockHistory = { reviewId: string; ticketRunId: string | null }
+/** The latest fact of a block of one reason (`ticket_blocks`, RL-30). */
+export type BlockHistory = { blockId: string; reason: GradeBlockReason; ticketRunId: string | null }
 
-export type MemoryHistory = { tickets: TicketHistory[]; block: BlockHistory | null }
+/** `blocks`: the latest block of each reason that happened (at most one per reason). */
+export type MemoryHistory = { tickets: TicketHistory[]; blocks: BlockHistory[] }
 
 /** A stored note as the screen, the prompts and the recompute read it. */
 export type StoredNote = {

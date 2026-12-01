@@ -3,7 +3,7 @@ import { LAST_SPRINT_POSITION } from "@/lib/dashboard/next-step"
 import { logError } from "@/lib/tickets/errors"
 import type { MemoryStore } from "@/lib/memory/ensure"
 import { isUpToDate } from "@/lib/memory/ensure"
-import { TOPIC, type DesiredNote, type StoredNote } from "@/lib/memory/types"
+import { BLOCK_TOPICS, TOPIC, type DesiredNote, type StoredNote } from "@/lib/memory/types"
 
 const { retro } = dashboardCopy
 
@@ -14,12 +14,12 @@ const isActiveWorkOn = (n: StoredNote): boolean => n.deletedAt === null && n.kin
 const newestFirst = (a: StoredNote, b: StoredNote): number => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)
 
 /**
- * The source of "Work on next": an active To work on note by priority: block of Ana, then a rubric of Ana (several: the newest by
+ * The source of "Work on next": an active To work on note by priority: block of Ana (any reason, RL-30; the newest by `updatedAt`), then a rubric of Ana (several: the newest by
  * `updatedAt`), then `red_runs` of Kai, then `chat_red` of Kai. None of them: null (the block is hidden, nothing is written).
  */
 export function pickWorkOnNextSource(notes: ReadonlyArray<StoredNote>): StoredNote | null {
   const active = notes.filter(isActiveWorkOn)
-  const block = active.find((n) => n.persona === "ana" && n.topic === TOPIC.blockTestsOrCi)
+  const block = active.filter((n) => n.persona === "ana" && BLOCK_TOPICS.includes(n.topic)).sort(newestFirst)[0]
   if (block) return block
   const rubric = active.filter((n) => n.persona === "ana" && n.topic.startsWith("rubric:")).sort(newestFirst)[0]
   if (rubric) return rubric

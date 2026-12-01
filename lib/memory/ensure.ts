@@ -6,7 +6,7 @@ export type UpsertOutcome = "inserted" | "updated" | "deleted"
 
 /** Persistence of the team memory. Implementation: ./store.ts (service role, server only). */
 export interface MemoryStore {
-  /** The closed tickets of the user with what the rules need (final review, red runs, exclusions) and the last tests-or-CI block. */
+  /** The closed tickets of the user with what the rules need (final review, red runs, exclusions) and the latest block of each reason (`ticket_blocks`). */
   loadHistory(userId: string): Promise<MemoryHistory>
   /** Every note of the user, deleted ones included (their keys are never written again). */
   listAll(userId: string): Promise<StoredNote[]>

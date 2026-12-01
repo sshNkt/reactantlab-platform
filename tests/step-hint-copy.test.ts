@@ -23,7 +23,7 @@ describe("approved texts (ТЗ, Дополнения P6, вторая порци
     expect(nextStep.testsPassed("SLOT-103")).toBe("SLOT-103 passed the tests.")
     expect(nextStep.approved("SLOT-103")).toBe("Ana approved SLOT-103. You can merge.")
     expect(nextStep.testsDidntRun("SLOT-103")).toBe("Tests didn't run on SLOT-103.")
-    expect(nextStep.testsBlocked).toBe("The tests didn't run: this pull request changes test or CI files. Restore them and push again.")
+    expect(nextStep.testsBlocked.tests_or_ci_modified).toBe("The tests didn't count: this pull request changes test or CI files. Restore them and push again.")
     expect(ticket.prState).toEqual({ open: "Open", merged: "Merged" })
   })
 })

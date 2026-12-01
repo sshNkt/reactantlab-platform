@@ -307,7 +307,12 @@ export const dashboardCopy = {
     testsRunning: (ticket: string) => `Tests are running on ${ticket}.`,
     testsPassed: (ticket: string) => `${ticket} passed the tests.`,
     testsDidntRun: (ticket: string) => `Tests didn't run on ${ticket}.`,
-    testsBlocked: "The tests didn't run: this pull request changes test or CI files. Restore them and push again.",
+    // RL-30 (ТЗ дашборд, «Блокировки secret_in_code и diff_outside_ticket»): one text per reason of the block; "didn't count" for all three.
+    testsBlocked: {
+      tests_or_ci_modified: "The tests didn't count: this pull request changes test or CI files. Restore them and push again.",
+      secret_in_code: "The tests didn't count: this pull request adds a secret or key. Remove it, revoke the key and push again.",
+      diff_outside_ticket: (ticket: string) => `The tests didn't count: this pull request changes files outside ${ticket}. Revert them and push again.`,
+    },
     testsFailed: (failed: number, total: number) => `Tests failed: ${failed} of ${total}`,
     seeResults: "See results",
     approved: (ticket: string) => `Ana approved ${ticket}. You can merge.`,
@@ -342,6 +347,9 @@ export const dashboardCopy = {
     testsBuildFailed: (ticket: string) => `Tests couldn't run on ${ticket}: the project doesn't build`,
     testsNoReport: (ticket: string) => `Tests didn't report on ${ticket}`,
     testsBlocked: (ticket: string) => `Tests not counted on ${ticket}: tests or CI changed`,
+    // RL-30: the feed line of the other two reasons of a block.
+    testsBlockedSecret: (ticket: string) => `Tests not counted on ${ticket}: secret or key in the code`,
+    testsBlockedOutside: (ticket: string) => `Tests not counted on ${ticket}: files outside the ticket changed`,
     merged: (ticket: string) => `${ticket} merged · ticket done`,
     mergedUnpassed: (pr: number) => `PR #${pr} merged without passing tests`,
     sprintDone: (sprint: number) => `Sprint ${sprint} is done.`,
@@ -363,6 +371,8 @@ export const dashboardCopy = {
       fits_codebase: { workOn: "Follow the project conventions more closely", strength: "Your code fits the project conventions" },
     },
     blockTestsOrCiModified: "You changed test or CI files in a PR. Leave them as they are",
+    blockSecretInCode: "You committed a secret or key. Keep keys in environment variables, never in code",
+    blockDiffOutsideTicket: "You changed files outside the ticket. Keep each PR to its own ticket",
     redRuns: (n: number, ticket: string) => `${n} red runs on ${ticket}: run the tests locally before you push`,
     chatRed: (criterion: string, ticket: string) => `You got stuck on "${criterion}" in ${ticket}: read the expected and got lines first`,
     firstTry: (ticket: string) => `You shipped ${ticket} on the first try`,
@@ -420,6 +430,11 @@ export const dashboardCopy = {
       testsNotRun: "Tests didn't run. Push again or view logs on GitHub.",
       testsOrCiChanged:
         "This PR changes tests or CI settings. Revert the changes in .github/ and tests/, then push again.",
+      // RL-30. `path`: the first file with a secret (and "and {k} more"); `paths`: the first five files outside the ticket (and "and {k} more").
+      secretInCode: (path: string) => `This PR adds a secret or key in ${path}. Deleting it isn't enough: the key stays in the Git history. Revoke the key, remove it from the code and push again.`,
+      diffOutsideTicket: (n: number, ticket: string, limit: number, paths: string) =>
+        `This PR changes ${n} files outside ${ticket} (limit ${limit}): ${paths}. Revert them or move them to another branch, then push again.`,
+      andMore: (k: number) => `and ${k} more`,
       noTestsKai: (code: string) => `No tests ran for this ticket. Keep ${code} in the pull request title and push again.`,
       noTests: (prefix: string, number: string) => `No tests ran for this ticket. Name your branch ${prefix}-${number}-… and push again.`,
     },
