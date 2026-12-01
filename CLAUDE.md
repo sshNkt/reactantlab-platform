@@ -41,7 +41,7 @@
 - React Bits — только на лендинге, не больше трёх компонентов на странице (сейчас: FaultyTerminal, MagicBento).
 - Supabase: Postgres, вход через GitHub. Таблицы `waitlist` нет — лист ожидания отменён; модель данных — в «План MVP.md».
 - PostHog для аналитики.
-- Позже, для дашборда: assistant-ui (чат с Kai), GitHub App и вебхуки.
+- Дашборд: GitHub App (`@octokit/app`, `@octokit/rest`), вебхуки с проверкой подписи (`@octokit/webhooks-methods`), ИИ — `@anthropic-ai/sdk`. Чат Kai — свой компонент (`components/dashboard/ticket/kai-chat.tsx`); assistant-ui не используется.
 
 ## Правила
 
@@ -73,9 +73,9 @@
 2. **test-runner** — lint, typecheck, build, тесты. Если не зелёное — обратно к implementer.
 3. **reviewer** — финальное ревью: `APPROVE` или `CHANGES_REQUESTED`.
 
-**auditor** (Fable) — независимый аудит, два режима:
-- Если задача задевает пункты из description auditor, план до implementer сначала отдать auditor; его замечания приложить к плану для владельца.
-- После APPROVE от reviewer — снова auditor по diff. BLOCKER возвращается implementer, остальное — на решение владельца.
+**auditor** (Fable) — независимый аудит. Вызывать только если задача задевает пункты из description auditor (иначе не вызывать); тогда два режима:
+- план до implementer сначала отдать auditor; его замечания приложить к плану для владельца;
+- после APPROVE от reviewer — снова auditor по diff. BLOCKER возвращается implementer, остальное — на решение владельца.
 
 **ui-checker** запускать только когда пользователь явно просит; он идёт после test-runner и до reviewer. Если есть проблемы — обратно к implementer.
 - По умолчанию: ширины 360 и 1280, тёмная тема, скриншоты только изменённых блоков (не всей страницы).
