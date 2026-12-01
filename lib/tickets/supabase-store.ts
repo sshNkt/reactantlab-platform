@@ -1,5 +1,6 @@
 import "server-only"
 import { createAdminClient } from "@/lib/supabase/admin"
+import { DEFAULT_OUTSIDE_LIMIT } from "./blocks"
 import { DbError } from "./errors"
 import type { TicketStore } from "./store"
 import type { ApplyTestRunOutcome, LinkRefusal, MergeTicketOutcome, MergedRunOutcome, SprintRunCtx, TicketRun } from "./types"
@@ -45,9 +46,9 @@ function toRun(row: RunRow): SprintRunCtx {
 }
 
 const TICKET_RUN_COLUMNS =
-  "id, user_id, sprint_run_id, ticket_id, status, pr_number, head_sha, pr_branch, merged_head_sha, merged_pr_number, branch, read_at, branch_pushed_at, pushed_at, branch_heads, attempts, last_run_id, last_run_attempt, no_report_run_id, no_report_run_attempt, started_at, merged_at, tests_result, tickets!inner(code, position, type, branch_name)"
-type TicketJoin = { code: string; position: number; type: string; branch_name: string }
-type TicketRunRow = Omit<TicketRun, "code" | "position" | "type" | "branch_name" | "last_run_id" | "no_report_run_id"> & {
+  "id, user_id, sprint_run_id, ticket_id, status, pr_number, head_sha, pr_branch, merged_head_sha, merged_pr_number, branch, read_at, branch_pushed_at, pushed_at, branch_heads, attempts, last_run_id, last_run_attempt, no_report_run_id, no_report_run_attempt, started_at, merged_at, tests_result, tickets!inner(code, position, type, branch_name, scope_paths, outside_limit)"
+type TicketJoin = { code: string; position: number; type: string; branch_name: string; scope_paths?: string[] | null; outside_limit?: number | null }
+type TicketRunRow = Omit<TicketRun, "code" | "position" | "type" | "branch_name" | "scope_paths" | "outside_limit" | "last_run_id" | "no_report_run_id"> & {
   last_run_id: number | string | null
   no_report_run_id: number | string | null
   tickets: TicketJoin | TicketJoin[]
@@ -62,6 +63,8 @@ function toTicketRun(row: TicketRunRow): TicketRun {
     position: t.position,
     type: t.type,
     branch_name: t.branch_name,
+    scope_paths: t.scope_paths ?? null,
+    outside_limit: t.outside_limit ?? DEFAULT_OUTSIDE_LIMIT,
     last_run_id: last_run_id === null ? null : Number(last_run_id),
     no_report_run_id: no_report_run_id === null ? null : Number(no_report_run_id),
   }
@@ -268,6 +271,11 @@ export function createSupabaseTicketStore(db: Db = createAdminClient()): TicketS
         const pr = (row.params as Record<string, unknown> | null)?.pr
         return typeof pr === "number" ? [pr] : []
       })
+    },
+    async recordBlock(b) {
+      // https://supabase.com/docs/reference/javascript/insert ; unique (ticket_run_id, head_sha, reason): a repeat is not an error.
+      const { error } = await db.from("ticket_blocks").insert(b)
+      if (error && error.code !== UNIQUE_VIOLATION) fail("ticket_blocks insert", error)
     },
     async addActivity(a) {
       const { error } = await db.from("activity").insert(a)

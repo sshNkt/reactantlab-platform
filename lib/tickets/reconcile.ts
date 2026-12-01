@@ -9,6 +9,7 @@ import { recordBranchPush } from "./push"
 import { loadLoop, type Loop } from "./loop"
 import { ensureMemorySafe } from "@/lib/memory/ensure"
 import { ensureStandupsSafe } from "./standups"
+import { recordBlockSafe } from "./record-block"
 import { handleMergedPull } from "./merge"
 import { withFreshPull } from "./observed"
 import { WORKING_STATUSES, type TicketRun } from "./types"
@@ -92,6 +93,13 @@ export async function reconcile(deps: TicketDeps, userId: string, options: Recon
     // RL-09: the review record of a result that has none (lost hook, redelivery). Idempotent; an error does not stop the reconcile.
     await step("reviews", async () => {
       for (const ticket of await deps.store.listTicketRuns(run.id)) await deps.reviews?.ensureForTicket(ticket)
+    })
+    // RL-30: the fact of a block of the current result that was not written (the write after the grade failed). Idempotent; never throws.
+    await step("blocks", async () => {
+      for (const ticket of await deps.store.listTicketRuns(run.id)) {
+        const result = ticket.tests_result
+        if (result?.block_reason && ticket.head_sha === result.head_sha && ticket.pr_number === (result.pr_number ?? null)) await recordBlockSafe(deps.store, ticket, run.user_id, result)
+      }
     })
     // A ticket that a merge (or the settle above) opened: its standup. Idempotent, never throws.
     await ensureStandupsSafe(deps, run.id)

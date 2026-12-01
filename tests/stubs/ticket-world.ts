@@ -4,11 +4,11 @@ import { zipSync, strToU8 } from "fflate"
 import { vi } from "vitest"
 import { isRunCounted } from "@/lib/tickets/counted"
 import type { TicketDeps } from "@/lib/tickets/deps"
-import type { GradeGithub, GradeRunInfo, PullInfo } from "@/lib/tickets/github"
+import type { GradeGithub, GradeRunInfo, PullFile, PullInfo } from "@/lib/tickets/github"
 import { handleTicketEvent } from "@/lib/tickets/handle-event"
 import { ensureTicketRuns } from "@/lib/tickets/start"
 import type { TicketStore } from "@/lib/tickets/store"
-import { WORKING_STATUSES, type LinkPrInput, type LinkPrOutcome, type UnlinkOutcome, type NewActivity, type SprintRunCtx, type SprintTicket, type TicketRun } from "@/lib/tickets/types"
+import { WORKING_STATUSES, type LinkPrInput, type LinkPrOutcome, type UnlinkOutcome, type NewActivity, type NewTicketBlock, type SprintRunCtx, type SprintTicket, type TicketRun } from "@/lib/tickets/types"
 
 /**
  * `updatedAt` of a stub PR that the test did not set: the stub GitHub keeps `updated_at` like GitHub does, it moves one second forward
@@ -23,10 +23,11 @@ export const REPO = "org/slotly-octo"
 export const HEAD = "77e6186a1b2c3d4e5f60718293a4b5c6d7e8f901"
 
 /** In-memory model of the ticket tables. Each method body is synchronous, so it is atomic like one SQL statement. */
-export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[]; now?: () => Date } = {}) {
+export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[]; now?: () => Date; scope?: Record<string, string[] | null>; outsideLimit?: Record<string, number> } = {}) {
   const sprintRuns = new Map<string, SprintRunCtx>()
   const ticketRuns = new Map<string, TicketRun>()
   const activity: (NewActivity & { id: number })[] = []
+  const blocks: NewTicketBlock[] = []
   const reconciledAt = new Map<string, number>()
   const sprintTickets: Record<string, SprintTicket[]> = {
     s1: [101, 102, 103].map((n, i) => ({ id: `t${n}`, code: `SLOT-${n}`, position: i + 1 })),
@@ -51,7 +52,12 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[]; now?: 
   const revisionOf = (id: string) => revisions.get(id) ?? 0
 
   /** `tickets.type` and `tickets.branch_name`: SLOT-202 is the code_review ticket with Kai's branch, all others follow the template. */
-  const contentOf = (code: string) => (code === "SLOT-202" ? { type: "code_review", branch_name: "kai/cancel-booking" } : { type: "feature", branch_name: `${code.toLowerCase()}-work` })
+  const contentOf = (code: string) => ({
+    ...(code === "SLOT-202" ? { type: "code_review", branch_name: "kai/cancel-booking" } : { type: "feature", branch_name: `${code.toLowerCase()}-work` }),
+    // RL-30: no masks unless the test gives them (no "outside the ticket" check); the default limit of the database.
+    scope_paths: opts.scope?.[code] ?? null,
+    outside_limit: opts.outsideLimit?.[code] ?? 3,
+  })
   const codeOf = (ticketId: string) => Object.values(sprintTickets).flat().find((t) => t.id === ticketId)!
   const sorted = (runId: string) => [...ticketRuns.values()].filter((t) => t.sprint_run_id === runId).sort((a, b) => a.position - b.position)
   const active = (list: SprintRunCtx[]) => list.filter((r) => r.completed_at === null).sort((a, b) => a.sprint_position - b.sprint_position)[0] ?? null
@@ -292,6 +298,10 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[]; now?: 
         .filter((t) => t.merged_head_sha !== null && t.merged_pr_number !== null)
         .map((t) => ({ ticket_run_id: t.id, pr: t.merged_pr_number as number, head_sha: t.merged_head_sha as string })),
     addActivity: async (a) => activityRow(a),
+    recordBlock: async (b) => {
+      // unique (ticket_run_id, head_sha, reason)
+      if (!blocks.some((x) => x.ticket_run_id === b.ticket_run_id && x.head_sha === b.head_sha && x.reason === b.reason)) blocks.push(b)
+    },
   }
   // The BEFORE UPDATE trigger of the database: every call that changed a ticket run moves its revision. The body of each store method is
   // synchronous, so the rows are compared right after the call starts, before anything else can run.
@@ -307,18 +317,21 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[]; now?: 
       return result
     }
   }
-  return { store, sprintRuns, ticketRuns, activity, revisionOf, byCode: (code: string, runId = "sr1") => sorted(runId).find((t) => t.code === code)! }
+  return { store, sprintRuns, ticketRuns, activity, blocks, revisionOf, byCode: (code: string, runId = "sr1") => sorted(runId).find((t) => t.code === code)! }
 }
 
 export type FakeGithubOptions = {
   /** Changed files per PR number. */
   files?: Record<number, string[]>
+  /** RL-30: files with their status and diff per PR number (when given, they replace `files` of that PR). */
+  pullFiles?: Record<number, PullFile[]>
 }
 
 /** GitHub stub: nothing leaves the process. Fill `pulls`, `runs`, `artifacts` per test. */
 export function fakeGradeGithub(opts: FakeGithubOptions = {}) {
   const pulls = new Map<number, PullInfo>()
   const files = new Map<number, string[]>(Object.entries(opts.files ?? {}).map(([k, v]) => [Number(k), v]))
+  const pullFiles = new Map<number, PullFile[]>(Object.entries(opts.pullFiles ?? {}).map(([k, v]) => [Number(k), v]))
   const runs = new Map<string, GradeRunInfo[]>() // by head sha
   const artifacts = new Map<number, Uint8Array | null | Error>() // by run id
   const branches = new Map<string, number>() // branch name -> commits ahead of main
@@ -359,7 +372,12 @@ export function fakeGradeGithub(opts: FakeGithubOptions = {}) {
       const p = pulls.get(n)
       return p ? stamped(p) : null
     }),
-    listPullFilePaths: vi.fn(async (_repo, n) => ({ paths: files.get(n) ?? ["src/app.ts"], truncated: false })),
+    listPullFilePaths: vi.fn(async (_repo, n) => {
+      const detailed = pullFiles.get(n)
+      if (detailed) return { paths: detailed.flatMap((f) => (f.previousPath ? [f.path, f.previousPath] : [f.path])), files: detailed, truncated: false }
+      const paths = files.get(n) ?? ["src/app.ts"]
+      return { paths, files: paths.map((path): PullFile => ({ path, previousPath: null, status: "modified", changes: 1, patch: null })), truncated: false }
+    }),
     listGradeRuns: vi.fn(async (_repo, sha) => runs.get(sha) ?? []),
     downloadGradeArtifact: vi.fn(async (_repo, runId) => {
       const a = artifacts.get(runId)
@@ -367,13 +385,13 @@ export function fakeGradeGithub(opts: FakeGithubOptions = {}) {
       return a ?? null
     }),
   }
-  return { gh, pulls, files, runs, artifacts, fail, branches, branchShas, rate }
+  return { gh, pulls, files, pullFiles, runs, artifacts, fail, branches, branchShas, rate }
 }
 
-export function world(opts: { runs?: Partial<SprintRunCtx>[]; files?: Record<number, string[]>; clock?: { now: number } } = {}) {
+export function world(opts: { runs?: Partial<SprintRunCtx>[]; files?: Record<number, string[]>; pullFiles?: Record<number, PullFile[]>; scope?: Record<string, string[] | null>; outsideLimit?: Record<string, number>; clock?: { now: number } } = {}) {
   const clock = opts.clock ?? { now: Date.parse("2027-01-11T14:00:00Z") }
-  const mem = memoryTicketStore({ runs: opts.runs, now: () => new Date(clock.now) })
-  const g = fakeGradeGithub({ files: opts.files })
+  const mem = memoryTicketStore({ runs: opts.runs, now: () => new Date(clock.now), scope: opts.scope, outsideLimit: opts.outsideLimit })
+  const g = fakeGradeGithub({ files: opts.files, pullFiles: opts.pullFiles })
   const deps: TicketDeps = { store: mem.store, gh: g.gh, now: () => new Date(clock.now) }
   return { ...mem, ...g, deps, clock, start: () => ensureTicketRuns(deps, "sr1") }
 }

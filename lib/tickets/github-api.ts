@@ -1,6 +1,6 @@
 import type { InstallationClient } from "@/lib/github/server"
 import { toRateLimit } from "./errors"
-import { GRADED_EVENT, type GradeGithub, type GradeRunInfo, type PullInfo } from "./github"
+import { GRADED_EVENT, type GradeGithub, type GradeRunInfo, type PullFile, type PullInfo } from "./github"
 
 /** All this module needs from the installation client. */
 type Client = Pick<InstallationClient, "request">
@@ -163,7 +163,9 @@ export function createGradeGithub(getClient: () => Promise<InstallationClient>, 
     async listPullFilePaths(repo, number) {
       const gh = await getGh()
       const paths: string[] = []
+      const found: PullFile[] = []
       for (let page = 1; paths.length < FILES_LIMIT; page++) {
+        // https://docs.github.com/en/rest/pulls/pulls#list-pull-requests-files (filename, status, previous_filename, changes, patch)
         const { data } = await gh.request("GET /repos/{owner}/{repo}/pulls/{pull_number}/files", {
           owner: repo.owner,
           repo: repo.name,
@@ -171,15 +173,16 @@ export function createGradeGithub(getClient: () => Promise<InstallationClient>, 
           per_page: FILES_PER_PAGE,
           page,
         })
-        const files = data as unknown as { filename: string; previous_filename?: string }[]
+        const files = data as unknown as { filename: string; previous_filename?: string; status?: string; changes?: number; patch?: string }[]
         for (const f of files) {
           paths.push(f.filename)
           // A rename out of tests/ or .github/ changes those files too.
           if (f.previous_filename) paths.push(f.previous_filename)
+          found.push({ path: f.filename, previousPath: f.previous_filename ?? null, status: f.status ?? "modified", changes: f.changes ?? 0, patch: typeof f.patch === "string" ? f.patch : null })
         }
-        if (files.length < FILES_PER_PAGE) return { paths, truncated: false }
+        if (files.length < FILES_PER_PAGE) return { paths, files: found, truncated: false }
       }
-      return { paths, truncated: true }
+      return { paths, files: found, truncated: true }
     },
 
     async listGradeRuns(repo, headSha) {

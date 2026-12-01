@@ -1,6 +1,7 @@
 import type { ReviewDetail, RubricKey as UiRubricKey, RubricLevel } from "@/lib/dashboard/types"
 import type { CurrentReview } from "./read"
 import { isLevel, isRubricKey, RUBRIC_KEYS, type Level, type RubricKey } from "./rubrics"
+import { isGradeBlockReason, type GradeBlockReason } from "@/lib/tickets/types"
 
 // Pure: what the ticket screen shows of Ana's review. No I/O; the data comes from lib/reviews/read.ts.
 
@@ -46,8 +47,8 @@ export type ReviewCardState =
   | { kind: "pending" }
   /** The worker gave up (close_reason gave_up). */
   | { kind: "gave-up" }
-  /** Hard block: tests or CI changed. */
-  | { kind: "blocked"; at: string }
+  /** Hard block (RL-30: a secret, tests or CI changed, files outside the ticket); the text comes from the report of the same head. */
+  | { kind: "blocked"; at: string; reason: GradeBlockReason }
   /** Approved by the tests: with Ana's analysis, with a note, or the header alone (error, stub, an analysis that cannot be read). */
   | { kind: "approved"; at: string; detail: ReviewDetail | null; note: ApprovedNote | null }
 
@@ -59,7 +60,7 @@ export function cardStateOf(review: CurrentReview | null): ReviewCardState {
   if (review.closeReason === "gave_up") return { kind: "gave-up" }
   if (review.closeReason !== null) return { kind: "none" }
   if (review.verdict === "changes_requested") {
-    return review.status === "done" && review.blockReason === "tests_or_ci_modified" ? { kind: "blocked", at: review.updatedAt } : { kind: "none" }
+    return review.status === "done" && isGradeBlockReason(review.blockReason) ? { kind: "blocked", at: review.updatedAt, reason: review.blockReason } : { kind: "none" }
   }
   if (review.status === "pending") return { kind: "pending" }
   const detail = review.analysis ? toReviewDetail(review.analysis.rubricScores) : null

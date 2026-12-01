@@ -20,7 +20,7 @@ export function memoryWorld(opts: { history?: (userId: string) => MemoryHistory 
   const store: MemoryStore & { upserts: DesiredNote[] } = {
     upserts: [],
     async loadHistory(userId) {
-      return opts.history?.(userId) ?? { tickets: [], block: null }
+      return opts.history?.(userId) ?? { tickets: [], blocks: [] }
     },
     async listAll(userId) {
       return notes.filter((n) => owners.get(n.id) === userId).map((n) => ({ ...n }))

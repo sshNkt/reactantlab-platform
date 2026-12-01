@@ -2,6 +2,7 @@ import type {
   ApplyTestRunInput,
   ApplyTestRunOutcome,
   NewActivity,
+  NewTicketBlock,
   SprintRunCtx,
   SprintTicket,
   TicketRun,
@@ -70,6 +71,11 @@ export type TicketStore = {
    * and never replaces a result of the same PR and head that is not a no_report (decided under the lock in the database).
    */
   applyTestRun(ticketRunId: string, input: ApplyTestRunInput): Promise<ApplyTestRunOutcome>
+  /**
+   * RL-30: remembers that a PR head was blocked (`ticket_blocks`, insert only). The same (ticket run, head, reason) is written once:
+   * a repeat changes nothing, so the reconcile may call it again.
+   */
+  recordBlock(input: NewTicketBlock): Promise<void>
   /**
    * `ticket_merge`: the PR was merged. Passing report for exactly this PR and head -> ticket done + feed row `merged` + sprint
    * settled, in one transaction; otherwise the merge is remembered (feed row `merged_unpassed`, PR unlinked, ticket in progress).

@@ -66,13 +66,22 @@ export type GradeGithub = {
   /** REST core rate limit of the token (`resources.core`); null if it could not be read. Does not count against the limit. */
   rateLimit(): Promise<{ remaining: number; limit: number } | null>
   getPull(repo: RepoRef, number: number): Promise<PullInfo | null>
-  /** Paths of all changed files of a PR (for renames: both the new and the previous path). */
-  listPullFilePaths(repo: RepoRef, number: number): Promise<{ paths: string[]; truncated: boolean }>
+  /**
+   * Changed files of a PR, one request for every check of the diff (List pull request files,
+   * https://docs.github.com/en/rest/pulls/pulls#list-pull-requests-files): `paths` = every path (for renames both the new and the previous one),
+   * `files` = the files with `status`, `previous_filename`, `changes` and `patch` (RL-30: secrets in added lines, files outside the ticket).
+   * `truncated`: the PR has more files than the platform reads (the list is not complete).
+   */
+  listPullFilePaths(repo: RepoRef, number: number): Promise<PullFiles>
   /** Newest-first completed runs of grade.yml for a commit. */
   listGradeRuns(repo: RepoRef, headSha: string): Promise<GradeRunInfo[]>
   /** Zip bytes of the `grade-report` artifact of a run; null if there is none, it expired, or it is above the size cap. */
   downloadGradeArtifact(repo: RepoRef, runId: number, maxBytes: number): Promise<Uint8Array | null>
 }
+
+/** One entry of "List pull request files". `patch` is null for a binary or a too large diff (GitHub omits it). Never log `patch`. */
+export type PullFile = { path: string; previousPath: string | null; status: string; changes: number; patch: string | null }
+export type PullFiles = { paths: string[]; files: PullFile[]; truncated: boolean }
 
 export function splitRepoName(full: string | null | undefined): RepoRef | null {
   const [owner, name, ...rest] = (full ?? "").split("/")

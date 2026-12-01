@@ -1,5 +1,7 @@
 import { ensureMemorySafe } from "@/lib/memory/ensure"
 import { deriveStatus } from "@/lib/grading/derive-status"
+import { decideBlock, type BlockDecision } from "./blocks"
+import { recordBlockSafe } from "./record-block"
 import { DEFAULT_BRANCH, GRADED_EVENT } from "./github"
 import { isoNow, type TicketDeps } from "./deps"
 import { logError } from "./errors"
@@ -8,13 +10,11 @@ import { isOwnPull } from "./link"
 import { MAX_REREADS } from "./observed"
 import { prUrl, type Loop } from "./loop"
 import { MAX_REPORT_BYTES, readReportFromZip, type ParsedReport } from "./report"
-import type { GradeRunInfo, PullInfo } from "./github"
+import type { GradeRunInfo, PullFiles, PullInfo } from "./github"
 import { WORKING_STATUSES, type ActivityKind, type CriterionResult, type TestsResult, type TicketRun, type UnpassedMerge } from "./types"
 
 export const GRADE_WORKFLOW_PATH = ".github/workflows/grade.yml"
-export const BLOCKED_PREFIXES = [".github/", "tests/"] as const
-/** Dependency files in the root: changing them can change what the tests run against (docs/contracts/grade-report.md). */
-export const BLOCKED_FILES = ["package.json", "package-lock.json"] as const
+export { BLOCKED_FILES, BLOCKED_PREFIXES } from "./blocks"
 
 /** Log codes (one line, with the run id/attempt only) for a run that is not counted. */
 export const GRADE_RUN_PR_MISMATCH = "grade_run_pr_mismatch"
@@ -114,7 +114,15 @@ const soleTicketAtHead = (tickets: TicketRun[], headSha: string): TicketRun | nu
 const reportIsForPr = (report: ParsedReport, prNumber: number, headSha: string) =>
   report.pull_request.number === prNumber && report.pull_request.base_ref === DEFAULT_BRANCH && report.pull_request.head_sha === headSha && report.head_sha === headSha
 
-const isBlockedPath = (p: string) => BLOCKED_PREFIXES.some((prefix) => p.startsWith(prefix)) || (BLOCKED_FILES as readonly string[]).includes(p)
+/** Log code: some files of the PR could not be read by content (too large or binary). One line, no paths, no content. */
+export const SECRET_SCAN_SKIPPED = "secret_scan_skipped"
+
+/** The block of a PR from its files (RL-30). Same for the webhook, the reconcile and the late pass. Logs only the count of skipped files. */
+function blockOf(ticket: TicketRun, listing: PullFiles, run: GradeRun): BlockDecision | null {
+  const { block, scanSkipped } = decideBlock(listing, ticket.scope_paths, ticket.outside_limit)
+  if (scanSkipped > 0) console.info(`[tickets] ${SECRET_SCAN_SKIPPED} run ${run.id}/${run.attempt}`)
+  return block
+}
 
 /**
  * `passed`/`total` count only the criteria of the ticket's own suite (`suite === ticketCode`): the report of a run also holds
@@ -131,10 +139,11 @@ function summarize(report: ParsedReport | null, ticketCode: string): { passed: n
   }
 }
 
-type Verdict = Pick<TestsResult, "status" | "error_kind" | "block_reason"> & { report: ParsedReport | null }
+type Verdict = Pick<TestsResult, "status" | "error_kind" | "block_reason" | "block_detail"> & { report: ParsedReport | null }
 
-function judge(ticket: TicketRun, run: GradeRun, report: ParsedReport | null, blocked: boolean): Verdict {
-  if (blocked) return { status: "error", error_kind: null, block_reason: "tests_or_ci_modified", report: null }
+function judge(ticket: TicketRun, run: GradeRun, report: ParsedReport | null, block: BlockDecision | null): Verdict {
+  // A block is more important than red tests; the report is not used.
+  if (block) return { status: "error", error_kind: null, block_reason: block.reason, ...(block.detail ? { block_detail: block.detail } : {}), report: null }
   if (!report) return { status: "error", error_kind: "no_report", block_reason: null, report: null }
   // A report for another ticket (or none) does not grade this ticket, whatever it says (also its `error`):
   // the branch was not named <prefix>-NNN-….
@@ -150,6 +159,7 @@ function toResult(deps: TicketDeps, ticket: TicketRun, pr: number, run: GradeRun
     status: verdict.status,
     error_kind: verdict.error_kind,
     block_reason: verdict.block_reason,
+    ...(verdict.block_detail ? { block_detail: verdict.block_detail } : {}),
     passed: counts.passed,
     total: counts.total,
     head_sha: run.headSha,
@@ -161,7 +171,7 @@ function toResult(deps: TicketDeps, ticket: TicketRun, pr: number, run: GradeRun
 }
 
 function activityFor(result: TestsResult): { kind: ActivityKind; params: Record<string, string | number> } {
-  if (result.block_reason) return { kind: "tests_blocked", params: { ticket: result.ticket } }
+  if (result.block_reason) return { kind: "tests_blocked", params: { ticket: result.ticket, reason: result.block_reason } }
   if (result.status === "error") {
     const kind = result.error_kind === "build_failed" ? "tests_build_failed" : "tests_no_report"
     return { kind, params: { ticket: result.ticket } }
@@ -239,11 +249,11 @@ export async function processGradeRun(deps: TicketDeps, loop: Loop, initial: Tic
     ticket = { ...ticket, head_sha: run.headSha }
   }
 
-  const files = await deps.gh.listPullFilePaths(loop.repo, prNumber)
-  const blocked = files.truncated || files.paths.some(isBlockedPath)
+  const listing = await deps.gh.listPullFilePaths(loop.repo, prNumber)
+  const block = blockOf(ticket, listing, run)
   // Only a stored blocked result got here (the check above): if the PR is not blocked now, a run without a report still must not replace it.
-  if (!report && !blocked && had && had.pr_number === prNumber && had.head_sha === run.headSha && had.error_kind !== "no_report") return "ignored"
-  const verdict = judge(ticket, run, report, blocked)
+  if (!report && !block && had && had.pr_number === prNumber && had.head_sha === run.headSha && had.error_kind !== "no_report") return "ignored"
+  const verdict = judge(ticket, run, report, block)
   const counts = summarize(verdict.report, ticket.code)
 
   const result = toResult(deps, ticket, prNumber, run, verdict, counts)
@@ -260,8 +270,12 @@ export async function processGradeRun(deps: TicketDeps, loop: Loop, initial: Tic
   } catch (error) {
     logError("review hook failed", error)
   }
-  // RL-11: a blocked run (tests or CI changed) is a note of Ana. Recomputed from the review record; never throws.
-  if (result.block_reason) await ensureMemorySafe(deps.memory, { userId: loop.run.user_id, sprintRunId: loop.run.id })
+  // RL-30: the fact of the block is kept apart from the review record (a new grade run overwrites that one). RL-11: a blocked run is a note
+  // of Ana, recomputed from these facts. Neither throws.
+  if (result.block_reason) {
+    await recordBlockSafe(deps.store, ticket, loop.run.user_id, result)
+    await ensureMemorySafe(deps.memory, { userId: loop.run.user_id, sprintRunId: loop.run.id })
+  }
 
   const { kind, params } = activityFor(result)
   await deps.store.addActivity({
@@ -288,7 +302,7 @@ export async function processGradeRun(deps: TicketDeps, loop: Loop, initial: Tic
  * A finished grade run for the head of a PR that was merged without passing tests (UnpassedMerge). Only a pass closes the
  * ticket; anything else is left as it is. Counted only if: the ticket is still in work; the run is exactly the remembered head;
  * GitHub says that PR is merged, from this repository, with that head (the "PR is open" rule of processGradeRun is replaced by
- * "PR is merged"); the files of that same PR are clean (no .github/, tests/, package.json, package-lock.json); the report is
+ * "PR is merged"); the files of that same PR are clean (no secret, no .github/, tests/, package.json, package-lock.json, not too many files outside the ticket); the report is
  * valid for this run and ticket and its derived status is passed. Then one database call (`ticket_apply_merged_run`) counts the run
  * (attempts + 1, feed line) and closes the ticket (done, next ticket, day, "merged") in a single transaction.
  */
@@ -322,9 +336,8 @@ export async function processMergedGradeRun(deps: TicketDeps, loop: Loop, merged
     logRun(GRADE_RUN_UNTRUSTED, run)
     return "not_this_pr"
   }
-  const files = await deps.gh.listPullFilePaths(loop.repo, merged.pr)
-  const blocked = files.truncated || files.paths.some(isBlockedPath)
-  const verdict = judge(ticket, run, report, blocked)
+  const listing = await deps.gh.listPullFilePaths(loop.repo, merged.pr)
+  const verdict = judge(ticket, run, report, blockOf(ticket, listing, run))
   if (verdict.status !== "passed" || verdict.block_reason) return "ignored"
 
   const result = toResult(deps, ticket, merged.pr, run, verdict, summarize(verdict.report, ticket.code))
