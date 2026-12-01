@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { reconcile } from "@/lib/tickets/reconcile"
 import { ensureTicketRuns } from "@/lib/tickets/start"
 import { HEAD, openPull, pullPayload, world, ev } from "./stubs/ticket-world"
@@ -232,7 +232,10 @@ describe("a PR that is linked already", () => {
       const row = w.ticketRuns.get(t201(w).id)!
       row.status = "done"
       rename(w, { title: "SLOT-103 retry" })
+      // The stub store also refuses to unlink a done ticket; the spy proves the check in link.ts stops it before the store is asked.
+      const unlink = vi.spyOn(w.deps.store, "unlinkPr")
       await run(w)
+      expect(unlink).not.toHaveBeenCalled()
       expect(t201(w)).toMatchObject({ pr_number: 8, status: "done" })
     })
   }
