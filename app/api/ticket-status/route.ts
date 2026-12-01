@@ -7,10 +7,11 @@ import { createTicketStatusStore } from "@/lib/dashboard/ticket-status-store"
 // With cacheComponents a GET handler is dynamic once it reads the request (cookies), so no `dynamic` segment option.
 // https://nextjs.org/docs/app/getting-started/route-handlers
 export async function GET(request: Request): Promise<Response> {
+  // Request time first: the store reads env (SUPABASE_SECRET_KEY), which must not happen during prerender at build.
+  await connection()
   return handleTicketStatus(request, {
     getUserId: async () => {
-      // Request time before anything reads the clock (supabase-js checks token expiry with Date.now()).
-      await connection()
+      // connection() was awaited above, before anything reads the clock (supabase-js checks token expiry with Date.now()).
       const supabase = await createClient()
       const {
         data: { user },
