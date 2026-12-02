@@ -4,6 +4,8 @@
       "/Users/admin/Documents/Obsidian_Work/Проекты/ReactantLab"
     ],
     "deny": [
+       "Bash(*.secrets*)",
+      "Edit(/.git/config)",
       "Read(//Users/admin/.secrets/**)",
       "Read(//**/*.pem)",
       "Edit(/.githooks/**)",
