@@ -3,7 +3,7 @@ import { Octokit } from "@octokit/rest";
 import { requireEnv } from "./env.ts";
 import { readPrivateKey } from "./private-key.ts";
 
-/** Server-only. The private key comes from GITHUB_APP_PRIVATE_KEY (PEM), locally also from GITHUB_APP_PRIVATE_KEY_PATH. */
+/** Server-only. The private key comes from GITHUB_APP_PRIVATE_KEY (PEM), locally also from a file outside the project at GITHUB_APP_PRIVATE_KEY_PATH. */
 export function createGitHubApp(): App {
   const privateKey = readPrivateKey();
   return new App({

@@ -14,6 +14,7 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // Slotly code that Kai commits into a student's repository (RL-14): not code of the platform.
     "content/slotly/**",
+    ".ui-check/**",
   ]),
   // Generated React Bits components, kept verbatim: they write a ref during render.
   {
