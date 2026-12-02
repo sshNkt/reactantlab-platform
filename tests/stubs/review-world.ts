@@ -50,7 +50,7 @@ export function memoryReviewStore(clock: { now: number } = { now: Date.parse("20
         const row: ReviewRow = {
           id: `r${++seq}`, user_id: i.userId, ticket_run_id: i.ticketRunId, head_sha: i.headSha, grade_run_id: i.gradeRunId, grade_run_attempt: i.gradeRunAttempt,
           status: i.status, ai_outcome: null, diff_hash: null, reused_from: null, comment: null, rubric_scores: {}, verdict: i.verdict, block_reason: i.blockReason,
-          github_review_id: null, close_reason: closeOf(i), ai_call_id: null, attempts: 0, lease_until: null, lease_token: null, updated_at: iso(),
+          github_review_id: null, close_reason: closeOf(i), ai_call_id: null, attempts: 0, lease_until: null, lease_token: null, updated_at: iso(), created_at: iso(),
         }
         rows.set(row.id, row)
         return copy(row)

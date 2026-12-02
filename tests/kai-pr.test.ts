@@ -348,7 +348,11 @@ describe("push of Kai's branch", () => {
     const { w, deps } = await withPr()
     w.branches.set(BRANCH, 1)
     w.branchShas.set(BRANCH, "e2".repeat(20))
+    const headsBefore = { ...w.byCode("SLOT-202").branch_heads }
     await ev({ deps }, "push", null, push(ours, "d1".repeat(20)))
+    // The record of the branch is exactly what it was: neither the sha of the payload nor the sha GitHub says now is written.
+    expect(w.byCode("SLOT-202").branch_heads).toEqual(headsBefore)
+    expect(w.byCode("SLOT-202").branch_heads[BRANCH]).not.toBe("d1".repeat(20))
     expect(w.byCode("SLOT-202").branch_heads[BRANCH]).not.toBe("e2".repeat(20))
     expect(w.byCode("SLOT-202").pushed_at).toBeNull()
     w.clock.now += 61_000

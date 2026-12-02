@@ -320,7 +320,8 @@ describe("reviews of Ana", () => {
     await drainPendingReviews(f.deps)
     expect(p.state.extended).toEqual([200])
     const attempts = [a, b].map((id) => m.rows.get(id)!.attempts).sort()
-    expect(attempts).toEqual([0, 1]) // the second one was not touched
+    // RL-25: the limit does not use up an attempt: the one that hit it gets its claim back, the other was not touched.
+    expect(attempts).toEqual([0, 0])
   })
 })
 

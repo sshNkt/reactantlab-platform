@@ -100,22 +100,33 @@ export function toRateLimit(e: unknown, nowMs: number = Date.now()): GithubRateL
   return new GithubRateLimitError(status, wait)
 }
 
-export function errorCode(e: unknown): { code: ErrorCode; status?: number } {
+/** A Node system error code (`ECONNRESET`, `ETIMEDOUT`): only this shape, at most 32 characters; anything else is never printed. */
+const NODE_CODE = /^E[A-Z0-9_]+$/
+const NODE_CODE_MAX = 32
+const nodeCodeOf = (e: unknown): string | null => {
+  if (typeof e !== "object" || e === null || !("code" in e)) return null
+  const code = (e as { code: unknown }).code
+  return typeof code === "string" && code.length <= NODE_CODE_MAX && NODE_CODE.test(code) ? code : null
+}
+
+export function errorCode(e: unknown): { code: ErrorCode; status?: number; nodeCode?: string } {
   if (e instanceof GithubRateLimitError) return { code: "github_rate_limited", status: e.status }
   if (e instanceof ReportInvalidError) return { code: "report_invalid" }
   if (e instanceof DbError) return { code: "db_error" }
   const status = statusOf(e)
   if (status !== undefined) return { code: "github_http", status }
-  return { code: "unknown" }
+  const nodeCode = nodeCodeOf(e)
+  return nodeCode === null ? { code: "unknown" } : { code: "unknown", nodeCode }
 }
 
 /** `<code> status=<n>` (status only when there is one), and ` retry_after=<seconds>` for a rate limit that says how long (a number, not a secret). */
 export function codeText(e: unknown): string {
-  const { code, status } = errorCode(e)
+  const { code, status, nodeCode } = errorCode(e)
   const wait = e instanceof GithubRateLimitError && e.retryAfterSeconds !== null ? ` retry_after=${e.retryAfterSeconds}` : ""
   // A database error: the fixed label of the place and, when there is one, the database code (never the message).
   const db = e instanceof DbError ? ` at=${e.what}${e.code === null ? "" : ` code=${e.code}`}` : ""
-  return `${code}${status === undefined ? "" : ` status=${status}`}${wait}${db}`
+  const sys = nodeCode === undefined ? "" : ` errno=${nodeCode}`
+  return `${code}${status === undefined ? "" : ` status=${status}`}${sys}${wait}${db}`
 }
 
 /** `[<prefix>] <where> <code> status=<n>`. `where` is a fixed label of the call site, never data from an error. */

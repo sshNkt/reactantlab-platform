@@ -22,9 +22,13 @@ export function assertP1Repo(name: string | undefined): string {
 
 /** For scripts: validate the CLI argument before any network call; print a clear message and exit 1. */
 export function requireP1RepoArg(arg: string | undefined): string {
-  if (arg && (arg === P1_TEMPLATE_REPO || P1_REPO_PATTERN.test(arg))) return arg;
-  console.error(`Repository name must be ${P1_TEMPLATE_REPO} or p1-check-<yyyymmdd>[-noworkflows]`);
-  process.exit(1);
+  try {
+    return assertP1Repo(arg);
+  } catch {
+    // A fixed text: neither the argument nor the message of the error is printed.
+    console.error(`Repository name must be ${P1_TEMPLATE_REPO} or p1-check-<yyyymmdd>[-noworkflows]`);
+    process.exit(1);
+  }
 }
 
 /** https://docs.github.com/en/rest/repos/repos#get-a-repository */

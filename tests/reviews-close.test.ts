@@ -121,7 +121,7 @@ describe("close_reason", () => {
 
   it("is validated when read (an unknown value is a database error)", async () => {
     const { toRow } = await import("@/lib/reviews/row")
-    const base = { id: "i", user_id: "u", ticket_run_id: "t", head_sha: HEAD, status: "done", verdict: "approve", updated_at: "x", attempts: 1, rubric_scores: {} }
+    const base = { id: "i", user_id: "u", ticket_run_id: "t", head_sha: HEAD, status: "done", verdict: "approve", updated_at: "x", created_at: "x", attempts: 1, rubric_scores: {} }
     expect(toRow({ ...base, close_reason: "stale" }, "x").close_reason).toBe("stale")
     expect(toRow(base, "x").close_reason).toBeNull()
     expect(() => toRow({ ...base, close_reason: "boom" }, "x")).toThrow()

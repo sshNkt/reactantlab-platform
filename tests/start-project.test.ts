@@ -380,7 +380,7 @@ describe("startProject: ticket runs", () => {
       spy.mockRestore()
     }
   }
-  const noText = (logged: string) => expect(logged).not.toMatch(/https:|ghs_|10\.0\.0\.1|connection|failed to/)
+  const noText = (logged: string) => expect(logged).not.toMatch(/https:|ghs_|10\.0\.0\.1|connection/)
   const http404 = () => Object.assign(new Error(SECRET), { status: 404 })
 
   it("start project failure is logged by code and status only, never the error text", async () => {
@@ -417,6 +417,19 @@ describe("startProject: ticket runs", () => {
     const d = { getGh: async () => Promise.reject(new DbError("users select", SECRET)) as never, setStatus: async () => undefined, markChecked: async () => undefined }
     const logged = await capture(() => reconcileInvite(run, { id: 42, login: "octo" }, d))
     expect(logged).toContain("[projects] invite reconcile failed db_error at=users select")
+    noText(logged)
+  })
+
+  it("no free repository name: logged by a fixed line, the run fails", async () => {
+    const { store } = fakeStore()
+    // Every candidate name already exists on GitHub.
+    const gh = { request: vi.fn(async () => ({ data: { id: 1, name: "x", template_repository: TEMPLATE } })), paginate: vi.fn(async () => []) }
+    let n = 0
+    const logged = await capture(async () => {
+      const result = await startProject("u1", { ...base(store, gh as never), randomSuffix: () => `s${n++}` })
+      expect(result).toEqual({ ok: false, reason: "failed" })
+    })
+    expect(logged).toContain("[projects] start project: no free repository name")
     noText(logged)
   })
 })

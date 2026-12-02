@@ -40,7 +40,7 @@
 - motion для анимаций, lucide для иконок, шрифты Geist и Geist Mono через `next/font`.
 - React Bits — только на лендинге, не больше трёх компонентов на странице (сейчас: FaultyTerminal, MagicBento).
 - Supabase: Postgres, вход через GitHub. Таблицы `waitlist` нет — лист ожидания отменён; модель данных — в «План MVP.md».
-- PostHog для аналитики.
+- PostHog для аналитики — запланировано (RL-18).
 - Дашборд: GitHub App (`@octokit/app`, `@octokit/rest`), вебхуки с проверкой подписи HMAC SHA-256 на `node:crypto` (`lib/github/webhook.ts`; `@octokit/webhooks-methods` — только для подписи тестовых доставок в `scripts/`), ИИ — `@anthropic-ai/sdk`. Чат Kai — свой компонент (`components/dashboard/ticket/kai-chat.tsx`); assistant-ui не используется.
 
 ## Правила
@@ -99,5 +99,7 @@
 «Передачу», статусы задач и реестр в Obsidian ведёт оркестратор по отчётам субагентов; субагенты в Obsidian не пишут. Коммит в ветку задачи делает оркестратор после зелёного test-runner и APPROVE reviewer — до auditor, чтобы аудит шёл по закоммиченному diff; PR — после аудита (если он нужен).
 
 Обязательно через reviewer, даже для мелких правок: всё, что касается Supabase, входа, ключей и переменных окружения, GitHub App, вебхуков и прав.
+
+Перед словом владельцу «можно сливать» и перед тем как считать PR готовым оркестратор проверяет `gh pr checks <n>`: `ci` (code, migrations) и `secrets` на последнем коммите PR зелёные. Прогонов нет (GitHub задерживает события) — ждать, при необходимости запустить `ci` вручную (`gh workflow run ci --ref <ветка>`). PR без зелёного ci владельцу не присылать.
 
 Модели заданы в файлах агентов. Модель из файла агента важнее переменной `CLAUDE_CODE_SUBAGENT_MODEL`; перебить её может только `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` — её не задавать.
