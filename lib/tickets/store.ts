@@ -44,10 +44,14 @@ export type TicketStore = {
   /** The branch of the ticket becomes `branch` (the last branch a push with commits came to). */
   setBranch(ticketRunId: string, branch: string): Promise<void>
   /**
-   * `ticket_record_branch_head`: `branch_heads = branch_heads || {branch: sha}` in one statement (concurrent writes of different
-   * branches both stay), only if the recorded sha of that branch differs. `sha` null = the branch was deleted: its key is removed. True = something changed.
+   * `ticket_record_branch_head` (RL-25): records what was observed at `observedAt` (the time BEFORE GitHub was read) for the branch, in one
+   * statement under the row lock. Written only if the observation is newer than the recorded one of that branch (equal = stale); the same
+   * sha again moves nothing. `sha` null = the branch was deleted (a tombstone). `observedAt` more than 5 minutes ahead of the database is refused (throws).
+   * `changed`: the record changed; `stale`: an equal or newer observation was there, nothing written.
    */
-  recordBranchHead(ticketRunId: string, branch: string, sha: string | null): Promise<boolean>
+  recordBranchHead(ticketRunId: string, branch: string, sha: string | null, observedAt: Date): Promise<{ changed: boolean; stale: boolean }>
+  /** Reads (no write) whether an observation of `branch` made at `observedAt` would be stale now: the check before a push is recorded. */
+  isBranchObservationStale(ticketRunId: string, branch: string, observedAt: Date): Promise<boolean>
   /** Last push with commits wins (older timestamps do not overwrite newer ones). */
   recordPush(ticketRunId: string, at: string): Promise<void>
   /** open -> in_progress. */

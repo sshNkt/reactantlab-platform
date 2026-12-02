@@ -26,7 +26,13 @@ const json = (status: number, body: Record<string, unknown>) => Response.json(bo
  */
 export async function handleCron(
   request: Request,
-  deps: { secret: string | undefined; sweep: () => Promise<SweepCounts>; defer: (task: () => Promise<void>) => void },
+  deps: {
+    secret: string | undefined
+    sweep: () => Promise<SweepCounts>
+    defer: (task: () => Promise<void>) => void
+    /** RL-25: true while the pause after the GitHub rate limit runs. Read before anything else (no client, no GitHub request); a failed read = false. */
+    isPaused?: () => Promise<boolean>
+  },
 ): Promise<Response> {
   if (!deps.secret) {
     console.error("[cron] CRON_SECRET is not set")
@@ -35,6 +41,10 @@ export async function handleCron(
   if (!secretMatches(bearerOf(request.headers.get("authorization")), deps.secret)) return json(401, { error: "unauthorized" })
   deps.defer(async () => {
     try {
+      if (await deps.isPaused?.()) {
+        console.info("[cron] sweep skipped: GitHub paused after the rate limit")
+        return
+      }
       const c = await deps.sweep()
       console.info(`[cron] sweep checked=${c.checked} reconciled=${c.reconciled} skipped=${c.skipped} failed=${c.failed}`)
     } catch (error) {

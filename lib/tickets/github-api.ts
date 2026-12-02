@@ -47,6 +47,9 @@ export const toPull = (p: PullData): PullInfo => ({
  *  - list pull requests: https://docs.github.com/en/rest/pulls/pulls#list-pull-requests
  *  - list pull requests with state=all (reconcile): same page, parameters state, sort, direction, per_page, page
  *  - list branches: https://docs.github.com/en/rest/branches/branches#list-branches (response fields used: name, commit.sha)
+ *  - get a branch: https://docs.github.com/en/rest/branches/branches#get-a-branch (permission: Contents, read; field used: commit.sha;
+ *    the branch is `{+branch}`: the slash of `kai/cancel-booking` stays a slash, as for refs in ./kai-github.ts)
+ *  - get a commit: https://docs.github.com/en/rest/commits/commits#get-a-commit (permission: Contents, read; fields used: author.id, author.login, committer.id, committer.login)
  *  - compare two commits: https://docs.github.com/en/rest/commits/commits#compare-two-commits
  *  - get a pull request: https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request
  *    (response fields used: number, state, merged, merged_at, created_at, updated_at, title, head.ref, head.sha, head.repo.id, base.ref, base.repo.id)
@@ -121,6 +124,31 @@ export function createGradeGithub(getClient: () => Promise<InstallationClient>, 
         if (list.length < 100) break
       }
       return out
+    },
+
+    async getBranchSha(repo, branch) {
+      const gh = await getGh()
+      try {
+        const untyped = gh.request as unknown as (route: string, params: Record<string, unknown>) => Promise<{ data: unknown }>
+        const { data } = await untyped("GET /repos/{owner}/{repo}/branches/{+branch}", { owner: repo.owner, repo: repo.name, branch })
+        const sha = (data as { commit?: { sha?: unknown } }).commit?.sha
+        return typeof sha === "string" ? sha : null
+      } catch (e) {
+        if (statusOf(e) === 404) return null
+        throw e
+      }
+    },
+
+    async getCommitAuthors(repo, sha) {
+      const gh = await getGh()
+      try {
+        const { data } = await gh.request("GET /repos/{owner}/{repo}/commits/{ref}", { owner: repo.owner, repo: repo.name, ref: sha, per_page: 1 })
+        const who = (u: { id?: number | bigint; login?: string } | null | undefined) => ({ id: typeof u?.id === "number" || typeof u?.id === "bigint" ? Number(u.id) : null, login: typeof u?.login === "string" ? u.login : null })
+        return { author: who(data.author), committer: who(data.committer) }
+      } catch (e) {
+        if (statusOf(e) === 404) return null
+        throw e
+      }
     },
 
     async aheadBy(repo, base, head) {

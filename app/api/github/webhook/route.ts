@@ -3,6 +3,7 @@ import { after } from "next/server"
 import { handleWebhook } from "@/lib/github/events"
 import { createSupabaseEventStore } from "@/lib/github/event-store"
 import { getInstallationClient } from "@/lib/github/server"
+import { serverRatePause } from "@/lib/github/rate-pause-store"
 import { createGradeGithub } from "@/lib/tickets/github-api"
 import { createRl10Deps } from "@/lib/chat/hooks"
 import { createReviewRecorder, createReviewWorkerDeps } from "@/lib/reviews/deps"
@@ -19,6 +20,7 @@ export const maxDuration = 120
 export async function POST(request: Request): Promise<Response> {
   // Pending reviews created while this delivery is handled; started only after the delivery is marked processed.
   const pendingReviews: string[] = []
+  const pause = serverRatePause()
   return handleWebhook(request, {
     secret: process.env.GITHUB_WEBHOOK_SECRET?.trim(),
     store: () => createSupabaseEventStore(),
@@ -31,11 +33,12 @@ export async function POST(request: Request): Promise<Response> {
       kai: createKaiDeps(() => getInstallationClient()),
       ...createRl10Deps(),
       reviews: createReviewRecorder((id) => pendingReviews.push(id)),
+      pause,
     }),
     // Nested `after` is allowed (https://nextjs.org/docs/app/api-reference/functions/after). The worker never throws; the cron drain is the safety net.
     afterProcessed: () => {
       const ids = pendingReviews.splice(0)
-      if (ids.length > 0) after(() => Promise.all(ids.map((id) => runReview(id, createReviewWorkerDeps(() => getInstallationClient())))).then(() => undefined))
+      if (ids.length > 0) after(() => Promise.all(ids.map((id) => runReview(id, createReviewWorkerDeps(() => getInstallationClient(), pause)))).then(() => undefined))
     },
   })
 }

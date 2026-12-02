@@ -22,8 +22,24 @@ export async function reconcileAll(deps: TicketDeps, options: { limit?: number; 
   const budgetMs = options.budgetMs ?? SWEEP_BUDGET_MS
   const startedAt = nowOf(deps).getTime()
   const counts: SweepCounts = { checked: 0, reconciled: 0, skipped: 0, failed: 0 }
+  // RL-25: the pause after the GitHub rate limit (the cron route checks it before the client is made; this is the same check for other callers).
+  if (await deps.pause?.isPaused()) {
+    console.info("[tickets] sweep skipped: GitHub paused after the rate limit")
+    return counts
+  }
   // One cheap call first (GET /rate_limit is not counted). If it cannot be read, the sweep goes on: the per-step errors are handled anyway.
-  const limit = await deps.gh.rateLimit().catch(() => null)
+  // A rate limit on this very call stops the sweep and is saved as a pause (the wait comes from GitHub: retry-after / x-ratelimit-reset).
+  let limit: Awaited<ReturnType<typeof deps.gh.rateLimit>> = null
+  try {
+    limit = await deps.gh.rateLimit()
+  } catch (error) {
+    if (error instanceof GithubRateLimitError) {
+      await deps.pause?.remember(error)
+      logError("sweep: rate limit on the first check", error)
+      return counts
+    }
+  }
+  // Only a low remainder (not yet a limit): the sweep is skipped, NO pause is saved (the limit has not been hit, the next sweep may go on).
   if (limit && limit.remaining < limit.limit * MIN_RATE_LIMIT_SHARE) {
     console.warn(`[tickets] sweep skipped: GitHub rate limit low (${limit.remaining}/${limit.limit})`)
     return counts
@@ -41,6 +57,7 @@ export async function reconcileAll(deps: TicketDeps, options: { limit?: number; 
       counts.failed += 1
       logError("sweep: a run failed", error)
       // GitHub refuses everything until the limit resets: the other runs are not touched (they stay first in the queue).
+      // The pause is saved by `reconcile` (it catches the limit first); a pause that is only obeyed is not extended.
       if (error instanceof GithubRateLimitError) break
     }
   }

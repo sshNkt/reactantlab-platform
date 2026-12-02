@@ -1,4 +1,4 @@
-import { logError } from "@/lib/tickets/errors"
+import { GithubRateLimitError, logError } from "@/lib/tickets/errors"
 import { decideAi } from "./ai-step"
 import { giveUp } from "./give-up"
 import { currentTarget, findOwnApprove, recordApprovedSafely } from "./target"
@@ -54,6 +54,8 @@ async function giveUpSafely(deps: ReviewDeps, row: ReviewRow, token: string): Pr
 /** A caught failure of a claim: the last claim gives up (with the row as it is stored now), any other pushes the lease by the backoff. Never throws. */
 async function onFailure(row: ReviewRow, token: string, deps: ReviewDeps, error: unknown): Promise<void> {
   logError("review failed", error, "reviews")
+  // RL-25: a rate limit caught here is saved as a pause (the later reviews wait for it); the row is retried by the usual backoff.
+  if (error instanceof GithubRateLimitError) await deps.pause?.remember(error)
   if (row.attempts >= MAX_CLAIMS) {
     await giveUpSafely(deps, row, token)
     return
@@ -74,6 +76,8 @@ async function onFailure(row: ReviewRow, token: string, deps: ReviewDeps, error:
  */
 export async function runReview(id: string, deps: ReviewDeps): Promise<void> {
   if (!deps.live) return
+  // RL-25: during the pause after the GitHub rate limit the review is not claimed: it stays pending (no attempt is used up) and runs after the pause.
+  if (await deps.pause?.isPaused()) return
   let claimed: ReviewRow | null
   try {
     claimed = await deps.store.claim(id, LEASE_SECONDS)

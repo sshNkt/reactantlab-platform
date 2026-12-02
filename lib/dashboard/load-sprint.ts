@@ -3,6 +3,7 @@ import { cache } from "react"
 import { after } from "next/server"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { getInstallationClient } from "@/lib/github/server"
+import { serverRatePause } from "@/lib/github/rate-pause-store"
 import { createGradeGithub } from "@/lib/tickets/github-api"
 import { createRl10Deps } from "@/lib/chat/hooks"
 import { ensureStandupsSafe } from "@/lib/tickets/standups"
@@ -56,6 +57,8 @@ function ticketDeps(): TicketDeps {
     gh: createGradeGithub(() => getInstallationClient()),
     kai: createKaiDeps(() => getInstallationClient()),
     ...createRl10Deps(),
+    // RL-25: during the pause after the GitHub rate limit the screens do not ask GitHub; they show what is stored.
+    pause: serverRatePause(),
   }
 }
 

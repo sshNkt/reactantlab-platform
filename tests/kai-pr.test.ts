@@ -13,6 +13,7 @@ type World = ReturnType<typeof world>
 /** Sprint 2 of the student: SLOT-201 open, SLOT-202 (code_review, Kai's branch) locked. */
 async function sprint2() {
   const w = world({ runs: [{ id: "sr1", sprint_id: "s2", sprint_position: 2 }] })
+  w.clock.step = 1 // RL-25: records of one branch need distinct observation times
   await w.start()
   const k = fakeKai(w)
   const deps = { ...w.deps, kai: k.deps }
@@ -335,6 +336,8 @@ describe("push of Kai's branch", () => {
 
   it("a push by the App (Kai creating the branch) is not a push: no step, no feed line; the head is remembered", async () => {
     const { w, deps } = await withPr()
+    // RL-25: the head that is recorded is what GitHub says at the read (get a branch), not the sha of the payload.
+    w.branchShas.set(BRANCH, "d1".repeat(20))
     await ev({ deps }, "push", null, push(ours))
     expect(w.byCode("SLOT-202").pushed_at).toBeNull()
     expect(w.activity.some((a) => a.kind === "branch_pushed")).toBe(false)

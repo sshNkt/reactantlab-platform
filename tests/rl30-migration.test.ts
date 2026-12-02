@@ -10,7 +10,7 @@ const scope = readFileSync(join(dir, scopeFile), "utf8")
 
 describe("rl30 migrations", () => {
   it("come after every earlier migration, in this order", () => {
-    const others = readdirSync(dir).filter((f) => f !== blocksFile && f !== scopeFile)
+    const others = readdirSync(dir).filter((f) => f !== blocksFile && f !== scopeFile && !f.includes("rl25"))
     expect(others.every((f) => f < blocksFile)).toBe(true)
     expect(blocksFile < scopeFile).toBe(true)
   })

@@ -1,3 +1,4 @@
+import type { RatePause } from "@/lib/github/rate-pause"
 import type { CallAiParams, CallAiResult } from "@/lib/ai/call-ai"
 import type { RepoRef, PullInfo } from "@/lib/tickets/github"
 import type { AppBot } from "@/lib/tickets/kai-github"
@@ -144,4 +145,9 @@ export type ReviewDeps = {
   env?: Record<string, string | undefined>
   /** The clock of the backoff; the system clock when absent. */
   now?: () => Date
+  /**
+   * RL-25: the pause after the GitHub rate limit. While it runs no review is claimed (the rows stay pending, no attempt is used up) and the
+   * drain stops; a limit caught in a review is saved. Absent: no pause.
+   */
+  pause?: RatePause
 }

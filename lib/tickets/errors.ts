@@ -16,6 +16,17 @@ export class GithubRateLimitError extends Error {
   }
 }
 
+/**
+ * RL-25: GitHub is not asked at all, the stored pause after the rate limit is still running. A rate limit for everything that already
+ * handles one (the round stops, the screen shows what is stored), but it is NOT a new observation of the limit: the pause is not extended for it.
+ */
+export class GithubPausedError extends GithubRateLimitError {
+  constructor(retryAfterSeconds: number | null) {
+    super(429, retryAfterSeconds)
+    this.name = "GithubPausedError"
+  }
+}
+
 /** Postgres SQLSTATE (five characters) or a PostgREST code (`PGRST` and three digits); anything else is never printed. https://www.postgresql.org/docs/current/errcodes-appendix.html https://postgrest.org/en/stable/references/errors.html */
 const DB_CODE = /^[0-9A-Z]{5}$|^PGRST\d{3}$/
 /** The row that the code looks for is not there (no database error code exists for it). */
@@ -78,6 +89,7 @@ export const SECONDARY_LIMIT_MIN_WAIT_SECONDS = 60
  * limit) the documented minimum of 60 s; a 403 without headers of its own gives null.
  */
 export function toRateLimit(e: unknown, nowMs: number = Date.now()): GithubRateLimitError | null {
+  if (e instanceof GithubRateLimitError) return e
   const status = statusOf(e)
   if (status !== 403 && status !== 429) return null
   const retryAfter = seconds(headerOf(e, "retry-after"))

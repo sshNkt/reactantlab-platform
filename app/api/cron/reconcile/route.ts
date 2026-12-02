@@ -3,6 +3,7 @@ import { after } from "next/server"
 import { handleCron } from "@/lib/tickets/cron"
 import { reconcileAll } from "@/lib/tickets/reconcile-all"
 import { getInstallationClient } from "@/lib/github/server"
+import { serverRatePause } from "@/lib/github/rate-pause-store"
 import { createGradeGithub } from "@/lib/tickets/github-api"
 import { createRl10Deps } from "@/lib/chat/hooks"
 import { drainPendingReviews } from "@/lib/reviews/drain"
@@ -16,7 +17,9 @@ import { createSupabaseTicketStore } from "@/lib/tickets/supabase-store"
 export const maxDuration = 150
 
 export async function POST(request: Request): Promise<Response> {
+  const pause = serverRatePause()
   return handleCron(request, {
+    isPaused: () => pause.isPaused(),
     secret: process.env.CRON_SECRET?.trim(),
     defer: (task) => after(task),
     sweep: async () => {
@@ -29,8 +32,9 @@ export async function POST(request: Request): Promise<Response> {
         kai: createKaiDeps(async () => client),
         ...createRl10Deps(),
         reviews: createReviewRecorder(),
+        pause,
       })
-      await drainPendingReviews(createReviewWorkerDeps(async () => client))
+      await drainPendingReviews(createReviewWorkerDeps(async () => client, pause))
       return counts
     },
   })
