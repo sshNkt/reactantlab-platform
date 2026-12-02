@@ -1,5 +1,5 @@
 import { dashboardCopy } from "@/lib/copy"
-import type { TicketDeps } from "./deps"
+import { nowOf, type TicketDeps } from "./deps"
 import { GithubRateLimitError, logErrorDetailed } from "./errors"
 import { DEFAULT_BRANCH } from "./github"
 import { linkPullRequest } from "./link"
@@ -24,8 +24,10 @@ const needsKaiPull = (t: TicketRun) => t.type === "code_review" && WORKING_STATU
 /** After a failure: one attempt to read the branch and record its real head if it differs from ours. Its own errors are swallowed: the caller rethrows the first one. */
 async function recordActualHead(deps: TicketDeps, ticket: TicketRun, repo: Loop["repo"], commit: string): Promise<void> {
   try {
+    // RL-25: the time of the observation is taken BEFORE the read.
+    const observedAt = nowOf(deps)
     const actual = await deps.kai!.github.getBranchSha(repo, ticket.branch_name)
-    if (actual !== null && actual !== commit) await deps.store.recordBranchHead(ticket.id, ticket.branch_name, actual)
+    if (actual !== null && actual !== commit) await deps.store.recordBranchHead(ticket.id, ticket.branch_name, actual, observedAt)
   } catch {
     // the original error is the one to report
   }
@@ -46,9 +48,10 @@ export type KaiOutcome = "skipped" | "created" | "existing" | "closed"
  * has after `createBranch` (re-read), not necessarily our commit. The commit sha is also recorded BEFORE the branch exists, as a guard
  * against the push webhook. A ticket without `started_at` gives an error (no commit is made): the date must be stable.
  * Known limit 1: for a few milliseconds (between recording the sha of the losing commit and recording the real head after `createBranch`)
- * a reconcile of a third process (`reconcileBranches`, which does not look at the actor: it compares `branch_heads[name] !== sha` and
- * `aheadBy > 0`) can count Kai's commit as a push of the student: step Branch/Push and the feed line `branch_pushed`, once per branch.
- * The webhook is protected (the guard by the recorded head, `handle-event.ts` and `isOurApp` by sender); the reconcile is not. Accepted.
+ * a reconcile of a third process (`reconcileBranches`: it compares the recorded head with the sha and `aheadBy > 0`) could count Kai's
+ * commit as a push of the student. RL-25 closes it: for a `code_review` branch the reconcile looks at the author of the head commit
+ * (author and committer both the bot of our App: no push, only the head is recorded). The webhook is protected as before (the guard by the
+ * recorded head, `handle-event.ts`, and `isOurApp` by sender).
  * If `createBranch` or the re-read fails, one more read of the ref is tried and the real head recorded (so no sha the branch does not point at
  * stays in the record); then the original error goes up. Two cases when that read fails too (for example a rate limit):
  * (a) the branch was not created: the next round repeats all steps, the commit is deterministic, nothing is lost;
@@ -78,12 +81,14 @@ export async function ensureKaiPull(deps: TicketDeps, loop: Loop, ticket: Ticket
     // The head is recorded BEFORE the branch exists (the commit sha is known already): from the moment the branch is there, neither the push
     // webhook nor the reconcile can take Kai's commit for the student's push. If the branch was made by someone else meanwhile, the record
     // simply differs from its head and the reconcile treats that as a change, which is right.
-    await deps.store.recordBranchHead(ticket.id, branch, commit)
+    // RL-25 (order of the records of one branch): the record of our commit is dated BEFORE createBranch, the re-read after it is dated before its own read.
+    await deps.store.recordBranchHead(ticket.id, branch, commit, nowOf(deps))
     try {
       await github.createBranch(repo, branch, commit)
       // Whoever won the race, the branch points at ONE commit: record that one (ours may have lost, then the record would be taken for the student's push).
+      const observedAt = nowOf(deps)
       const actual = await github.getBranchSha(repo, branch)
-      if (actual !== null && actual !== commit) await deps.store.recordBranchHead(ticket.id, branch, actual)
+      if (actual !== null && actual !== commit) await deps.store.recordBranchHead(ticket.id, branch, actual, observedAt)
     } catch (error) {
       await recordActualHead(deps, ticket, repo, commit)
       throw error

@@ -418,8 +418,15 @@ try {
     const SHA3 = "c".repeat(40);
     const s = await scenario(["in_progress", "locked", "locked"]);
     const id = s.ids[0];
-    const rec = (branch: string, sha: string | null) => db.rpc("ticket_record_branch_head", { p_ticket_run_id: id, p_branch: branch, p_sha: sha });
-    const heads = async () => (await ticket(id)).branch_heads as Record<string, string>;
+    // RL-25: every record carries the time of the observation; each call here is one minute later than the previous one.
+    const base = Date.now() - 3600_000;
+    let tick = 0;
+    const rec = (branch: string, sha: string | null, at: Date = new Date(base + ++tick * 60_000)) =>
+      db.rpc("ticket_record_branch_head", { p_ticket_run_id: id, p_branch: branch, p_sha: sha, p_observed_at: at.toISOString() });
+    const heads = async () => {
+      const obs = (await ticket(id)).branch_obs as Record<string, { sha: string | null }>;
+      return Object.fromEntries(Object.entries(obs).filter(([, o]) => o.sha !== null).map(([k, o]) => [k, o.sha as string])) as Record<string, string>;
+    };
     const changed = (r: { data: unknown; error: unknown }) => (r.error ? "error" : (r.data as { changed?: boolean }).changed);
 
     const first = await rec("slot-101-a", SHA1);
@@ -466,7 +473,7 @@ try {
       `errors=${bad.map((r) => r.error?.message ?? "none").join(" | ")}, unchanged=${before === after}`,
     );
 
-    const anonCall = await anon.rpc("ticket_record_branch_head", { p_ticket_run_id: id, p_branch: "slot-101-anon", p_sha: SHA1 });
+    const anonCall = await anon.rpc("ticket_record_branch_head", { p_ticket_run_id: id, p_branch: "slot-101-anon", p_sha: SHA1, p_observed_at: new Date().toISOString() });
     const afterAnon = await heads();
     report(
       anonCall.error?.code === "42501" && afterAnon["slot-101-anon"] === undefined,

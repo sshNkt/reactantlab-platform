@@ -23,6 +23,9 @@ export type SprintRunCtx = {
 
 export type SprintTicket = { id: string; code: string; position: number }
 
+/** One record of `ticket_runs.branch_obs`. */
+export type BranchObservation = { sha: string | null; at: string }
+
 export type TicketRun = {
   id: string
   user_id: string
@@ -46,7 +49,12 @@ export type TicketRun = {
   branch: string | null
   /** Step Read: the ticket page was opened (set by the screen, not by GitHub events). */
   read_at: string | null
-  /** Last seen head sha per branch of the ticket: { "<branch>": "<sha>" } (see reconcileBranches). */
+  /**
+   * RL-25: what was last observed per branch of the ticket, with the time of the observation (`ticket_runs.branch_obs`):
+   * { "<branch>": { sha, at } }; `sha` null = a tombstone, the branch was deleted. A write goes through only if it is newer (see reconcileBranches).
+   */
+  branch_obs: Record<string, BranchObservation>
+  /** Derived from `branch_obs` (tombstones left out): last seen head sha per branch, { "<branch>": "<sha>" }. */
   branch_heads: Record<string, string>
   branch_pushed_at: string | null
   pushed_at: string | null

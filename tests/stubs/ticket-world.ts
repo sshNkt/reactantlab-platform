@@ -2,9 +2,10 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { zipSync, strToU8 } from "fflate"
 import { vi } from "vitest"
+import { headsOf, isStaleObservation } from "@/lib/tickets/branch-obs"
 import { isRunCounted } from "@/lib/tickets/counted"
 import type { TicketDeps } from "@/lib/tickets/deps"
-import type { GradeGithub, GradeRunInfo, PullFile, PullInfo } from "@/lib/tickets/github"
+import type { GradeGithub, GradeRunInfo, PullAuthor, PullFile, PullInfo } from "@/lib/tickets/github"
 import { handleTicketEvent } from "@/lib/tickets/handle-event"
 import { ensureTicketRuns } from "@/lib/tickets/start"
 import type { TicketStore } from "@/lib/tickets/store"
@@ -150,7 +151,7 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[]; now?: 
         const id = `tr${++seq}`
         ticketRuns.set(id, {
           id, user_id: r.user_id, sprint_run_id: r.sprint_run_id, ticket_id: r.ticket_id, code: t.code, position: t.position, ...contentOf(t.code),
-          status: r.status, pr_number: null, head_sha: null, pr_branch: null, merged_head_sha: null, merged_pr_number: null, branch: null, branch_heads: {}, read_at: null, branch_pushed_at: null, pushed_at: null, attempts: 0,
+          status: r.status, pr_number: null, head_sha: null, pr_branch: null, merged_head_sha: null, merged_pr_number: null, branch: null, branch_obs: {}, branch_heads: {}, read_at: null, branch_pushed_at: null, pushed_at: null, attempts: 0,
           last_run_id: null, last_run_attempt: null, no_report_run_id: null, no_report_run_attempt: null, started_at: r.started_at, merged_at: null, tests_result: null,
         })
       }
@@ -163,21 +164,22 @@ export function memoryTicketStore(opts: { runs?: Partial<SprintRunCtx>[]; now?: 
       t.branch_pushed_at = at
       return true
     },
-    recordBranchHead: async (id, branch, sha) => {
+    // ticket_record_branch_head (20261205120000_rl25_branch_obs.sql): newer observation wins, equal time is stale, same sha moves nothing, the future is refused.
+    recordBranchHead: async (id, branch, sha, observedAt) => {
       const t = ticketRuns.get(id)
-      if (!t) return false
-      if (sha === null) {
-        if (!(branch in t.branch_heads)) return false
-        const { [branch]: _gone, ...rest } = t.branch_heads // `branch_heads - branch`
-        void _gone
-        t.branch_heads = rest
-        return true
-      }
-      if (t.branch_heads[branch] === sha) return false
+      if (!t) return { changed: false, stale: false }
+      if (observedAt.getTime() > (opts.now?.() ?? new Date()).getTime() + 5 * 60_000) throw new Error("ticket_record_branch_head: observation is in the future")
+      const recorded = t.branch_obs[branch]
+      if (isStaleObservation(recorded, observedAt)) return { changed: false, stale: true }
+      if (recorded && recorded.sha === sha) return { changed: false, stale: false }
       touch(id)
-      t.branch_heads = { ...t.branch_heads, [branch]: sha } // one statement in the database: `branch_heads || {branch: sha}`
-      return true
+      const dayAgo = (opts.now?.() ?? new Date()).getTime() - 86_400_000
+      const kept = Object.fromEntries(Object.entries(t.branch_obs).filter(([k, o]) => k !== branch && !(o.sha === null && Date.parse(o.at) < dayAgo)))
+      t.branch_obs = { ...kept, [branch]: { sha, at: observedAt.toISOString() } }
+      t.branch_heads = headsOf(t.branch_obs)
+      return { changed: true, stale: false }
     },
+    isBranchObservationStale: async (id, branch, observedAt) => isStaleObservation(ticketRuns.get(id)?.branch_obs[branch], observedAt),
     recordPush: async (id, at) => {
       const t = ticketRuns.get(id)
       if (t && (t.pushed_at === null || t.pushed_at < at)) {
@@ -336,6 +338,8 @@ export function fakeGradeGithub(opts: FakeGithubOptions = {}) {
   const artifacts = new Map<number, Uint8Array | null | Error>() // by run id
   const branches = new Map<string, number>() // branch name -> commits ahead of main
   const branchShas = new Map<string, string>() // branch name -> head sha (default: a sha that belongs to the name)
+  /** Authors of head commits by sha (default: a student, GitHub user 7). */
+  const commitAuthors = new Map<string, { author: PullAuthor; committer: PullAuthor }>()
   const rate: { value: { remaining: number; limit: number } | null | Error } = { value: { remaining: 5000, limit: 5000 } }
   const fail = { pulls: false }
   const seen = new Map<number, { sig: string; at: number }>()
@@ -362,6 +366,8 @@ export function fakeGradeGithub(opts: FakeGithubOptions = {}) {
       if (fail.pulls) throw new Error("boom")
       return [...branches.keys()].map((name) => ({ name, sha: branchShas.get(name) ?? `head-of-${name}` }))
     }),
+    getBranchSha: vi.fn(async (_repo, branch) => (branches.has(branch) ? (branchShas.get(branch) ?? `head-of-${branch}`) : null)),
+    getCommitAuthors: vi.fn(async (_repo, sha) => commitAuthors.get(sha) ?? { author: { id: 7, login: "student" }, committer: { id: 7, login: "student" } }),
     aheadBy: vi.fn(async (_repo, _base, head) => branches.get(head) ?? 0),
     rateLimit: vi.fn(async () => {
       if (rate.value instanceof Error) throw rate.value
@@ -385,14 +391,21 @@ export function fakeGradeGithub(opts: FakeGithubOptions = {}) {
       return a ?? null
     }),
   }
-  return { gh, pulls, files, pullFiles, runs, artifacts, fail, branches, branchShas, rate }
+  return { gh, pulls, files, pullFiles, runs, artifacts, fail, branches, branchShas, commitAuthors, rate }
 }
 
-export function world(opts: { runs?: Partial<SprintRunCtx>[]; files?: Record<number, string[]>; pullFiles?: Record<number, PullFile[]>; scope?: Record<string, string[] | null>; outsideLimit?: Record<string, number>; clock?: { now: number } } = {}) {
-  const clock = opts.clock ?? { now: Date.parse("2027-01-11T14:00:00Z") }
-  const mem = memoryTicketStore({ runs: opts.runs, now: () => new Date(clock.now), scope: opts.scope, outsideLimit: opts.outsideLimit })
+export function world(opts: { runs?: Partial<SprintRunCtx>[]; files?: Record<number, string[]>; pullFiles?: Record<number, PullFile[]>; scope?: Record<string, string[] | null>; outsideLimit?: Record<string, number>; clock?: { now: number; step?: number } } = {}) {
+  const clock: { now: number; step?: number } = opts.clock ?? { now: Date.parse("2027-01-11T14:00:00Z") }
+  // `clock.step` (ms): every reading of the clock moves it, like real time between two calls. RL-25: an observation of the same instant is stale,
+  // so tests that record the same branch several times in one flow set a step.
+  const nowFn = () => {
+    const at = new Date(clock.now)
+    clock.now += clock.step ?? 0
+    return at
+  }
+  const mem = memoryTicketStore({ runs: opts.runs, now: nowFn, scope: opts.scope, outsideLimit: opts.outsideLimit })
   const g = fakeGradeGithub({ files: opts.files, pullFiles: opts.pullFiles })
-  const deps: TicketDeps = { store: mem.store, gh: g.gh, now: () => new Date(clock.now) }
+  const deps: TicketDeps = { store: mem.store, gh: g.gh, now: nowFn }
   return { ...mem, ...g, deps, clock, start: () => ensureTicketRuns(deps, "sr1") }
 }
 

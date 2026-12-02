@@ -56,7 +56,7 @@ describe("reconcile: a push is found by the head sha of a branch", () => {
     expect(w.byCode("SLOT-101")).toMatchObject({ branch: "slot-101-fix" })
     w.branches.set("slot-101-fix", 1)
     w.branchShas.set("slot-101-fix", "sha-1")
-    await w.store.recordBranchHead(w.byCode("SLOT-101").id, "slot-101-fix", "sha-1")
+    await w.store.recordBranchHead(w.byCode("SLOT-101").id, "slot-101-fix", "sha-1", new Date(w.clock.now))
     return w
   }
   const pushes = (w: Awaited<ReturnType<typeof withPr>>) => w.activity.filter((a) => a.kind === "branch_pushed")
@@ -120,6 +120,7 @@ describe("reconcile: a push is found by the head sha of a branch", () => {
 
   it("the current ticket branch stays when it is among the changed ones", async () => {
     const w = await filled()
+    w.clock.now += 1000 // RL-25: an observation of the instant of the record is stale
     w.branchShas.set("slot-101-fix", "sha-2")
     w.branches.set("slot-101-zzz", 1)
     await reconcile(w.deps, "u1")
@@ -143,10 +144,10 @@ describe("reconcile: a push is found by the head sha of a branch", () => {
   it("the push webhook records the head sha of the branch (`after`); the reconcile then sees nothing new", async () => {
     const w = await withPr()
     const sha = "b".repeat(40)
-    await ev(w, "push", null, pushPayload("slot-101-hook", { after: sha }))
-    expect(heads(w)["slot-101-hook"]).toBe(sha)
     w.branches.set("slot-101-hook", 1)
     w.branchShas.set("slot-101-hook", sha)
+    await ev(w, "push", null, pushPayload("slot-101-hook", { after: sha }))
+    expect(heads(w)["slot-101-hook"]).toBe(sha) // what GitHub says at the read (RL-25)
     w.clock.now += 3600_000
     const before = w.byCode("SLOT-101").pushed_at
     await reconcile(w.deps, "u1")
@@ -156,8 +157,11 @@ describe("reconcile: a push is found by the head sha of a branch", () => {
   it("a deleted branch drops its record: created again at the same commit it counts as a push", async () => {
     const w = await filled()
     w.clock.now = T0 + 3600_000
+    w.branches.delete("slot-101-fix") // GitHub: the branch is gone (get a branch: 404)
     await ev(w, "push", null, { ref: "refs/heads/slot-101-fix", repository: { id: 900, full_name: "org/slotly-octo" }, deleted: true, after: "0".repeat(40) })
     expect(heads(w)).toEqual({})
+    expect(w.byCode("SLOT-101").branch_obs["slot-101-fix"]).toMatchObject({ sha: null }) // the tombstone (RL-25)
+    w.branches.set("slot-101-fix", 1)
     w.clock.now += 3600_000
     await reconcile(w.deps, "u1") // the branch is created again at sha-1, the commit it had before
     expect(w.byCode("SLOT-101").pushed_at).toBe(new Date(w.clock.now).toISOString())

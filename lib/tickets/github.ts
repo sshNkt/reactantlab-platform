@@ -61,6 +61,16 @@ export type GradeGithub = {
   listRecentPulls(repo: RepoRef, maxPages: number): Promise<PullInfo[]>
   /** Branches of the repository with their head commit sha (`name`, `commit.sha`; first `maxPages` pages of 100). */
   listBranches(repo: RepoRef, maxPages: number): Promise<{ name: string; sha: string }[]>
+  /**
+   * RL-25: head sha of one branch (get a branch); null if the branch does not exist (404). Used by the push webhook as a SIGNAL read:
+   * the sha written to the record is what GitHub says now, not the one in the payload.
+   */
+  getBranchSha(repo: RepoRef, branch: string): Promise<string | null>
+  /**
+   * RL-25: author and committer of a commit (get a commit: `author`, `committer`, the GitHub users behind the commit e-mails; both
+   * `{id: null, login: null}` when GitHub links no user). Null if the commit does not exist. Used to tell Kai's commit from the student's.
+   */
+  getCommitAuthors(repo: RepoRef, sha: string): Promise<{ author: PullAuthor; committer: PullAuthor } | null>
   /** Number of commits of `head` that are not in `base` (compare `base...head`); 0 if the branch does not exist. */
   aheadBy(repo: RepoRef, base: string, head: string): Promise<number>
   /** REST core rate limit of the token (`resources.core`); null if it could not be read. Does not count against the limit. */

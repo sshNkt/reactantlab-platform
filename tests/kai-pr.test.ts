@@ -13,6 +13,7 @@ type World = ReturnType<typeof world>
 /** Sprint 2 of the student: SLOT-201 open, SLOT-202 (code_review, Kai's branch) locked. */
 async function sprint2() {
   const w = world({ runs: [{ id: "sr1", sprint_id: "s2", sprint_position: 2 }] })
+  w.clock.step = 1 // RL-25: records of one branch need distinct observation times
   await w.start()
   const k = fakeKai(w)
   const deps = { ...w.deps, kai: k.deps }
@@ -335,10 +336,24 @@ describe("push of Kai's branch", () => {
 
   it("a push by the App (Kai creating the branch) is not a push: no step, no feed line; the head is remembered", async () => {
     const { w, deps } = await withPr()
+    // RL-25: the head that is recorded is what GitHub says at the read (get a branch), not the sha of the payload.
+    w.branchShas.set(BRANCH, "d1".repeat(20))
     await ev({ deps }, "push", null, push(ours))
     expect(w.byCode("SLOT-202").pushed_at).toBeNull()
     expect(w.activity.some((a) => a.kind === "branch_pushed")).toBe(false)
     expect(w.byCode("SLOT-202").branch_heads[BRANCH]).toBe("d1".repeat(20))
+  })
+
+  it("race: the App's event says D1 but the student has pushed over it (the head is another sha): no head is written and the reconcile counts the Push", async () => {
+    const { w, deps } = await withPr()
+    w.branches.set(BRANCH, 1)
+    w.branchShas.set(BRANCH, "e2".repeat(20))
+    await ev({ deps }, "push", null, push(ours, "d1".repeat(20)))
+    expect(w.byCode("SLOT-202").branch_heads[BRANCH]).not.toBe("e2".repeat(20))
+    expect(w.byCode("SLOT-202").pushed_at).toBeNull()
+    w.clock.now += 61_000
+    await reconcile({ ...deps, kai: undefined }, "u1")
+    expect(w.byCode("SLOT-202").pushed_at).not.toBeNull()
   })
 
   it("the first push of the student counts as Push and writes the feed line; Branch stays the time of Kai's PR", async () => {

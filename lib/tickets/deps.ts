@@ -3,6 +3,7 @@ import type { AppBot, KaiFile, KaiGithub } from "./kai-github"
 import type { MemoryStore } from "@/lib/memory/ensure"
 import type { StandupWriter } from "@/lib/standup/ensure"
 import type { ReviewHooks } from "@/lib/reviews/on-grade"
+import type { RatePause } from "@/lib/github/rate-pause"
 import type { TicketStore } from "./store"
 
 /** What Kai needs to open his PR in a student's repository. Absent: the ticket loop works without it (no PR is created). */
@@ -21,6 +22,11 @@ export type TicketDeps = {
   /** RL-11: the team memory is recomputed from the history when a ticket closes (and by the reconcile). Absent: no notes are written. */
   memory?: MemoryStore
   now?: () => Date
+  /**
+   * RL-25: the pause after the GitHub rate limit. While it runs the reconcile, the sweep and the webhook do not ask GitHub; a limit that is
+   * caught is saved here. Real requests are also stopped at the client (lib/github/server.ts). Absent: no pause (tests of the loop itself).
+   */
+  pause?: RatePause
 }
 
 type Clock = { now?: () => Date }

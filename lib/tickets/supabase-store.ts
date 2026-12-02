@@ -1,6 +1,7 @@
 import "server-only"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { DEFAULT_OUTSIDE_LIMIT } from "./blocks"
+import { headsOf, isStaleObservation, parseBranchObs } from "./branch-obs"
 import { DbError } from "./errors"
 import type { TicketStore } from "./store"
 import type { ApplyTestRunOutcome, LinkRefusal, MergeTicketOutcome, MergedRunOutcome, SprintRunCtx, TicketRun } from "./types"
@@ -46,19 +47,23 @@ function toRun(row: RunRow): SprintRunCtx {
 }
 
 const TICKET_RUN_COLUMNS =
-  "id, user_id, sprint_run_id, ticket_id, status, pr_number, head_sha, pr_branch, merged_head_sha, merged_pr_number, branch, read_at, branch_pushed_at, pushed_at, branch_heads, attempts, last_run_id, last_run_attempt, no_report_run_id, no_report_run_attempt, started_at, merged_at, tests_result, tickets!inner(code, position, type, branch_name, scope_paths, outside_limit)"
+  "id, user_id, sprint_run_id, ticket_id, status, pr_number, head_sha, pr_branch, merged_head_sha, merged_pr_number, branch, read_at, branch_pushed_at, pushed_at, branch_obs, attempts, last_run_id, last_run_attempt, no_report_run_id, no_report_run_attempt, started_at, merged_at, tests_result, tickets!inner(code, position, type, branch_name, scope_paths, outside_limit)"
 type TicketJoin = { code: string; position: number; type: string; branch_name: string; scope_paths?: string[] | null; outside_limit?: number | null }
-type TicketRunRow = Omit<TicketRun, "code" | "position" | "type" | "branch_name" | "scope_paths" | "outside_limit" | "last_run_id" | "no_report_run_id"> & {
+type TicketRunRow = Omit<TicketRun, "code" | "position" | "type" | "branch_name" | "scope_paths" | "outside_limit" | "last_run_id" | "no_report_run_id" | "branch_obs" | "branch_heads"> & {
+  branch_obs: unknown
   last_run_id: number | string | null
   no_report_run_id: number | string | null
   tickets: TicketJoin | TicketJoin[]
 }
 
 function toTicketRun(row: TicketRunRow): TicketRun {
-  const { tickets, last_run_id, no_report_run_id, ...rest } = row
+  const { tickets, last_run_id, no_report_run_id, branch_obs, ...rest } = row
   const t = Array.isArray(tickets) ? tickets[0] : tickets
+  const obs = parseBranchObs(branch_obs)
   return {
     ...rest,
+    branch_obs: obs,
+    branch_heads: headsOf(obs),
     code: t.code,
     position: t.position,
     type: t.type,
@@ -160,9 +165,14 @@ export function createSupabaseTicketStore(db: Db = createAdminClient()): TicketS
       const { error } = await db.from("ticket_runs").update({ branch }).eq("id", id).or(`branch.is.null,branch.neq."${branch.replace(/["\\]/g, "\\$&")}"`)
       if (error) fail("ticket_runs branch", error)
     },
-    async recordBranchHead(id, branch, sha) {
-      const out = await rpc("ticket_record_branch_head", { p_ticket_run_id: id, p_branch: branch, p_sha: sha })
-      return out.changed === true
+    async recordBranchHead(id, branch, sha, observedAt) {
+      const out = await rpc("ticket_record_branch_head", { p_ticket_run_id: id, p_branch: branch, p_sha: sha, p_observed_at: observedAt.toISOString() })
+      return { changed: bool("ticket_record_branch_head", out.changed), stale: bool("ticket_record_branch_head", out.stale) }
+    },
+    async isBranchObservationStale(id, branch, observedAt) {
+      const { data, error } = await db.from("ticket_runs").select("branch_obs").eq("id", id).maybeSingle()
+      if (error) fail("ticket_runs branch_obs", error)
+      return isStaleObservation(parseBranchObs(data?.branch_obs)[branch], observedAt)
     },
     async recordPush(id, at) {
       const { error } = await db.from("ticket_runs").update({ pushed_at: at }).eq("id", id).or(`pushed_at.is.null,pushed_at.lt."${at}"`)

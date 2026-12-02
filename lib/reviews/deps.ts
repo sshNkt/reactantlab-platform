@@ -1,5 +1,6 @@
 import "server-only"
 import { callAi } from "@/lib/ai/call-ai"
+import type { RatePause } from "@/lib/github/rate-pause"
 import type { InstallationClient } from "@/lib/github/server"
 import { resolveAppBot } from "@/lib/tickets/kai-bot"
 import { loadMemoryBlock } from "@/lib/memory/load"
@@ -16,7 +17,7 @@ export function createReviewRecorder(schedule?: ReviewHookOptions["schedule"]): 
 }
 
 /** The worker with the real store, GitHub and AI. The installation client is created on first use and kept for this worker. */
-export function createReviewWorkerDeps(getClient: () => Promise<InstallationClient>): ReviewDeps {
+export function createReviewWorkerDeps(getClient: () => Promise<InstallationClient>, pause?: RatePause): ReviewDeps {
   let client: Promise<InstallationClient> | null = null
   const shared = () => (client ??= getClient())
   return {
@@ -27,5 +28,6 @@ export function createReviewWorkerDeps(getClient: () => Promise<InstallationClie
     prompt: anaReviewPrompt,
     memory: (userId) => loadMemoryBlock("ana", userId),
     callAi: (params) => callAi(params),
+    pause,
   }
 }

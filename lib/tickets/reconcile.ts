@@ -3,6 +3,7 @@ import { GithubRateLimitError, logError } from "./errors"
 import { reconcileRunsFor } from "./grade"
 import { ticketCodeOfBranch } from "./branch"
 import { DEFAULT_BRANCH } from "./github"
+import { isOurApp } from "./kai-author"
 import { ensureKaiPulls } from "./kai-pr"
 import { isOwnPull, linkPullRequest, matchByName, unlinkAndRebind } from "./link"
 import { recordBranchPush } from "./push"
@@ -63,6 +64,8 @@ const needsSettle = (tickets: TicketRun[], currentDay: number) =>
  */
 export async function reconcile(deps: TicketDeps, userId: string, options: ReconcileOptions = {}): Promise<ReconcileResult> {
   try {
+    // RL-25: while the pause after the GitHub rate limit runs, nothing asks GitHub: the screen shows what is stored and the throttle is not used up.
+    if (await deps.pause?.isPaused()) return { ran: false }
     const run = options.runId ? await deps.store.getSprintRun(options.runId) : await deps.store.findActiveSprintRunForUser(userId)
     if (!run || run.completed_at !== null || run.repo_id === null || run.user_id !== userId) return { ran: false }
     const first = await loadLoop(deps, run)
@@ -108,7 +111,10 @@ export async function reconcile(deps: TicketDeps, userId: string, options: Recon
     return { ran: true }
   } catch (error) {
     // The GitHub rate limit is not a failure of this run: it goes up, so that the sweep stops and the screen does not go on.
-    if (error instanceof GithubRateLimitError) throw error
+    if (error instanceof GithubRateLimitError) {
+      await deps.pause?.remember(error)
+      throw error
+    }
     logError("reconcile failed", error)
     return { ran: false, failed: true }
   }
@@ -239,7 +245,9 @@ async function reconcileGrade(deps: TicketDeps, loop: Loop, ticket: TicketRun): 
  * Every ticket in work (open, in progress, in review) is checked. A branch `<prefix>-NNN-…` counts as pushed when its HEAD SHA is
  * not the one recorded for that branch (`ticket_runs.branch_heads`, { "<branch>": "<sha>" }) - the state of the branch, not a date
  * (a commit date is the user's clock, and an old commit pushed to a new branch has an old date). A branch that is not recorded
- * yet is new. A changed branch with commits that are not in main is a push (like the push webhook: setBranch + recordPush, feed
+ * yet is new (so is one with a tombstone). RL-25: every record has the time of the observation (taken before the branches are listed);
+ * a head is written only if that time is newer than the recorded one, so a late pass cannot roll back a newer webhook, and a branch that a
+ * newer observation recorded meanwhile is skipped. A changed branch with commits that are not in main is a push (like the push webhook: setBranch + recordPush, feed
  * line once per branch); one without commits of its own (just created from main) marks nothing. Then the new head of every
  * changed branch is recorded, with the push or without it (a branch without commits gets new commits = a new sha).
  * Several changed branches at once: the ticket branch stays if it is among them, else the one that sorts last by name is taken
@@ -254,21 +262,36 @@ async function reconcileGrade(deps: TicketDeps, loop: Loop, ticket: TicketRun): 
 async function reconcileBranches(deps: TicketDeps, loop: Loop): Promise<void> {
   const tickets = (await deps.store.listTicketRuns(loop.run.id)).filter(needsCheck)
   if (tickets.length === 0) return
+  // RL-25: the time of the observation is taken BEFORE GitHub is read; the database writes a head only if this time is newer than the recorded one.
+  const observedAt = nowOf(deps)
   const branches = (await deps.gh.listBranches(loop.repo, BRANCH_PAGES)).filter((b) => SAFE_BRANCH.test(b.name))
   for (const ticket of tickets) {
     const changed = branches
       .filter((b) => ticketCodeOfBranch(tickets, b.name, loop.run.ticket_prefix) === ticket.code)
       .slice(0, BRANCHES_PER_TICKET)
       .filter((b) => ticket.branch_heads[b.name] !== b.sha)
-    if (changed.length === 0) continue
+    // Freshness is checked WITHOUT a write: a branch that a newer observation (a webhook that came while we listed) has recorded is left alone.
+    const fresh: typeof changed = []
+    for (const b of changed) if (!(await deps.store.isBranchObservationStale(ticket.id, b.name, observedAt))) fresh.push(b)
+    if (fresh.length === 0) continue
     const pushed: string[] = []
-    for (const b of changed) {
-      if ((await deps.gh.aheadBy(loop.repo, DEFAULT_BRANCH, b.name)) > 0) pushed.push(b.name)
+    for (const b of fresh) {
+      if ((await deps.gh.aheadBy(loop.repo, DEFAULT_BRANCH, b.name)) === 0) continue
+      // Kai's own commit (code_review only) is not the student's push: author and committer of the head commit are both the bot of our App.
+      // A rebase of the student over Kai's commit has a head of the student and counts. +1 request per changed branch of such a ticket.
+      if (ticket.type === "code_review" && (await isKaiHead(deps, loop, b.sha))) continue
+      pushed.push(b.name)
     }
     const chosen = ticket.branch !== null && pushed.includes(ticket.branch) ? ticket.branch : [...pushed].sort().at(-1)
     if (chosen !== undefined) await recordBranchPush(deps, loop, ticket, chosen, true)
-    for (const b of changed) await deps.store.recordBranchHead(ticket.id, b.name, b.sha)
+    for (const b of fresh) await deps.store.recordBranchHead(ticket.id, b.name, b.sha, observedAt)
   }
+}
+
+/** Get a commit (https://docs.github.com/en/rest/commits/commits#get-a-commit): the head commit was made by the bot of our App as author AND committer. */
+async function isKaiHead(deps: TicketDeps, loop: Loop, sha: string): Promise<boolean> {
+  const authors = await deps.gh.getCommitAuthors(loop.repo, sha)
+  return authors !== null && (await isOurApp(deps, authors.author)) && (await isOurApp(deps, authors.committer))
 }
 
 /**

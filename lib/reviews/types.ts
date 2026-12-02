@@ -1,3 +1,4 @@
+import type { RatePause } from "@/lib/github/rate-pause"
 import type { CallAiParams, CallAiResult } from "@/lib/ai/call-ai"
 import type { RepoRef, PullInfo } from "@/lib/tickets/github"
 import type { AppBot } from "@/lib/tickets/kai-github"
@@ -38,7 +39,7 @@ export type ReviewRow = {
 }
 
 /** What a worker may write (never the grade pair, verdict or block_reason: only a new grade changes those). `lease_until` extends the lease together with a write. */
-export type ReviewPatch = Partial<Pick<ReviewRow, "status" | "ai_outcome" | "diff_hash" | "reused_from" | "comment" | "rubric_scores" | "github_review_id" | "ai_call_id" | "lease_until" | "close_reason">>
+export type ReviewPatch = Partial<Pick<ReviewRow, "status" | "ai_outcome" | "diff_hash" | "reused_from" | "comment" | "rubric_scores" | "github_review_id" | "ai_call_id" | "lease_until" | "close_reason" | "attempts">>
 
 export type UpsertReviewInput = {
   userId: string
@@ -144,4 +145,9 @@ export type ReviewDeps = {
   env?: Record<string, string | undefined>
   /** The clock of the backoff; the system clock when absent. */
   now?: () => Date
+  /**
+   * RL-25: the pause after the GitHub rate limit. While it runs no review is claimed (the rows stay pending, no attempt is used up) and the
+   * drain stops; a limit caught in a review is saved. Absent: no pause.
+   */
+  pause?: RatePause
 }

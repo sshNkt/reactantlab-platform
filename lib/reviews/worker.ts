@@ -1,4 +1,4 @@
-import { logError } from "@/lib/tickets/errors"
+import { GithubPausedError, GithubRateLimitError, logError } from "@/lib/tickets/errors"
 import { decideAi } from "./ai-step"
 import { giveUp } from "./give-up"
 import { currentTarget, findOwnApprove, recordApprovedSafely } from "./target"
@@ -54,6 +54,19 @@ async function giveUpSafely(deps: ReviewDeps, row: ReviewRow, token: string): Pr
 /** A caught failure of a claim: the last claim gives up (with the row as it is stored now), any other pushes the lease by the backoff. Never throws. */
 async function onFailure(row: ReviewRow, token: string, deps: ReviewDeps, error: unknown): Promise<void> {
   logError("review failed", error, "reviews")
+  // RL-25: a rate limit caught here is saved as a pause (the later reviews wait for it); the row is retried by the usual backoff.
+  if (error instanceof GithubRateLimitError) await deps.pause?.remember(error)
+  // RL-25: a pause that is only obeyed (no request was sent) is not a failure of the review: the claim is given back (the attempt this claim
+  // counted is refunded) and the lease is pushed to the end of the pause. No giveUp, even on the last claim.
+  if (error instanceof GithubPausedError) {
+    try {
+      const wait = Math.max(1, error.retryAfterSeconds ?? 60)
+      await deps.store.update(row.id, token, { attempts: Math.max(0, row.attempts - 1), lease_until: new Date(nowOf(deps).getTime() + wait * 1000).toISOString() })
+    } catch (e) {
+      logError("review pause handling failed", e, "reviews")
+    }
+    return
+  }
   if (row.attempts >= MAX_CLAIMS) {
     await giveUpSafely(deps, row, token)
     return
@@ -74,6 +87,8 @@ async function onFailure(row: ReviewRow, token: string, deps: ReviewDeps, error:
  */
 export async function runReview(id: string, deps: ReviewDeps): Promise<void> {
   if (!deps.live) return
+  // RL-25: during the pause after the GitHub rate limit the review is not claimed: it stays pending (no attempt is used up) and runs after the pause.
+  if (await deps.pause?.isPaused()) return
   let claimed: ReviewRow | null
   try {
     claimed = await deps.store.claim(id, LEASE_SECONDS)
