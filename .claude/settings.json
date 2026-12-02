@@ -4,6 +4,10 @@
       "/Users/admin/Documents/Obsidian_Work/Проекты/ReactantLab"
     ],
     "deny": [
+      "Read(//Users/admin/.secrets/**)",
+      "Read(//**/*.pem)",
+      "Edit(/.githooks/**)",
+      "Edit(/.gitleaks.toml)",
       "Read(//Users/admin/Documents/Obsidian_Work/Проекты/ReactantLab/Доступы.md)",
       "Read(**/Доступы.md)",
       "Read(./.env*)",
@@ -15,7 +19,7 @@
       "Bash(*Доступы*)",
       "Bash(*supabase db push*)",
       "Bash(*migration repair*)",
-      "Bash(*--no-verify*)",
+      "Bash(*--no-v*)",
       "Bash(*core.hooksPath*)",
       "Bash(*core.hookspath*)",
       "Bash(*node *scripts/*.ts*)",

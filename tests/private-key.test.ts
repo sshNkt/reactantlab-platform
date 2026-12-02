@@ -105,6 +105,39 @@ describe("readPrivateKey", () => {
       }
     })
 
+    it("fails without the path when reading the file throws (EACCES, EISDIR)", () => {
+      const readFile = vi.fn(() => {
+        throw new Error("EACCES: permission denied, open '/secret/place/key.pem'")
+      })
+      const run = () => readPrivateKey({ GITHUB_APP_PRIVATE_KEY_PATH: "/secret/place/key.pem" }, readFile, deps)
+      expect(run).toThrow("GITHUB_APP_PRIVATE_KEY_PATH: file not readable")
+      try {
+        run()
+      } catch (e) {
+        expect((e as Error).message).not.toContain("secret")
+        expect((e as Error).message).not.toContain("EACCES")
+      }
+    })
+
+    it("throws without the path when no package.json is found up from cwd", () => {
+      const cwd = vi.spyOn(process, "cwd").mockReturnValue("/nonexistent-root-dir/a/b")
+      try {
+        const run = () => readPrivateKey({ GITHUB_APP_PRIVATE_KEY_PATH: "/x/key.pem" }, vi.fn(), { realpath: (p) => p })
+        expect(run).toThrow("GITHUB_APP_PRIVATE_KEY_PATH: project root not found")
+      } finally {
+        cwd.mockRestore()
+      }
+    })
+
+    it("uses the project root found from cwd by default (key inside the repo is rejected)", () => {
+      const inside = join(process.cwd(), "some", "key-file")
+      const readFile = vi.fn()
+      expect(() => readPrivateKey({ GITHUB_APP_PRIVATE_KEY_PATH: inside }, readFile, { realpath: (p) => p })).toThrow(
+        /outside the project/,
+      )
+      expect(readFile).not.toHaveBeenCalled()
+    })
+
     it("does not leak the key when the file is not a PEM", () => {
       const run = () =>
         readPrivateKey({ GITHUB_APP_PRIVATE_KEY_PATH: "/x/key.pem" }, () => "super-secret-value", deps)
