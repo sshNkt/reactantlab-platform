@@ -27,7 +27,9 @@
 
 alter table public.ticket_runs add column branch_obs jsonb not null default '{}'::jsonb;
 
--- Backfill from branch_heads; the time of the migration is the time of the observation (ticket_runs has no updated_at).
+-- Backfill from branch_heads. NOTE: the update moves ticket_runs.revision of every row that has heads (trigger of 20261123120000), so a
+-- transition in flight may get a conflict and retry: apply at low load.
+-- The time of the migration is the time of the observation; (ticket_runs has no updated_at).
 update public.ticket_runs t
 set branch_obs = (
   select coalesce(jsonb_object_agg(e.key, jsonb_build_object('sha', e.value, 'at', now())), '{}'::jsonb)

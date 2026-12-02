@@ -64,8 +64,14 @@ async function processTicketEvent(deps: TicketDeps, event: string, action: strin
  * RL-25: the event is only a SIGNAL for the branch head. The head that is recorded (`ticket_runs.branch_obs`) is what GitHub says now
  * (get a branch, https://docs.github.com/en/rest/branches/branches#get-a-branch; Contents: read), observed at the time taken BEFORE that
  * read; the database writes it only if the observation is newer than the recorded one (a late event cannot roll a head back).
- *   - `deleted: true`: the branch is gone -> a tombstone. If the branch is there again (created anew meanwhile), its current head is recorded instead.
- *   - a 404 of get a branch WITHOUT `deleted`: nothing is recorded (no tombstone from a read that may be wrong); the reconcile heals it.
+ *   - `deleted: true`: a tombstone ONLY if get a branch confirms the branch is absent (404). If the branch exists (created anew, or a student's
+ *     push that this event is late for), NOTHING is written (neither a tombstone nor the current sha): a head recorded here would hide that
+ *     push from the reconcile, which finds the change and counts it.
+ *   - a push by OUR App (Kai): the head is written only if GitHub's head equals `after` of the payload; any other head is someone else's
+ *     later push, left to the reconcile.
+ *   - a 404 of get a branch WITHOUT `deleted`: nothing is recorded (no tombstone from a read that may be wrong), and the push is counted
+ *     WITHOUT a freshness check, on purpose (the event says a push happened; the reconcile heals the head).
+ *   - an error of get a branch other than 404 is thrown: the webhook answers 5xx on purpose, the delivery is redelivered and the reconcile heals.
  *   - a late event (an equal or newer observation of the branch is recorded already) is not counted as a push: the observation that
  *     came first has recorded the push already.
  * The clocks of two instances may differ by a little; accepted (the database refuses a time more than 5 minutes ahead of its own).
@@ -88,9 +94,9 @@ async function handlePush(deps: TicketDeps, loop: Loop, payload: Obj): Promise<v
   const observedAt = nowOf(deps)
   const head = SAFE_BRANCH.test(branch) ? await deps.gh.getBranchSha(loop.repo, branch) : null
   if (payload.deleted === true) {
-    // The branch is gone: a tombstone, so that a late push of the old branch is not taken back and the same branch created again at the
-    // same commit is a push. If it exists again, the head it has now is what is recorded.
-    await deps.store.recordBranchHead(ticket.id, branch, head, observedAt)
+    // The branch is gone (confirmed by a 404): a tombstone, so that a late push of the old branch is not taken back and the same branch
+    // created again at the same commit is a push. If it exists (head !== null) or the name cannot be asked, nothing is written.
+    if (head === null && SAFE_BRANCH.test(branch)) await deps.store.recordBranchHead(ticket.id, branch, null, observedAt)
     return
   }
   // A push by OUR App (Kai creating his branch) is not the student's Push: no steps, no feed line. Only the head is remembered,
@@ -98,7 +104,7 @@ async function handlePush(deps: TicketDeps, loop: Loop, payload: Obj): Promise<v
   // (`sender.id`, `sender.login`; another bot's push counts as a push): https://docs.github.com/en/webhooks/webhook-events-and-payloads#push (common property `sender`).
   const sender = obj(payload.sender)
   if (isKai && (await isOurApp(deps, { id: int(sender.id), login: str(sender.login) }))) {
-    if (head !== null) await deps.store.recordBranchHead(ticket.id, branch, head, observedAt)
+    if (head !== null && head === realAfter) await deps.store.recordBranchHead(ticket.id, branch, head, observedAt)
     return
   }
   // The freshness is checked WITHOUT a write, then the push (repeatable: feed line by dedupe_key, push time only moves forward), then the head.

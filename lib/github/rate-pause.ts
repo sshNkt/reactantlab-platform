@@ -22,11 +22,23 @@ export type RatePause = {
   remember(error: unknown): Promise<void>
 }
 
-/** The pause on top of a store (the database one in production, a stub in tests). `now` only rounds the remaining seconds. */
-export function createRatePause(store: PauseStore, now: () => Date = () => new Date()): RatePause {
+/** How long an instance trusts what it read of the pause (ms), "not paused" included: one read per window instead of one per GitHub request. */
+export const PAUSE_CACHE_MS = 3000
+
+/**
+ * The pause on top of a store (the database one in production, a stub in tests). `now` rounds the remaining seconds and times the cache.
+ * The answer of the store (also "not paused") is kept for `cacheMs` (PAUSE_CACHE_MS) on this instance; a saved limit updates it at once.
+ * A pause saved by ANOTHER instance is seen after at most `cacheMs`. A failed read is not cached.
+ */
+export function createRatePause(store: PauseStore, now: () => Date = () => new Date(), cacheMs: number = PAUSE_CACHE_MS): RatePause {
+  let cached: { end: Date | null; readAt: number } | null = null
   const until = async (): Promise<Date | null> => {
+    const at = now().getTime()
+    if (cacheMs > 0 && cached !== null && at - cached.readAt >= 0 && at - cached.readAt < cacheMs) return cached.end
     try {
-      return await store.pausedUntil()
+      const end = await store.pausedUntil()
+      cached = { end, readAt: at }
+      return end
     } catch {
       console.error("[github-pause] read failed")
       return null
@@ -41,7 +53,8 @@ export function createRatePause(store: PauseStore, now: () => Date = () => new D
     remember: async (error) => {
       if (!(error instanceof GithubRateLimitError) || error instanceof GithubPausedError) return
       try {
-        await store.extend(error.retryAfterSeconds)
+        const end = await store.extend(error.retryAfterSeconds)
+        cached = { end, readAt: now().getTime() }
         console.warn(`[github-pause] saved retry_after=${error.retryAfterSeconds ?? SECONDARY_LIMIT_MIN_WAIT_SECONDS}`)
       } catch {
         console.error("[github-pause] save failed")

@@ -1,10 +1,11 @@
 import { createHmac } from "node:crypto"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { handleWebhook, type EventStore } from "@/lib/github/events"
-import { pauseHook } from "@/lib/github/rate-pause"
+import { createRatePause, pauseHook, PAUSE_CACHE_MS } from "@/lib/github/rate-pause"
 import { createSupabasePauseStore } from "@/lib/github/rate-pause-store"
 import { MIN_RATE_LIMIT_SHARE, reconcileAll } from "@/lib/tickets/reconcile-all"
 import { handleCron } from "@/lib/tickets/cron"
+import { MAX_CLAIMS } from "@/lib/reviews/config"
 import { GithubPausedError, GithubRateLimitError } from "@/lib/tickets/errors"
 import { createGradeGithub } from "@/lib/tickets/github-api"
 import { reconcile } from "@/lib/tickets/reconcile"
@@ -98,15 +99,63 @@ describe("pauseHook: the one place that stops GitHub requests", () => {
 describe("the pause in the database (rpc)", () => {
   it("get: null when not paused, a date when paused; set: sends the wait (rounded up) or null", async () => {
     const rpc = vi.fn(async (name: string) => ({ data: name === "github_rate_pause_get" ? null : "2027-01-11T14:01:00Z", error: null }))
-    const store = createSupabasePauseStore({ rpc } as never)
+    const store = createSupabasePauseStore(() => ({ rpc }) as never)
     expect(await store.pausedUntil()).toBeNull()
     expect(await store.extend(90.2)).toEqual(new Date("2027-01-11T14:01:00Z"))
     await store.extend(null)
     expect(rpc.mock.calls.map((c) => c.slice(0, 2))).toEqual([["github_rate_pause_get"], ["github_rate_pause_set", { p_seconds: 91 }], ["github_rate_pause_set", { p_seconds: null }]])
   })
+  it("lazy: the admin client is not created when the store is built (a route that answers 401 needs no Supabase), and only once", async () => {
+    const rpc = vi.fn(async () => ({ data: null, error: null }))
+    const getDb = vi.fn(() => ({ rpc }) as never)
+    const store = createSupabasePauseStore(getDb)
+    expect(getDb).not.toHaveBeenCalled()
+    await store.pausedUntil()
+    await store.pausedUntil()
+    expect(getDb).toHaveBeenCalledTimes(1)
+  })
   it("a database error is thrown with its code only", async () => {
-    const store = createSupabasePauseStore({ rpc: async () => ({ data: null, error: { message: "secret text", code: "42501" } }) } as never)
+    const store = createSupabasePauseStore(() => ({ rpc: async () => ({ data: null, error: { message: "secret text", code: "42501" } }) }) as never)
     await expect(store.pausedUntil()).rejects.toMatchObject({ what: "rpc github_rate_pause_get", code: "42501" })
+  })
+})
+
+describe("the cache of the pause on one instance", () => {
+  const counted = (clock: { now: number }, until: number | null) => {
+    const store = { pausedUntil: vi.fn(async () => (until === null ? null : new Date(until))), extend: vi.fn(async () => new Date(clock.now + 60_000)) }
+    return { store, pause: createRatePause(store, () => new Date(clock.now)) }
+  }
+  it("a repeat read inside the window is not an RPC, also for \"not paused\"; after the window it is read again", async () => {
+    const clock = { now: T0 }
+    const free = counted(clock, null)
+    expect(await free.pause.isPaused()).toBe(false)
+    clock.now += PAUSE_CACHE_MS - 1
+    expect(await free.pause.isPaused()).toBe(false)
+    expect(free.store.pausedUntil).toHaveBeenCalledTimes(1)
+    clock.now += 2
+    await free.pause.isPaused()
+    expect(free.store.pausedUntil).toHaveBeenCalledTimes(2)
+    const busy = counted(clock, clock.now + 600_000)
+    expect(await busy.pause.isPaused()).toBe(true)
+    expect(await busy.pause.remainingSeconds()).toBe(600)
+    expect(busy.store.pausedUntil).toHaveBeenCalledTimes(1)
+  })
+  it("a saved limit updates the cache at once (no stale \"not paused\")", async () => {
+    const clock = { now: T0 }
+    const c = counted(clock, null)
+    expect(await c.pause.isPaused()).toBe(false)
+    await c.pause.remember(new GithubRateLimitError(429, 60))
+    expect(await c.pause.isPaused()).toBe(true)
+    expect(c.store.pausedUntil).toHaveBeenCalledTimes(1)
+  })
+  it("a failed read is not cached", async () => {
+    const clock = { now: T0 }
+    const store = { pausedUntil: vi.fn().mockRejectedValueOnce(new Error("x")).mockResolvedValue(null), extend: vi.fn() }
+    vi.spyOn(console, "error").mockImplementation(() => undefined)
+    const pause = createRatePause(store, () => new Date(clock.now))
+    await pause.isPaused()
+    await pause.isPaused()
+    expect(store.pausedUntil).toHaveBeenCalledTimes(2)
   })
 })
 
@@ -236,6 +285,24 @@ describe("reviews of Ana", () => {
     m.clock.now += 61_000
     await runReview(id, f.deps)
     expect(m.rows.get(id)).toMatchObject({ status: "done" })
+  })
+
+  it("a pause hit inside a review does not spend the attempt and does not give up, even on the last claim", async () => {
+    const m = memoryReviewStore()
+    const id = await seedPending(m)
+    const f = fakeReviewDeps(m)
+    for (let i = 0; i < MAX_CLAIMS - 1; i++) {
+      await m.store.claim(id, 180)
+      m.clock.now += 181_000
+    }
+    f.deps.github.getPull = async () => {
+      throw new GithubPausedError(120)
+    }
+    vi.spyOn(console, "error").mockImplementation(() => undefined)
+    await runReview(id, f.deps) // the 6th claim = MAX_CLAIMS
+    expect(m.rows.get(id)).toMatchObject({ status: "pending", attempts: MAX_CLAIMS - 1 })
+    expect(m.rows.get(id)?.ai_outcome).not.toBe("error")
+    expect(Date.parse(m.rows.get(id)!.lease_until!)).toBe(m.clock.now + 120_000)
   })
 
   it("a limit hit by a review in the drain is saved; the other pending reviews wait for the pause", async () => {

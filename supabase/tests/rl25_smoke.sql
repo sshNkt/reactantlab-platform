@@ -115,6 +115,11 @@ begin
   -- an expired pause is not reported
   update public.github_rate_pause set paused_until = now() - interval '1 second';
   if public.github_rate_pause_get() is not null then raise exception 'smoke 14: an expired pause is reported'; end if;
+  -- a missing row is created again by set (not a silent null), forward only and capped as usual
+  delete from public.github_rate_pause;
+  v_until := public.github_rate_pause_set(999999);
+  if v_until is null or v_until <> now() + interval '3600 seconds' then raise exception 'smoke 14b: missing row, got %', v_until; end if;
+  if (select count(*) from public.github_rate_pause) <> 1 then raise exception 'smoke 14c: expected one row'; end if;
   -- the client roles cannot read the table
   if has_table_privilege('anon', 'public.github_rate_pause', 'select') or has_table_privilege('authenticated', 'public.github_rate_pause', 'select') then
     raise exception 'smoke 15: client roles can read the pause';

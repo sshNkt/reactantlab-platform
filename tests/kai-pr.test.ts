@@ -344,6 +344,18 @@ describe("push of Kai's branch", () => {
     expect(w.byCode("SLOT-202").branch_heads[BRANCH]).toBe("d1".repeat(20))
   })
 
+  it("race: the App's event says D1 but the student has pushed over it (the head is another sha): no head is written and the reconcile counts the Push", async () => {
+    const { w, deps } = await withPr()
+    w.branches.set(BRANCH, 1)
+    w.branchShas.set(BRANCH, "e2".repeat(20))
+    await ev({ deps }, "push", null, push(ours, "d1".repeat(20)))
+    expect(w.byCode("SLOT-202").branch_heads[BRANCH]).not.toBe("e2".repeat(20))
+    expect(w.byCode("SLOT-202").pushed_at).toBeNull()
+    w.clock.now += 61_000
+    await reconcile({ ...deps, kai: undefined }, "u1")
+    expect(w.byCode("SLOT-202").pushed_at).not.toBeNull()
+  })
+
   it("the first push of the student counts as Push and writes the feed line; Branch stays the time of Kai's PR", async () => {
     const { w, deps } = await withPr()
     const branchAt = w.byCode("SLOT-202").branch_pushed_at

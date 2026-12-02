@@ -33,10 +33,12 @@ as $$
 declare
   v_until timestamptz;
 begin
-  update public.github_rate_pause
-  set paused_until = greatest(coalesce(paused_until, now()), now() + make_interval(secs => least(case when p_seconds is null or p_seconds < 1 then 60 else p_seconds end, 3600)))
-  where id
-  returning paused_until into v_until;
+  -- insert ... on conflict: a missing row (deleted by hand) is created again, not a silent null
+  insert into public.github_rate_pause as g (id, paused_until)
+  values (true, now() + make_interval(secs => least(case when p_seconds is null or p_seconds < 1 then 60 else p_seconds end, 3600)))
+  on conflict (id) do update
+  set paused_until = greatest(coalesce(g.paused_until, now()), excluded.paused_until)
+  returning g.paused_until into v_until;
   return v_until;
 end;
 $$;

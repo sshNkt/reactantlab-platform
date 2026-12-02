@@ -144,12 +144,24 @@ describe("the push webhook against the reconcile, both orders", () => {
     expect(obs(w)).toMatchObject({ sha: C })
   })
 
-  it("`deleted: true` for a branch that exists again records its current head, not a tombstone", async () => {
+  it("`deleted: true` for a branch that exists (created again): nothing is written, neither a tombstone nor the current sha", async () => {
     const w = await ready()
     w.branches.set(BR, 1)
     w.branchShas.set(BR, B)
     await ev(w, "push", null, { ref: `refs/heads/${BR}`, repository: { id: 900, full_name: "org/slotly-octo" }, deleted: true, after: "0".repeat(40) })
-    expect(obs(w)).toMatchObject({ sha: B })
+    expect(obs(w)).toBeUndefined()
+  })
+
+  it("race: the student pushed X, then a LATE delete event arrives -> nothing is written and the reconcile counts the student's Push", async () => {
+    const w = await ready()
+    w.branches.set(BR, 1)
+    w.branchShas.set(BR, A)
+    await ev(w, "push", null, { ref: `refs/heads/${BR}`, repository: { id: 900, full_name: "org/slotly-octo" }, deleted: true, after: "0".repeat(40) })
+    expect(obs(w)).toBeUndefined()
+    w.clock.now += 61_000
+    await reconcile(w.deps, "u1")
+    expect(pushes(w)).toHaveLength(1)
+    expect(obs(w)?.sha).toBe(A)
   })
 
   it("a 404 of get a branch WITHOUT `deleted` writes no tombstone (the reconcile heals it); the push itself is recorded", async () => {
@@ -157,6 +169,18 @@ describe("the push webhook against the reconcile, both orders", () => {
     await ev(w, "push", null, pushPayload(BR, { after: A }))
     expect(obs(w)).toBeUndefined()
     expect(pushes(w)).toHaveLength(1)
+  })
+
+  it("known limit: a push without commits during the pause is not seen by the reconcile as a Branch before the first commit", async () => {
+    const w = await ready()
+    const pause = { isPaused: async () => true, remainingSeconds: async () => 60, remember: async () => undefined }
+    w.branches.set(BR, 0)
+    w.branchShas.set(BR, A)
+    await ev({ ...w, deps: { ...w.deps, pause } }, "push", null, pushPayload(BR, { after: A, commits: [] })) // handled by nobody: the pause
+    w.clock.now += 61_000
+    await reconcile(w.deps, "u1") // after the pause: a branch with no commit ahead of main is not marked
+    expect(w.byCode("SLOT-101").branch_pushed_at).toBeNull()
+    expect(pushes(w)).toHaveLength(0)
   })
 
   it("a push without commits records no head", async () => {

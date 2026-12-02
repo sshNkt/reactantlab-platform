@@ -11,7 +11,11 @@ const asDate = (what: string, data: unknown): Date | null => {
 }
 
 /** `github_rate_pause_get` / `github_rate_pause_set` (https://supabase.com/docs/reference/javascript/rpc); the time is the database's. */
-export function createSupabasePauseStore(db: ReturnType<typeof createAdminClient> = createAdminClient()): PauseStore {
+export function createSupabasePauseStore(getDb: () => ReturnType<typeof createAdminClient> = createAdminClient): PauseStore {
+  // The admin client is created at the first call, not when the store is built: a route that answers 401 (bad signature or secret)
+  // before it needs the pause must not fail with a 500 when the Supabase variables are missing.
+  let client: ReturnType<typeof createAdminClient> | null = null
+  const db = { rpc: (...args: Parameters<ReturnType<typeof createAdminClient>["rpc"]>) => (client ??= getDb()).rpc(...args) }
   return {
     async pausedUntil() {
       const { data, error } = await db.rpc("github_rate_pause_get")
@@ -26,7 +30,9 @@ export function createSupabasePauseStore(db: ReturnType<typeof createAdminClient
   }
 }
 
-/** The pause of this deployment. The admin client is created when the pause is first used. */
+let shared: RatePause | null = null
+
+/** The pause of this deployment, one per instance (so that its short cache is shared by requests). The admin client is created when the pause is first used. */
 export function serverRatePause(): RatePause {
-  return createRatePause(createSupabasePauseStore())
+  return (shared ??= createRatePause(createSupabasePauseStore()))
 }

@@ -16,5 +16,5 @@ export function memoryPause(clock: { now: number }) {
       return new Date(state.until)
     },
   }
-  return { state, store, pause: createRatePause(store, () => new Date(clock.now)) }
+  return { state, store, pause: createRatePause(store, () => new Date(clock.now), 0) }
 }
