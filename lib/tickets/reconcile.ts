@@ -1,7 +1,7 @@
 import { nowOf, type TicketDeps } from "./deps"
 import { GithubRateLimitError, logError } from "./errors"
 import { reconcileRunsFor } from "./grade"
-import { ticketCodeOfBranch } from "./branch"
+import { SAFE_BRANCH, ticketCodeOfBranch } from "./branch"
 import { DEFAULT_BRANCH } from "./github"
 import { isOurApp } from "./kai-author"
 import { ensureKaiPulls } from "./kai-pr"
@@ -21,8 +21,7 @@ export const RECONCILE_THROTTLE_SECONDS = 60
 const BRANCH_PAGES = 3
 /** Branches of one ticket compared with main, at most (names are free after `<prefix>-NNN-`). */
 const BRANCHES_PER_TICKET = 5
-/** Same set of characters as a safe ref in a compare URL: others are skipped. A slash is allowed (`kai/cancel-booking`), not at the ends and not as `..`. */
-export const SAFE_BRANCH = /^(?!\/)(?!.*\.\.)(?!.*\/$)[A-Za-z0-9._/-]+$/
+export { SAFE_BRANCH }
 
 /** Pages of 100 pull requests read when looking for a PR whose events were lost (newest update first). */
 const RECENT_PULLS_PAGES = 3

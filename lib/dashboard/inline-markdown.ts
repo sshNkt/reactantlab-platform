@@ -2,6 +2,8 @@
  * Minimal inline markdown for ticket texts: `code` and [label](url). Pure, no HTML: the result is a list of tokens that the
  * component turns into React nodes (never innerHTML). Anything else is plain text; an unclosed backtick or bracket is literal.
  */
+import { isDocTab, sectionId } from "@/lib/docs/hash"
+
 export type InlineToken =
   | { kind: "text"; text: string }
   | { kind: "code"; text: string }
@@ -71,4 +73,13 @@ export const isDocsHref = (href: string): boolean => DOCS_LINK.test(href)
 export function docsBlobUrl(href: string, repoUrl: string | null): string | null {
   const m = DOCS_LINK.exec(href)
   return m && repoUrl ? `${repoUrl}/blob/main/${m[1]}${m[2] ?? ""}` : null
+}
+
+/** Docs are shown on the Project screen: `docs/api.md#errors` -> `/app/project#api/errors`; a file that is not one of the five docs -> null. */
+export function docsTabHref(href: string): string | null {
+  const m = DOCS_LINK.exec(href)
+  const file = m ? /^docs\/([a-z0-9-]+)\.md$/.exec(m[1]) : null
+  if (!m || !file || !isDocTab(file[1])) return null
+  const slug = m[2]?.slice(1)
+  return `/app/project#${slug ? sectionId(file[1], slug) : file[1]}`
 }

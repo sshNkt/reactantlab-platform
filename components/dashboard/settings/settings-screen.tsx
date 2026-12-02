@@ -1,16 +1,19 @@
+import Link from "next/link"
 import { CircleCheck, Clock } from "lucide-react"
 import { signOut } from "@/app/auth/actions"
-import { Button } from "@/components/ui/button"
+import { ResendInviteButton } from "@/app/app/resend-invite-button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { appCopy, dashboardCopy } from "@/lib/copy"
 import type { DashboardSession } from "@/lib/dashboard/session"
 import type { RunView } from "@/lib/projects/start-project"
 import { PageTitle } from "@/components/dashboard/shared/page-title"
+import { START_OVER_ID } from "@/lib/dashboard/start-over-id"
 import { UserAvatar } from "@/components/dashboard/shared/user-avatar"
 import { InviteBadge } from "./invite-badge"
 
 const { settings } = dashboardCopy
 
-type Props = { session: DashboardSession; run: RunView | null; repoUrl: string | null }
+type Props = { session: DashboardSession; run: RunView | null; repoUrl: string | null; ticketInWork: boolean }
 
 function Section({ id, title, children }: { id: string; title: string; children: React.ReactNode }) {
   return (
@@ -34,7 +37,7 @@ function AccessStatus({ status }: { status: string }) {
   )
 }
 
-export function SettingsScreen({ session, run, repoUrl }: Props) {
+export function SettingsScreen({ session, run, repoUrl, ticketInWork }: Props) {
   return (
     <div className="flex max-w-prose flex-col gap-6">
       <PageTitle>{dashboardCopy.nav.settings}</PageTitle>
@@ -80,12 +83,22 @@ export function SettingsScreen({ session, run, repoUrl }: Props) {
             </dd>
           </dl>
         ) : null}
-        <div>
-          {/* Reset logic is still to be discussed (ТЗ): inactive. */}
-          <Button type="button" variant="secondary" disabled>
-            {settings.startOver}
-          </Button>
-        </div>
+        {run?.invite_status === "expired" ? (
+          <div className="flex flex-col gap-2">
+            <p className="text-body-sm text-ink-muted">{appCopy.resendHint}</p>
+            <ResendInviteButton />
+          </div>
+        ) : null}
+        {/* RL-15: the reset instruction lives in the Commands panel of the ticket in work. */}
+        {ticketInWork ? (
+          <div>
+            <Link href={`/app/ticket#${START_OVER_ID}`} className={buttonVariants({ variant: "secondary" })}>
+              {settings.startOver}
+            </Link>
+          </div>
+        ) : (
+          <p className="text-body-sm text-ink-muted">{settings.startOverNone}</p>
+        )}
       </Section>
 
       <Section id="delete-title" title={settings.deleteAccount}>
@@ -98,10 +111,11 @@ export function SettingsScreen({ session, run, repoUrl }: Props) {
             className="h-8 w-full rounded-sm border border-border-control bg-surface-raised px-3 font-mono text-mono-sm text-ink disabled:opacity-50"
           />
         </label>
-        <div>
+        <div className="flex flex-col gap-2">
           <Button type="button" variant="secondary" disabled>
             {settings.deleteAccount}
           </Button>
+          <p className="text-body-sm text-ink-muted">{settings.deleteUnavailable}</p>
         </div>
       </Section>
 

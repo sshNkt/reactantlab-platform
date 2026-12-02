@@ -10,12 +10,12 @@ const withBundleAnalyzer =
     : (config: NextConfig) => config;
 
 const nextConfig: NextConfig = {
-  // Kai's files (RL-14) are read from disk at run time: put them into the server bundles that open his PR (webhook, cron, dashboard screens).
+  // Kai's files (RL-14) and the Project docs (RL-15, content/slotly/docs) are read from disk at run time: put them into the server bundles that open his PR (webhook, cron, dashboard screens).
   // https://nextjs.org/docs/app/api-reference/config/next-config-js/output#caveats
   outputFileTracingIncludes: {
     "/api/github/webhook": ["./content/slotly/kai-cancel-booking/**/*"],
     "/api/cron/reconcile": ["./content/slotly/kai-cancel-booking/**/*"],
-    "/app/**": ["./content/slotly/kai-cancel-booking/**/*"],
+    "/app/**": ["./content/slotly/kai-cancel-booking/**/*", "./content/slotly/docs/**/*"],
   },
   cacheComponents: true,
   partialPrefetching: true,

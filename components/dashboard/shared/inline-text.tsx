@@ -1,20 +1,47 @@
-import { Fragment } from "react"
-import { docsBlobUrl, isDocsHref, parseInline, type InlineToken } from "@/lib/dashboard/inline-markdown"
+import { Fragment, useId } from "react"
+import Link from "next/link"
+import { ExternalLink } from "lucide-react"
+import { dashboardCopy } from "@/lib/copy"
+import { docsBlobUrl, docsTabHref, isDocsHref, parseInline, type InlineToken } from "@/lib/dashboard/inline-markdown"
 
 const codeClass = "font-mono text-mono-sm text-ink"
 export const linkClass = "rounded-sm text-primary underline underline-offset-4 hover:text-accent-hover"
 
-function Tokens({ tokens, repoUrl }: { tokens: ReadonlyArray<InlineToken>; repoUrl: string | null }) {
+function Tokens({ tokens, repoUrl, idPrefix }: { tokens: ReadonlyArray<InlineToken>; repoUrl: string | null; idPrefix: string }) {
   return (
     <>
       {tokens.map((token, i) => {
         if (token.kind === "text") return <Fragment key={i}>{token.text}</Fragment>
         if (token.kind === "code") return <code key={i} className={codeClass}>{token.text}</code>
-        const href = docsBlobUrl(token.href, repoUrl)
-        const label = <Tokens tokens={token.label} repoUrl={repoUrl} />
-        if (href) {
+        const blob = docsBlobUrl(token.href, repoUrl)
+        const tab = docsTabHref(token.href)
+        const label = <Tokens tokens={token.label} repoUrl={repoUrl} idPrefix={`${idPrefix}-${i}`} />
+        // RL-15: a docs link opens the section on the Project screen; a spare link to the same file in the student's repository sits next to it.
+        if (tab) {
           return (
-            <a key={i} href={href} target="_blank" rel="noopener noreferrer" className={linkClass}>
+            <Fragment key={i}>
+              <Link id={`${idPrefix}-${i}`} href={tab} className={linkClass}>
+                {label}
+              </Link>
+              {blob ? (
+                <a
+                  href={blob}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={dashboardCopy.project.openInRepo}
+                  aria-describedby={`${idPrefix}-${i}`}
+                  title={dashboardCopy.project.openInRepo}
+                  className="ml-1 inline-flex rounded-sm align-middle text-ink-muted hover:text-ink"
+                >
+                  <ExternalLink aria-hidden="true" strokeWidth={1.5} className="size-3.5" />
+                </a>
+              ) : null}
+            </Fragment>
+          )
+        }
+        if (blob) {
+          return (
+            <a key={i} href={blob} target="_blank" rel="noopener noreferrer" className={linkClass}>
               {label}
             </a>
           )
@@ -26,7 +53,8 @@ function Tokens({ tokens, repoUrl }: { tokens: ReadonlyArray<InlineToken>; repoU
   )
 }
 
-/** Renders `code` and docs links of a ticket text as React nodes. Links lead to the file in the student's repository. */
+/** Renders `code` and docs links of a ticket text as React nodes. A docs link opens the Project screen; the file in the student's repository is a second link. */
 export function InlineText({ text, repoUrl }: { text: string; repoUrl: string | null }) {
-  return <Tokens tokens={parseInline(text)} repoUrl={repoUrl} />
+  const idPrefix = `doc-link${useId()}`
+  return <Tokens tokens={parseInline(text)} repoUrl={repoUrl} idPrefix={idPrefix} />
 }

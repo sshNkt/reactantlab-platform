@@ -59,6 +59,7 @@ export async function resendInviteAction(): Promise<StartProjectState> {
     return { status: "error" }
   }
   revalidatePath("/app")
+  revalidatePath("/app/settings")
   return { status: "done" }
 }
 

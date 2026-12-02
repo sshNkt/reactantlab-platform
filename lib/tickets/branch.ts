@@ -41,3 +41,6 @@ export function ticketByCustomBranch<T extends { branch_name: string; code: stri
 export function ticketCodeOfBranch(tickets: readonly { branch_name: string; code: string }[], ref: string | null | undefined, prefix: string | null | undefined): string | null {
   return ticketCodeFromBranch(ref, prefix) ?? ticketByCustomBranch(tickets, ref, prefix)?.code ?? null
 }
+
+/** Same set of characters as a safe ref in a compare URL: others are skipped. A slash is allowed (`kai/cancel-booking`), not at the ends and not as `..`. */
+export const SAFE_BRANCH = /^(?!\/)(?!.*\.\.)(?!.*\/$)[A-Za-z0-9._/-]+$/
