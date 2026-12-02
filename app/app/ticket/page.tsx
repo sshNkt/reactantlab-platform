@@ -3,9 +3,8 @@ import { currentTicket, loadSprintView, reconcileForScreen, type TicketItem } fr
 import { TicketScreen } from "@/components/dashboard/ticket/ticket-screen"
 import { TicketLive } from "@/components/dashboard/ticket/ticket-live"
 import { ticketStatusOf } from "@/lib/dashboard/ticket-status"
-import { PageTitle } from "@/components/dashboard/shared/page-title"
+import { TicketEmpty } from "@/components/dashboard/ticket/ticket-empty"
 import { errorLine } from "@/lib/tickets/errors"
-import { dashboardCopy } from "@/lib/copy"
 import { chatEnabled } from "@/lib/chat/enabled"
 import { loadChatView } from "@/lib/chat/load"
 import { createSupabaseChatStore } from "@/lib/chat/store"
@@ -26,8 +25,8 @@ export default async function TicketPage({ searchParams }: Props) {
   const code = typeof requested === "string" ? requested : null
   const ticket = view ? (view.tickets.find((t) => t.code === code) ?? currentTicket(view.tickets)) : null
   if (!view || !ticket) {
-    // No project or no tickets yet: nothing to show on this screen beyond its title.
-    return <PageTitle>{dashboardCopy.nav.ticket}</PageTitle>
+    // No project or no tickets yet: the title and a pointer to Home.
+    return <TicketEmpty />
   }
   const index = view.tickets.indexOf(ticket)
   const opensAfter = ticket.status === "locked" ? (view.tickets[index - 1]?.code ?? null) : null

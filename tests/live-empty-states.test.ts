@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest"
 import { RetroScreen } from "@/components/dashboard/retro/retro-screen"
 import { StandupScreen } from "@/components/dashboard/standup/standup-screen"
 import { TeamScreen } from "@/components/dashboard/team/team-screen"
+import { TicketEmpty } from "@/components/dashboard/ticket/ticket-empty"
 import { TicketScreen } from "@/components/dashboard/ticket/ticket-screen"
 import type { TicketItem } from "@/lib/dashboard/load-sprint"
 
@@ -90,6 +91,17 @@ describe("empty states of the live walkthrough", () => {
     expect(out).toContain("Nothing yet. Your team learns how you work as you ship tickets.")
     expect(out).not.toContain("Delete anything")
     expect(out).not.toContain("Ask Kai")
+  })
+})
+
+describe("RL-07: ticket screen before the project starts", () => {
+  it("title, the approved text and Home as a link to /app", () => {
+    const out = html(createElement(TicketEmpty))
+    expect(out).toMatch(/<h1[^>]*>Ticket<\/h1>/)
+    expect(out).toContain('No ticket yet. Start your project on <a')
+    expect(out).toContain('href="/app"')
+    expect(out).toMatch(/<a[^>]*class="[^"]*\bunderline\b[^"]*"/)
+    expect(out).toContain(">Home</a> to get your first one.")
   })
 })
 

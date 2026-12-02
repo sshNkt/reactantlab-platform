@@ -2,7 +2,7 @@ import { Fragment } from "react"
 import { docsBlobUrl, isDocsHref, parseInline, type InlineToken } from "@/lib/dashboard/inline-markdown"
 
 const codeClass = "font-mono text-mono-sm text-ink"
-const linkClass = "rounded-sm text-primary underline underline-offset-4 hover:text-accent-hover"
+export const linkClass = "rounded-sm text-primary underline underline-offset-4 hover:text-accent-hover"
 
 function Tokens({ tokens, repoUrl }: { tokens: ReadonlyArray<InlineToken>; repoUrl: string | null }) {
   return (
