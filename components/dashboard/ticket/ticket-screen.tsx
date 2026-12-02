@@ -1,5 +1,5 @@
 import { dashboardCopy } from "@/lib/copy"
-import { ticketCommands } from "@/lib/dashboard/ticket-commands"
+import { startOverOf, ticketCommands } from "@/lib/dashboard/ticket-commands"
 import { stepHint } from "@/lib/dashboard/step-hint"
 import { criteriaRows, noticeOf } from "@/lib/dashboard/criteria-view"
 import type { TicketItem } from "@/lib/dashboard/load-sprint"
@@ -41,6 +41,7 @@ export function TicketScreen({ ticket, opensAfter, repo, ticketPrefix, chat, rev
   const hint = stepHint(currentStepKey(steps), ticket.branchName, ticket.type)
 
   const commands = ticketCommands(ticket.type, ticket.branchName, repoUrl)
+  const startOver = startOverOf({ type: ticket.type, status: ticket.status, branch: ticket.branch, branchName: ticket.branchName })
   // A PR merged without passing tests: the ticket is open again and has no PR until a new one is linked.
   const mergedUnpassed = ticket.mergedUnpassedPr !== null && ticket.pr_number === null && ticket.status !== "done"
   const notice = mergedUnpassed ? { text: dashboardCopy.ticket.notices.mergedUnpassed, hard: false } : noticeOf(report, ticket.code, ticketPrefix, ticket.type)
@@ -89,7 +90,7 @@ export function TicketScreen({ ticket, opensAfter, repo, ticketPrefix, chat, rev
       {locked ? null : (
         <aside className="flex w-full flex-col gap-4 lg:sticky lg:top-20 lg:w-80 lg:shrink-0 lg:self-start">
           {ticket.aiTip ? <AiTip text={ticket.aiTip} repoUrl={repoUrl} /> : null}
-          <Commands commands={commands} codespaceHref={repoUrl} />
+          <Commands commands={commands} codespaceHref={repoUrl} startOver={startOver} />
           {chat ? <KaiChat ticketRunId={ticket.id} initial={chat} closed={ticket.status === "done"} /> : null}
         </aside>
       )}

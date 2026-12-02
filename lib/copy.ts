@@ -463,6 +463,13 @@ export const dashboardCopy = {
     earlierReviews: "Earlier reviews",
     aiTip: "AI tip",
     commands: "Commands",
+    // RL-15 (ТЗ дашборд, «Дополнения P6», Kai/SLOT-202): the reset instruction in the Commands panel.
+    startOver: {
+      title: "Start this ticket over",
+      explainer:
+        "This resets your branch to main. Uncommitted changes and commits on this branch will be lost. Your pull request closes, so open a new one after you push. Your attempts and reviews so far still count.",
+      codeReview: "This ticket works on Kai's pull request, so it can't be started over. Push your fixes to Kai's branch instead.",
+    },
     codespace: "Open in a Codespace",
     askKai: "Ask Kai",
     close: "Close",
@@ -567,8 +574,6 @@ export const dashboardCopy = {
       { value: "conventions", label: "Conventions" },
     ],
     openInRepo: "Open in repository",
-    stubPrefix: "This tab shows",
-    stubSuffix: "from your repository.",
   },
   settings: {
     account: "Account",
@@ -577,6 +582,8 @@ export const dashboardCopy = {
     githubLogin: "GitHub login",
     email: "Email",
     startOver: "Start this ticket over",
+    startOverNone: "You can start a ticket over once you're working on one.",
+    deleteUnavailable: "Account deletion isn't available yet.",
     deleteExplainer: "This deletes your profile, team memory and history. Your repository is archived.",
     deleteConfirm: "Type your GitHub login to confirm.",
   },
