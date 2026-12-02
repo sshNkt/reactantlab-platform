@@ -402,6 +402,10 @@ export const dashboardCopy = {
     tests: { passed: "Passed", failed: "Failed", running: "Running", error: "Error" },
   },
   ticket: {
+    // RL-07 (ТЗ дашборд, "Пустые состояния живого прохождения"): before the project starts. `emptyLink` is the link inside the sentence.
+    emptyBefore: "No ticket yet. Start your project on ",
+    emptyLink: "Home",
+    emptyAfter: " to get your first one.",
     steps: { read: "Read", branch: "Branch", push: "Push", pr: "PR", tests: "Tests", merge: "Merge" },
     branchHint: "Create the ticket branch:",
     // Hints of the current step (ТЗ дашборд, «Дополнения P6, вторая порция»). Push shows the command below the text.
