@@ -1,4 +1,4 @@
-import { logError } from "@/lib/tickets/errors"
+import { GithubRateLimitError, logError } from "@/lib/tickets/errors"
 import { leaseEnd } from "./clock"
 import { currentTarget, findOwnApprove, recordApprovedSafely } from "./target"
 import type { ReviewDeps, ReviewPatch, ReviewRow } from "./types"
@@ -31,6 +31,8 @@ async function lastApprove(deps: ReviewDeps, row: ReviewRow, token: string): Pro
     await deps.store.update(row.id, token, { status: "done", github_review_id: reviewId, ...(row.ai_outcome === null ? { ai_outcome: "error" as const } : {}) })
     return "done"
   } catch (e) {
+    // RL-25: the rate limit is not a failure of the approve: it goes up, the row is not given up.
+    if (e instanceof GithubRateLimitError) throw e
     logError("review last approve failed", e, "reviews")
     return "failed"
   }
@@ -51,6 +53,7 @@ async function approvedAlready(deps: ReviewDeps, row: ReviewRow, token: string):
     await deps.store.update(row.id, token, { status: "done", github_review_id: reviewId, ...(row.ai_outcome === null ? { ai_outcome: "error" as const } : {}) })
     return true
   } catch (e) {
+    if (e instanceof GithubRateLimitError) throw e
     logError("review approve check failed", e, "reviews")
     return false
   }
@@ -60,7 +63,7 @@ async function approvedAlready(deps: ReviewDeps, row: ReviewRow, token: string):
  * The review cannot be finished: after one last approve without a text (see lastApprove) and a check that no approve of ours is on the PR already (approvedAlready), the row is closed without an approve.
  * A text of Ana for the current diff (ok or reused) is kept; otherwise outcome "error" and no text.
  * The loud line is written only after the guarded write succeeded (a row that a new grade reset is not touched and not logged).
- * Only the id is logged.
+ * Only the id is logged. A GitHub rate limit (real or obeyed pause) is thrown to the caller (the worker pauses the row), never counted as a failure: no gave_up.
  */
 export async function giveUp(deps: ReviewDeps, row: ReviewRow, token: string): Promise<void> {
   if ((await lastApprove(deps, row, token)) === "done") return

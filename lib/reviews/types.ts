@@ -38,7 +38,7 @@ export type ReviewRow = {
   updated_at: string
 }
 
-/** What a worker may write (never the grade pair, verdict or block_reason: only a new grade changes those). `lease_until` extends the lease together with a write. */
+/** What a worker may write (never the grade pair, verdict or block_reason: only a new grade changes those). `lease_until` extends the lease together with a write. `attempts` is written only to give back the claim that the GitHub rate limit used up (RL-25); a claim itself is counted by claim_review. */
 export type ReviewPatch = Partial<Pick<ReviewRow, "status" | "ai_outcome" | "diff_hash" | "reused_from" | "comment" | "rubric_scores" | "github_review_id" | "ai_call_id" | "lease_until" | "close_reason" | "attempts">>
 
 export type UpsertReviewInput = {

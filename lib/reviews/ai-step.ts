@@ -22,6 +22,7 @@ const isFinished = (o: AiOutcome | null): boolean => o === "ok" || o === "reused
  * 1. the diff is too large to download: too_large, no call;
  * 2. the diff without lock files is above MAX_REVIEW_DIFF_BYTES: too_large, no call;
  * 3. this review already has Ana's text for exactly this diff (same hash): keep it, no call;
+ * 3b. the stored outcome is "error" of a paid call (ai_call_id set) for exactly this diff: kept, no call;
  * 4. another review of the same ticket run has a text for this diff (the same code at another commit): reuse it, no call;
  * 5. after MAX_ATTEMPTS claims that did not finish, or without the ticket content: error, no call;
  * 6. callAi(review). Any refusal or failure only means no comment: the learner is approved by the tests (reviewAction in lib/ai/review-outcome.ts).
@@ -34,6 +35,8 @@ export async function decideAi(deps: ReviewDeps, row: ReviewRow, ticket: ReviewT
   const reviewDiff = filterLockfiles(diff.text)
   if (byteLength(reviewDiff) > MAX_REVIEW_DIFF_BYTES) return withoutText("too_large", hash)
   if (isFinished(row.ai_outcome) && row.diff_hash === hash) return { patch: { diff_hash: hash }, comment: row.comment }
+  // RL-25: a paid answer that could not be parsed was stored with its call id: for the same diff it is not paid for again.
+  if (row.ai_outcome === "error" && row.ai_call_id !== null && row.diff_hash === hash) return { patch: { diff_hash: hash }, comment: null }
 
   const earlier = await deps.store.findReusable(row.ticket_run_id, hash, row.id)
   if (earlier?.comment) {

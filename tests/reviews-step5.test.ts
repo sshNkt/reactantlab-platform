@@ -4,6 +4,8 @@ import { CLAIM_BACKOFF_MINUTES, MAX_CLAIMS, REVIEW_PIPELINE_LIVE } from "@/lib/r
 import { createReviewGithub } from "@/lib/reviews/github"
 import { createReviewHooks } from "@/lib/reviews/on-grade"
 import { retryAfter, runReview } from "@/lib/reviews/worker"
+import { GithubPausedError, GithubRateLimitError } from "@/lib/tickets/errors"
+import { memoryPause } from "./stubs/pause"
 import type { TicketRun } from "@/lib/tickets/types"
 import { BOT_ID, fakeReviewDeps, DIFF, hashOf, HEAD, HEAD2, memoryReviewStore, seedPending, testsResult } from "./stubs/review-world"
 
@@ -16,8 +18,8 @@ describe("the pipeline is on", () => {
   it("REVIEW_PIPELINE_LIVE is true", () => expect(REVIEW_PIPELINE_LIVE).toBe(true))
 })
 
-describe("worker order: reads before the write of the AI result", () => {
-  it("bot and listReviews come before the update with the decision, and only the POST after it", async () => {
+describe("worker order: the AI result is written before the next GitHub read", () => {
+  it("the update with the decision comes right after the AI call, then bot and listReviews, then the POST", async () => {
     const m = memoryReviewStore()
     const id = await seedPending(m)
     const f = fakeReviewDeps(m)
@@ -34,7 +36,7 @@ describe("worker order: reads before the write of the AI result", () => {
     const approve = f.deps.github.approve
     f.deps.github.approve = async (...a) => (events.push("approve"), approve(...a))
     await runReview(id, f.deps)
-    expect(events).toEqual(["bot", "listReviews", "update:ok", "approve", "update:done"])
+    expect(events).toEqual(["update:ok", "bot", "listReviews", "approve", "update:done"])
     expect(f.calls.approve[0].commitId).toBe(HEAD)
   })
 
@@ -48,7 +50,7 @@ describe("worker order: reads before the write of the AI result", () => {
     expect(m.rows.get(id)).toMatchObject({ status: "done", github_review_id: 9 })
   })
 
-  it("adopts our own approve of this commit found before the write", async () => {
+  it("adopts our own approve of this commit found after the write", async () => {
     const m = memoryReviewStore()
     const id = await seedPending(m)
     const f = fakeReviewDeps(m, { reviews: [{ id: 31, state: "APPROVED", commitId: HEAD, authorId: BOT_ID }] })
@@ -326,5 +328,112 @@ describe("reconcile: a cheap select before the upsert", () => {
     const hooks = createReviewHooks({ store: m.store })
     await hooks.ensureForTicket(ticket({ id: 900, attempt: 1 }))
     expect(m.rows.size).toBe(1)
+  })
+})
+
+describe("RL-25: the GitHub rate limit and the paid answer of Ana", () => {
+  const limitKinds: [string, () => Error][] = [
+    ["an obeyed pause", () => new GithubPausedError(120)],
+    ["a real rate limit", () => new GithubRateLimitError(429, 120)],
+  ]
+
+  it("a pause on listReviews after the AI call: the answer is stored, the next claim after the pause calls the AI no more, the text of Ana stays", async () => {
+    quiet()
+    const m = memoryReviewStore()
+    const id = await seedPending(m)
+    const f = fakeReviewDeps(m)
+    const list = f.deps.github.listReviews
+    let first = true
+    f.deps.github.listReviews = async (...a) => {
+      if (first) {
+        first = false
+        throw new GithubPausedError(120)
+      }
+      return list(...a)
+    }
+    await runReview(id, f.deps)
+    expect(f.ai).toHaveBeenCalledTimes(1)
+    expect(m.rows.get(id)).toMatchObject({ status: "pending", ai_outcome: "ok", comment: "Nice work.", attempts: 0 })
+    m.clock.now += 121_000
+    await runReview(id, f.deps)
+    expect(f.ai).toHaveBeenCalledTimes(1)
+    expect(f.calls.approve).toEqual([{ commitId: HEAD, body: "Nice work." }])
+    expect(m.rows.get(id)).toMatchObject({ status: "done", ai_outcome: "ok", comment: "Nice work.", github_review_id: 4242 })
+  })
+
+  it("a pause between the AI call and the approve POST: one paid call in all, the text goes into the approve after the pause", async () => {
+    quiet()
+    const m = memoryReviewStore()
+    const id = await seedPending(m)
+    const f = fakeReviewDeps(m)
+    const approve = f.deps.github.approve
+    let first = true
+    f.deps.github.approve = async (...a) => {
+      if (first) {
+        first = false
+        throw new GithubPausedError(120)
+      }
+      return approve(...a)
+    }
+    await runReview(id, f.deps)
+    m.clock.now += 121_000
+    await runReview(id, f.deps)
+    expect(f.ai).toHaveBeenCalledTimes(1)
+    expect(f.calls.approve).toEqual([{ commitId: HEAD, body: "Nice work." }])
+    expect(m.rows.get(id)).toMatchObject({ status: "done", comment: "Nice work." })
+  })
+
+  it("a paid answer that could not be parsed (error with a call id) is not paid for again for the same diff", async () => {
+    quiet()
+    const m = memoryReviewStore()
+    const id = await seedPending(m, { ai_outcome: "error", ai_call_id: "call-0", diff_hash: hashOf(DIFF), comment: null })
+    const f = fakeReviewDeps(m)
+    await runReview(id, f.deps)
+    expect(f.ai).not.toHaveBeenCalled()
+    expect(f.calls.approve).toEqual([{ commitId: HEAD, body: null }])
+    expect(m.rows.get(id)).toMatchObject({ status: "done", ai_outcome: "error" })
+  })
+
+  it.each(limitKinds)("%s on the LAST claim (MAX_CLAIMS): the attempt is given back, the lease is until the end of the pause, no giveUp", async (_name, make) => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    const m = memoryReviewStore()
+    const id = await seedPending(m, { attempts: MAX_CLAIMS - 1 })
+    const f = fakeReviewDeps(m)
+    f.deps.github.getDiff = async () => {
+      throw make()
+    }
+    await runReview(id, f.deps)
+    const row = m.rows.get(id)!
+    expect(row).toMatchObject({ status: "pending", attempts: MAX_CLAIMS - 1, close_reason: null })
+    expect(Date.parse(row.lease_until!)).toBe(m.clock.now + 120_000)
+    expect(f.calls.approve).toEqual([])
+    expect(err).not.toHaveBeenCalledWith(expect.stringContaining("gave_up"))
+  })
+
+  it.each(limitKinds)("%s inside the giveUp of a claim above MAX_CLAIMS: not a failure, the row is not given up", async (_name, make) => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    const m = memoryReviewStore()
+    const id = await seedPending(m, { attempts: MAX_CLAIMS })
+    const f = fakeReviewDeps(m)
+    f.deps.github.listReviews = async () => {
+      throw make()
+    }
+    await runReview(id, f.deps)
+    expect(m.rows.get(id)).toMatchObject({ status: "pending", attempts: MAX_CLAIMS, close_reason: null })
+    expect(err).not.toHaveBeenCalledWith(expect.stringContaining("gave_up"))
+  })
+
+  it("a real rate limit is saved as a pause; an obeyed one is not saved again", async () => {
+    quiet()
+    const m = memoryReviewStore()
+    const p = memoryPause(m.clock)
+    const id = await seedPending(m)
+    const f = fakeReviewDeps(m)
+    f.deps.pause = p.pause
+    f.deps.github.getDiff = async () => {
+      throw new GithubRateLimitError(429, 120)
+    }
+    await runReview(id, f.deps)
+    expect(p.state.extended).toEqual([120])
   })
 })

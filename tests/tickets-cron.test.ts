@@ -215,6 +215,24 @@ describe("log lines of errors", () => {
   })
 })
 
+describe("errorCode: Node system error codes", () => {
+  const withCode = (code: unknown) => Object.assign(new Error("connect to 10.0.0.1 failed"), { code })
+  it("a Node code of the shape E[A-Z0-9_]+ (up to 32 characters) is kept, without a status", () => {
+    expect(errorCode(withCode("ECONNRESET"))).toEqual({ code: "unknown", nodeCode: "ECONNRESET" })
+    expect(errorLine("sweep", withCode("ETIMEDOUT"))).toBe("[tickets] sweep unknown code=ETIMEDOUT")
+    expect(errorCode(withCode("E" + "A".repeat(31)))).toMatchObject({ nodeCode: "E" + "A".repeat(31) })
+  })
+  it("any other code is unknown, and the text of the error is never printed", () => {
+    for (const bad of ["E" + "A".repeat(32), "econnreset", "ERR code", "SELECT 1", "PGRST301", "", 42, null, undefined, "E"]) {
+      expect(errorCode(withCode(bad))).toEqual({ code: "unknown" })
+    }
+    expect(errorLine("sweep", withCode("secret=1"))).toBe("[tickets] sweep unknown")
+  })
+  it("an HTTP status wins over a Node code", () => {
+    expect(errorCode(Object.assign(withCode("ECONNRESET"), { status: 502 }))).toEqual({ code: "github_http", status: 502 })
+  })
+})
+
 describe("DbError in the log", () => {
   it("logErrorDetailed prints the code and the fixed label only, never the driver message", () => {
     const err = vi.spyOn(console, "error").mockImplementation(() => undefined)

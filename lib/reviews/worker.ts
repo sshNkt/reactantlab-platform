@@ -1,4 +1,4 @@
-import { GithubPausedError, GithubRateLimitError, logError } from "@/lib/tickets/errors"
+import { GithubRateLimitError, logError, SECONDARY_LIMIT_MIN_WAIT_SECONDS } from "@/lib/tickets/errors"
 import { decideAi } from "./ai-step"
 import { giveUp } from "./give-up"
 import { currentTarget, findOwnApprove, recordApprovedSafely } from "./target"
@@ -10,7 +10,9 @@ import type { ReviewDeps, ReviewPatch, ReviewRow } from "./types"
  * The approve is posted once per commit: a stored github_review_id is NOT trusted (GitHub may have dismissed that review after a push and a
  * force-push back); our own APPROVED review of exactly `row.head_sha` is looked up every time and adopted; else a new one is posted for
  * `row.head_sha` (commit_id is always sent, see ReviewGithub.approve), without a body when Ana has no text.
- * The lookups run BEFORE the AI result is written (they are reads); after that write, which is the last check of the lease, only the POST is left.
+ * RL-25: the AI result is written right after the paid call, BEFORE any further GitHub request (a pause or a failure there must not lose the paid
+ * answer: the next claim finds it stored for this diff and does not call the AI again). The write extends the lease; after the lookup of our own
+ * approve the lease is checked and extended once more, and only the POST is left.
  */
 async function processClaimed(row: ReviewRow, token: string, deps: ReviewDeps, written: (patch: ReviewPatch) => void): Promise<void> {
   // Every write needs the lease and a pending row; false = a new grade reset the row (or the lease was lost): stop, nothing more is sent.
@@ -25,11 +27,13 @@ async function processClaimed(row: ReviewRow, token: string, deps: ReviewDeps, w
   }
   const diff = await deps.github.getDiff(target.repo, target.pr, MAX_DIFF_DOWNLOAD_BYTES)
   const decision = await decideAi(deps, row, ticket, diff)
-  const existing = await findOwnApprove(deps, row, target)
-  // This write also extends the lease: the AI call may have used most of it, and the POST must not run on an expired one.
+  // This write also extends the lease: the AI call may have used most of it.
   if (!(await write({ ...decision.patch, lease_until: leaseEnd(deps) }))) return
   // A failure after this point must see what is stored now (the outcome and the text of this claim), see onFailure.
   written(decision.patch)
+  const existing = await findOwnApprove(deps, row, target)
+  // The last check of the lease (it is extended too): the lookup may have been slow, and only the POST follows.
+  if (!(await deps.store.setLeaseUntil(row.id, token, new Date(leaseEnd(deps))))) return
   const reviewId = existing ?? (await deps.github.approve(target.repo, target.pr, row.head_sha, decision.comment))
   // A feed line for an approve that is not the stored one (new, or adopted from GitHub); the same commit of the ticket never makes a second line.
   if (reviewId !== row.github_review_id) await recordApprovedSafely(deps, ticket, row.head_sha)
@@ -42,11 +46,33 @@ export const retryAfter = (attempts: number, now: Date): Date => {
   return new Date(now.getTime() + minutes * 60_000)
 }
 
-/** `giveUp` never lets an error out, and is never repeated for the same claim. */
+/**
+ * RL-25: the GitHub rate limit (a real one or only the obeyed pause) is not a failure of the review, on any claim, the last one included: the
+ * limit is saved as a pause (a real one; an obeyed pause is not extended), the attempt this claim counted is given back and the lease is pushed
+ * to the end of the pause. No giveUp. What bounds the wait: nothing but GitHub itself; the row stays pending and every claim is refunded while
+ * the limit lasts (the stored pause is at most one hour, and a limit without a stated wait counts the documented minimum of 60 s).
+ * Never throws.
+ */
+async function onRateLimit(row: ReviewRow, token: string, deps: ReviewDeps, error: GithubRateLimitError): Promise<void> {
+  try {
+    await deps.pause?.remember(error)
+    const wait = Math.max(1, error.retryAfterSeconds ?? SECONDARY_LIMIT_MIN_WAIT_SECONDS)
+    await deps.store.update(row.id, token, { attempts: Math.max(0, row.attempts - 1), lease_until: new Date(nowOf(deps).getTime() + wait * 1000).toISOString() })
+  } catch (e) {
+    logError("review pause handling failed", e, "reviews")
+  }
+}
+
+/** `giveUp` never lets an error out (except it hands a rate limit to onRateLimit), and is never repeated for the same claim. */
 async function giveUpSafely(deps: ReviewDeps, row: ReviewRow, token: string): Promise<void> {
   try {
     await giveUp(deps, row, token)
   } catch (e) {
+    if (e instanceof GithubRateLimitError) {
+      logError("review failed", e, "reviews")
+      await onRateLimit(row, token, deps, e)
+      return
+    }
     logError("review give up failed", e, "reviews")
   }
 }
@@ -54,17 +80,8 @@ async function giveUpSafely(deps: ReviewDeps, row: ReviewRow, token: string): Pr
 /** A caught failure of a claim: the last claim gives up (with the row as it is stored now), any other pushes the lease by the backoff. Never throws. */
 async function onFailure(row: ReviewRow, token: string, deps: ReviewDeps, error: unknown): Promise<void> {
   logError("review failed", error, "reviews")
-  // RL-25: a rate limit caught here is saved as a pause (the later reviews wait for it); the row is retried by the usual backoff.
-  if (error instanceof GithubRateLimitError) await deps.pause?.remember(error)
-  // RL-25: a pause that is only obeyed (no request was sent) is not a failure of the review: the claim is given back (the attempt this claim
-  // counted is refunded) and the lease is pushed to the end of the pause. No giveUp, even on the last claim.
-  if (error instanceof GithubPausedError) {
-    try {
-      const wait = Math.max(1, error.retryAfterSeconds ?? 60)
-      await deps.store.update(row.id, token, { attempts: Math.max(0, row.attempts - 1), lease_until: new Date(nowOf(deps).getTime() + wait * 1000).toISOString() })
-    } catch (e) {
-      logError("review pause handling failed", e, "reviews")
-    }
+  if (error instanceof GithubRateLimitError) {
+    await onRateLimit(row, token, deps, error)
     return
   }
   if (row.attempts >= MAX_CLAIMS) {
