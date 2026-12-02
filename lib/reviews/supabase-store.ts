@@ -9,7 +9,7 @@ import type { ReviewStore, ReviewTicket } from "./types"
 type Db = ReturnType<typeof createAdminClient>
 
 const ROW_COLUMNS =
-  "id, user_id, ticket_run_id, head_sha, grade_run_id, grade_run_attempt, status, ai_outcome, diff_hash, reused_from, comment, rubric_scores, verdict, block_reason, github_review_id, close_reason, ai_call_id, attempts, lease_until, lease_token, updated_at"
+  "id, user_id, ticket_run_id, head_sha, grade_run_id, grade_run_attempt, status, ai_outcome, diff_hash, reused_from, comment, rubric_scores, verdict, block_reason, github_review_id, close_reason, ai_call_id, attempts, lease_until, lease_token, updated_at, created_at"
 /** The columns the screens read: no lease, hash or user id. */
 const VIEW_COLUMNS = "id, head_sha, grade_run_id, grade_run_attempt, status, verdict, block_reason, ai_outcome, comment, rubric_scores, github_review_id, close_reason, updated_at, reused_from"
 const CONTENT_COLUMNS = "tickets!inner(code, title, description, acceptance_criteria, review_notes)"

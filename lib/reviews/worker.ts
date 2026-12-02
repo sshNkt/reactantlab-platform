@@ -3,7 +3,7 @@ import { decideAi } from "./ai-step"
 import { giveUp } from "./give-up"
 import { currentTarget, findOwnApprove, recordApprovedSafely } from "./target"
 import { leaseEnd, nowOf } from "./clock"
-import { CLAIM_BACKOFF_MINUTES, LEASE_SECONDS, MAX_CLAIMS, MAX_DIFF_DOWNLOAD_BYTES } from "./config"
+import { CLAIM_BACKOFF_MINUTES, LEASE_SECONDS, MAX_CLAIMS, MAX_DIFF_DOWNLOAD_BYTES, RATE_LIMIT_MAX_PAUSE_SECONDS, RATE_LIMIT_REFUND_WINDOW_MS } from "./config"
 import type { ReviewDeps, ReviewPatch, ReviewRow } from "./types"
 
 /**
@@ -49,15 +49,28 @@ export const retryAfter = (attempts: number, now: Date): Date => {
 /**
  * RL-25: the GitHub rate limit (a real one or only the obeyed pause) is not a failure of the review, on any claim, the last one included: the
  * limit is saved as a pause (a real one; an obeyed pause is not extended), the attempt this claim counted is given back and the lease is pushed
- * to the end of the pause. No giveUp. What bounds the wait: nothing but GitHub itself; the row stays pending and every claim is refunded while
- * the limit lasts (the stored pause is at most one hour, and a limit without a stated wait counts the documented minimum of 60 s).
+ * to the end of the pause (at most RATE_LIMIT_MAX_PAUSE_SECONDS; a limit without a stated wait counts the documented minimum of 60 s). No giveUp.
+ * What bounds the wait: RATE_LIMIT_REFUND_WINDOW_MS from the creation of the row (`created_at`). Past it the limit is handled as any other failure
+ * (the attempt stays used, MAX_CLAIMS and giveUp apply as always). A log line with the id of the review is written when an attempt is given back.
  * Never throws.
  */
-async function onRateLimit(row: ReviewRow, token: string, deps: ReviewDeps, error: GithubRateLimitError): Promise<void> {
+async function onRateLimit(row: ReviewRow, token: string, deps: ReviewDeps, error: GithubRateLimitError, fromGiveUp = false): Promise<void> {
   try {
     await deps.pause?.remember(error)
-    const wait = Math.max(1, error.retryAfterSeconds ?? SECONDARY_LIMIT_MIN_WAIT_SECONDS)
-    await deps.store.update(row.id, token, { attempts: Math.max(0, row.attempts - 1), lease_until: new Date(nowOf(deps).getTime() + wait * 1000).toISOString() })
+    const now = nowOf(deps)
+    const wait = Math.min(RATE_LIMIT_MAX_PAUSE_SECONDS, Math.max(1, error.retryAfterSeconds ?? SECONDARY_LIMIT_MIN_WAIT_SECONDS))
+    const pauseEnd = new Date(now.getTime() + wait * 1000)
+    const waitedMs = now.getTime() - Date.parse(row.created_at)
+    // An unreadable creation time counts as "waited too long": the safe side (the old rules), never an endless refund.
+    if (waitedMs <= RATE_LIMIT_REFUND_WINDOW_MS) {
+      if (await deps.store.update(row.id, token, { attempts: Math.max(0, row.attempts - 1), lease_until: pauseEnd.toISOString() })) {
+        console.warn(`[reviews] rate_limited_refund review=${row.id} wait_s=${wait}`)
+      }
+      return
+    }
+    // Past the window the limit is an ordinary failure. Inside giveUp there is nothing more to do than to wait out the pause: the next claim tries again.
+    if (fromGiveUp) await deps.store.setLeaseUntil(row.id, token, pauseEnd)
+    else await ordinaryFailure(row, token, deps)
   } catch (e) {
     logError("review pause handling failed", e, "reviews")
   }
@@ -69,21 +82,16 @@ async function giveUpSafely(deps: ReviewDeps, row: ReviewRow, token: string): Pr
     await giveUp(deps, row, token)
   } catch (e) {
     if (e instanceof GithubRateLimitError) {
-      logError("review failed", e, "reviews")
-      await onRateLimit(row, token, deps, e)
+      logError("review give up rate limited", e, "reviews")
+      await onRateLimit(row, token, deps, e, true)
       return
     }
     logError("review give up failed", e, "reviews")
   }
 }
 
-/** A caught failure of a claim: the last claim gives up (with the row as it is stored now), any other pushes the lease by the backoff. Never throws. */
-async function onFailure(row: ReviewRow, token: string, deps: ReviewDeps, error: unknown): Promise<void> {
-  logError("review failed", error, "reviews")
-  if (error instanceof GithubRateLimitError) {
-    await onRateLimit(row, token, deps, error)
-    return
-  }
+/** A failure that is not the rate limit (or the limit past its window): the last claim gives up (with the row as it is stored now), any other pushes the lease by the backoff. Never throws. */
+async function ordinaryFailure(row: ReviewRow, token: string, deps: ReviewDeps): Promise<void> {
   if (row.attempts >= MAX_CLAIMS) {
     await giveUpSafely(deps, row, token)
     return
@@ -93,6 +101,16 @@ async function onFailure(row: ReviewRow, token: string, deps: ReviewDeps, error:
   } catch (e) {
     logError("review failure handling failed", e, "reviews")
   }
+}
+
+/** A caught failure of a claim. Never throws. */
+async function onFailure(row: ReviewRow, token: string, deps: ReviewDeps, error: unknown): Promise<void> {
+  logError("review failed", error, "reviews")
+  if (error instanceof GithubRateLimitError) {
+    await onRateLimit(row, token, deps, error)
+    return
+  }
+  await ordinaryFailure(row, token, deps)
 }
 
 /**

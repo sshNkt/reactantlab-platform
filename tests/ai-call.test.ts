@@ -111,13 +111,14 @@ describe("callAi failures never throw", () => {
   })
   it("review: a connection failure without usage is journaled at the estimate (counts toward the limit and the budgets)", async () => {
     const s = setup({ client: { complete: async () => { throw new AiClientError("connection") } } })
-    await callAi(params(), s.deps)
+    expect(await callAi(params(), s.deps)).toEqual({ kind: "error", code: "connection", callId: "c1" })
     expect(s.reserves[0].estimatedCostUsd).toBeGreaterThan(0)
     expect(s.finishes[0]).toMatchObject({ errorCode: "connection", costUsd: s.reserves[0].estimatedCostUsd })
   })
   it("review: an explicit provider error (http_529) is journaled at 0", async () => {
     const s = setup({ client: { complete: async () => { throw new AiClientError("http_529") } } })
-    await callAi(params(), s.deps)
+    // Not billed: no call id.
+    expect(await callAi(params(), s.deps)).toEqual({ kind: "error", code: "http_529" })
     expect(s.reserves[0].estimatedCostUsd).toBeGreaterThan(0)
     expect(s.finishes[0]).toMatchObject({ errorCode: "http_529", costUsd: 0 })
   })
@@ -132,7 +133,7 @@ describe("callAi failures never throw", () => {
       const s = setup({ client: { complete: () => new Promise(() => {}) } })
       const p = callAi(params(), s.deps)
       await vi.advanceTimersByTimeAsync(300_000)
-      expect(await p).toEqual({ kind: "error", code: "timeout" })
+      expect(await p).toEqual({ kind: "error", code: "timeout", callId: "c1" })
       expect(s.finishes[0]).toMatchObject({ status: "error", errorCode: "timeout", costUsd: s.reserves[0].estimatedCostUsd })
       expect(s.finishes[0].costUsd).toBeGreaterThan(0)
     } finally {
@@ -195,7 +196,8 @@ describe("incomplete answers", () => {
     ["end_turn", "  ", "empty"],
   ])("stop %s gives error %s and the journal keeps usage and cost", async (stop, text, code) => {
     const s = setup({ client: answer(text, stop) })
-    expect(await callAi(params(), s.deps)).toEqual({ kind: "error", code })
+    // The answer was billed (usage): the call id comes back, so the caller does not pay again for the same input.
+    expect(await callAi(params(), s.deps)).toEqual({ kind: "error", code, callId: "c1" })
     expect(s.finishes[0]).toMatchObject({ status: "error", errorCode: code, inputTokens: 1000, outputTokens: 4000 })
     expect(s.finishes[0].costUsd).toBeCloseTo((1000 * 2 + 4000 * 10) / 1e6, 9)
   })

@@ -38,7 +38,8 @@ export type CallAiResult =
   | { kind: "disabled" }
   | { kind: "skipped"; reason: string }
   | { kind: "too_large" }
-  | { kind: "error"; code: string }
+  /** `callId` is set when the call was (by estimate) paid for although the answer is unusable: the caller can remember it and not pay again for the same input. */
+  | { kind: "error"; code: string; callId?: string }
 
 export interface AiDeps {
   client: AiClient
@@ -182,15 +183,20 @@ async function run(p: CallAiParams, model: ModelId, deps: AiDeps): Promise<CallA
     const incomplete = incompleteCode(res)
     if (incomplete !== null) {
       await settleLogged(deps, reserved, model, startedAt, { ok: false, code: incomplete, res })
-      return { kind: "error", code: incomplete }
+      return errorResult(deps, reserved, model, incomplete, res.usage)
     }
     await settleLogged(deps, reserved, model, startedAt, { ok: true, res })
     return { kind: "ok", text: res.text, callId: reserved.id, provider: deps.client.provider }
   } catch (e) {
     const code = codeOf(e)
     await settleLogged(deps, reserved, model, startedAt, { ok: false, code })
-    return { kind: "error", code }
+    return errorResult(deps, reserved, model, code, null)
   }
+}
+
+/** An error of a reserved call: with the call id when the journal counts it as paid (cost above 0, the same rule as `settle`), so it can be remembered. */
+function errorResult(deps: AiDeps, reserved: Reserved, model: ModelId, code: string, usage: AiResponse["usage"] | null): CallAiResult {
+  return costOf(deps, reserved, model, usage, code) > 0 ? { kind: "error", code, callId: reserved.id } : { kind: "error", code }
 }
 
 /** A failed journal write must not turn a delivered answer into an error or throw; the reservation keeps counting toward the budget at its estimate (no expiry); age only frees the per-ticket count. */

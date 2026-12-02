@@ -125,7 +125,7 @@ export function codeText(e: unknown): string {
   const wait = e instanceof GithubRateLimitError && e.retryAfterSeconds !== null ? ` retry_after=${e.retryAfterSeconds}` : ""
   // A database error: the fixed label of the place and, when there is one, the database code (never the message).
   const db = e instanceof DbError ? ` at=${e.what}${e.code === null ? "" : ` code=${e.code}`}` : ""
-  const sys = nodeCode === undefined ? "" : ` code=${nodeCode}`
+  const sys = nodeCode === undefined ? "" : ` errno=${nodeCode}`
   return `${code}${status === undefined ? "" : ` status=${status}`}${sys}${wait}${db}`
 }
 

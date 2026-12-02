@@ -61,5 +61,6 @@ export function toRow(raw: unknown, what: string): ReviewRow {
     attempts: attempts ?? bad(what, "attempts"),
     lease_until: strOrNull(r, "lease_until", what),
     lease_token: strOrNull(r, "lease_token", what),
+    created_at: str(r, "created_at", what),
   }
 }

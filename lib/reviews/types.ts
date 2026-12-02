@@ -36,6 +36,8 @@ export type ReviewRow = {
   lease_until: string | null
   lease_token: string | null
   updated_at: string
+  /** Creation of the row (set once; a new grade does not change it). */
+  created_at: string
 }
 
 /** What a worker may write (never the grade pair, verdict or block_reason: only a new grade changes those). `lease_until` extends the lease together with a write. `attempts` is written only to give back the claim that the GitHub rate limit used up (RL-25); a claim itself is counted by claim_review. */

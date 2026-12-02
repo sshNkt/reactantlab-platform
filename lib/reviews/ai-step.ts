@@ -87,7 +87,8 @@ function interpret(deps: ReviewDeps, result: CallAiResult, hash: string, ctx: Pa
     case "error":
       // The metric of a cut answer (RL-09): output_tokens is in the journal (supabase/queries/review-truncation.sql), the code is logged here.
       if (result.code === "max_tokens") console.warn("[reviews] ai_incomplete code=max_tokens")
-      return withoutText("error", hash)
+      // A paid but unusable answer (cut, refused, empty; a timeout the provider may have billed) keeps its call id: not paid for again for this diff.
+      return withoutText("error", hash, result.callId ?? null)
     default:
       return withoutText("error", hash)
   }

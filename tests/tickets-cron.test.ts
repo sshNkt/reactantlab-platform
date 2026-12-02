@@ -219,7 +219,7 @@ describe("errorCode: Node system error codes", () => {
   const withCode = (code: unknown) => Object.assign(new Error("connect to 10.0.0.1 failed"), { code })
   it("a Node code of the shape E[A-Z0-9_]+ (up to 32 characters) is kept, without a status", () => {
     expect(errorCode(withCode("ECONNRESET"))).toEqual({ code: "unknown", nodeCode: "ECONNRESET" })
-    expect(errorLine("sweep", withCode("ETIMEDOUT"))).toBe("[tickets] sweep unknown code=ETIMEDOUT")
+    expect(errorLine("sweep", withCode("ETIMEDOUT"))).toBe("[tickets] sweep unknown errno=ETIMEDOUT")
     expect(errorCode(withCode("E" + "A".repeat(31)))).toMatchObject({ nodeCode: "E" + "A".repeat(31) })
   })
   it("any other code is unknown, and the text of the error is never printed", () => {

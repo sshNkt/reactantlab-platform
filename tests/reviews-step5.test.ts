@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { CallAiResult } from "@/lib/ai/call-ai"
-import { CLAIM_BACKOFF_MINUTES, MAX_CLAIMS, REVIEW_PIPELINE_LIVE } from "@/lib/reviews/config"
+import { CLAIM_BACKOFF_MINUTES, MAX_CLAIMS, RATE_LIMIT_MAX_PAUSE_SECONDS, RATE_LIMIT_REFUND_WINDOW_MS, REVIEW_PIPELINE_LIVE } from "@/lib/reviews/config"
 import { createReviewGithub } from "@/lib/reviews/github"
 import { createReviewHooks } from "@/lib/reviews/on-grade"
 import { retryAfter, runReview } from "@/lib/reviews/worker"
@@ -421,6 +421,127 @@ describe("RL-25: the GitHub rate limit and the paid answer of Ana", () => {
     await runReview(id, f.deps)
     expect(m.rows.get(id)).toMatchObject({ status: "pending", attempts: MAX_CLAIMS, close_reason: null })
     expect(err).not.toHaveBeenCalledWith(expect.stringContaining("gave_up"))
+  })
+
+  it("a paid but cut answer (max_tokens, with its call id) and a pause on listReviews: one paid call in all, also after the pause", async () => {
+    quiet()
+    const m = memoryReviewStore()
+    const id = await seedPending(m)
+    const f = fakeReviewDeps(m, { ai: { kind: "error", code: "max_tokens", callId: "call-9" } })
+    const list = f.deps.github.listReviews
+    let first = true
+    f.deps.github.listReviews = async (...a) => {
+      if (first) {
+        first = false
+        throw new GithubPausedError(120)
+      }
+      return list(...a)
+    }
+    await runReview(id, f.deps)
+    expect(m.rows.get(id)).toMatchObject({ status: "pending", ai_outcome: "error", ai_call_id: "call-9", attempts: 0 })
+    m.clock.now += 121_000
+    await runReview(id, f.deps)
+    expect(f.ai).toHaveBeenCalledTimes(1)
+    expect(f.calls.approve).toEqual([{ commitId: HEAD, body: null }])
+    expect(m.rows.get(id)).toMatchObject({ status: "done", ai_outcome: "error" })
+  })
+
+  it("an unpaid error (no call id) is tried again by the next claim", async () => {
+    quiet()
+    const m = memoryReviewStore()
+    const id = await seedPending(m, { ai_outcome: "error", ai_call_id: null, diff_hash: hashOf(DIFF) })
+    const f = fakeReviewDeps(m)
+    await runReview(id, f.deps)
+    expect(f.ai).toHaveBeenCalledTimes(1)
+  })
+
+  it("the lease of a limit that states a long wait is capped at one hour; a log line with the review id and no text is written", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    vi.spyOn(console, "error").mockImplementation(() => undefined)
+    const m = memoryReviewStore()
+    const id = await seedPending(m)
+    const f = fakeReviewDeps(m)
+    f.deps.github.getDiff = async () => {
+      throw new GithubRateLimitError(429, 86_400)
+    }
+    await runReview(id, f.deps)
+    expect(Date.parse(m.rows.get(id)!.lease_until!)).toBe(m.clock.now + RATE_LIMIT_MAX_PAUSE_SECONDS * 1000)
+    expect(warn).toHaveBeenCalledWith(`[reviews] rate_limited_refund review=${id} wait_s=${RATE_LIMIT_MAX_PAUSE_SECONDS}`)
+  })
+
+  describe("the wait is bounded by RATE_LIMIT_REFUND_WINDOW_MS from the creation of the row", () => {
+    const limited = (f: ReturnType<typeof fakeReviewDeps>) => {
+      f.deps.github.getDiff = async () => {
+        throw new GithubRateLimitError(429, 120)
+      }
+    }
+
+    it("inside the window on the last claim: the attempt is given back", async () => {
+      quiet()
+      const m = memoryReviewStore()
+      const id = await seedPending(m, { attempts: MAX_CLAIMS - 1 })
+      m.clock.now += RATE_LIMIT_REFUND_WINDOW_MS - 1000
+      const f = fakeReviewDeps(m)
+      limited(f)
+      await runReview(id, f.deps)
+      expect(m.rows.get(id)).toMatchObject({ status: "pending", attempts: MAX_CLAIMS - 1, close_reason: null })
+    })
+
+    it("after the window the limit uses an attempt as any failure: backoff on a middle claim", async () => {
+      quiet()
+      const m = memoryReviewStore()
+      const id = await seedPending(m, { attempts: 1 })
+      m.clock.now += RATE_LIMIT_REFUND_WINDOW_MS + 1000
+      const f = fakeReviewDeps(m)
+      limited(f)
+      await runReview(id, f.deps)
+      const row = m.rows.get(id)!
+      expect(row).toMatchObject({ status: "pending", attempts: 2 })
+      expect(Date.parse(row.lease_until!)).toBe(m.clock.now + CLAIM_BACKOFF_MINUTES[1] * 60_000)
+    })
+
+    it("after the window on the last claim: the ordinary giveUp (the last approve is tried, then gave_up)", async () => {
+      const err = vi.spyOn(console, "error").mockImplementation(() => undefined)
+      vi.spyOn(console, "warn").mockImplementation(() => undefined)
+      const m = memoryReviewStore()
+      const id = await seedPending(m, { attempts: MAX_CLAIMS - 1 })
+      m.clock.now += RATE_LIMIT_REFUND_WINDOW_MS + 1000
+      const f = fakeReviewDeps(m)
+      limited(f)
+      f.deps.github.approve = async () => {
+        throw new Error("github down")
+      }
+      await runReview(id, f.deps)
+      expect(m.rows.get(id)).toMatchObject({ status: "done", close_reason: "gave_up", attempts: MAX_CLAIMS })
+      expect(err).toHaveBeenCalledWith(`[reviews] gave_up review=${id}`)
+    })
+
+    it("after the window the limit inside giveUp only waits out the pause (no loop, no refund, not given up)", async () => {
+      quiet()
+      const m = memoryReviewStore()
+      const id = await seedPending(m, { attempts: MAX_CLAIMS })
+      m.clock.now += RATE_LIMIT_REFUND_WINDOW_MS + 1000
+      const f = fakeReviewDeps(m)
+      f.deps.github.listReviews = async () => {
+        throw new GithubRateLimitError(429, 120)
+      }
+      await runReview(id, f.deps)
+      const row = m.rows.get(id)!
+      expect(row).toMatchObject({ status: "pending", attempts: MAX_CLAIMS + 1, close_reason: null })
+      expect(Date.parse(row.lease_until!)).toBe(m.clock.now + 120_000)
+    })
+  })
+
+  it("a limit from the approve POST on the last claim after the decision was written: the attempt is given back, the text stays", async () => {
+    quiet()
+    const m = memoryReviewStore()
+    const id = await seedPending(m, { attempts: MAX_CLAIMS - 1, ai_outcome: "ok", comment: "kept", diff_hash: hashOf(DIFF) })
+    const f = fakeReviewDeps(m)
+    f.deps.github.approve = async () => {
+      throw new GithubRateLimitError(429, 120)
+    }
+    await runReview(id, f.deps)
+    expect(m.rows.get(id)).toMatchObject({ status: "pending", attempts: MAX_CLAIMS - 1, ai_outcome: "ok", comment: "kept", close_reason: null })
   })
 
   it("a real rate limit is saved as a pause; an obeyed one is not saved again", async () => {
