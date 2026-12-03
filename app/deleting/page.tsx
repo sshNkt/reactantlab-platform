@@ -31,14 +31,13 @@ async function Deleting() {
           <Clock aria-hidden="true" strokeWidth={1.5} className="mt-0.5 size-4 shrink-0 text-warning" />
           {dashboardCopy.deleting.still}
         </p>
-        <div className="flex flex-wrap items-start gap-3">
-          <RetryDeletionButton />
+        <RetryDeletionButton>
           <form action={signOut}>
             <Button type="submit" variant="secondary">
               {dashboardCopy.deleting.signOut}
             </Button>
           </form>
-        </div>
+        </RetryDeletionButton>
       </div>
     </main>
   )
