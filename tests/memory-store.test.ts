@@ -8,7 +8,7 @@ import { RUBRIC_KEYS } from "@/lib/reviews/rubrics"
 import { memoryWorld } from "./stubs/memory-world"
 
 // Fixture: made-up topics (more than the registry has) test the cap and eviction, so the topic is cast on purpose.
-const note = (topic: string, over: Partial<DesiredNote> = {}): DesiredNote => ({ persona: "ana", topic: topic as DesiredNote["topic"], kind: "work_on", note: `note ${topic}`, source: `review:${topic}`, ticketRunId: null, ...over }) as DesiredNote
+const note = (topic: string, over: Partial<DesiredNote> = {}): DesiredNote => ({ persona: "ana", topic, kind: "work_on", note: `note ${topic}`, source: `review:${topic}`, ticketRunId: null, ...over }) as DesiredNote
 const SR = "sr1"
 
 describe("at most 8 active notes per persona, eviction by updated_at", () => {

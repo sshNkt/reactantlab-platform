@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { chatRedNote, deriveNotes } from "@/lib/memory/rules"
 import { MAX_ACTIVE_NOTES, MEMORY_TOPICS, PERSONA_NAMES, type MemoryHistory, type MemoryPersona, type StoredNote } from "@/lib/memory/types"
 import { buildWorkOnNext } from "@/lib/retro/work-on-next"
-import { RUBRIC_KEYS } from "@/lib/reviews/rubrics"
+import { RUBRIC_KEYS, type Level, type RubricKey } from "@/lib/reviews/rubrics"
 
 const personas = Object.keys(MEMORY_TOPICS) as MemoryPersona[]
 const topicsOf = (p: MemoryPersona): readonly string[] => MEMORY_TOPICS[p]
@@ -25,7 +25,7 @@ describe("memory topics registry (RL-43)", () => {
   it("every topic the writers produce is registered under its persona", () => {
     const ticket = (n: number, redRuns: number): MemoryHistory["tickets"][number] => ({
       ticketRunId: `tr-${n}`, code: `SLOT-10${n}`, type: "feature", mergedAt: `2026-12-0${n}T10:00:00Z`, mergedUnpassed: false, redRuns,
-      review: { id: `rv-${n}`, levels: Object.fromEntries(RUBRIC_KEYS.map((k) => [k, "good"])) as never },
+      review: { id: `rv-${n}`, levels: Object.fromEntries(RUBRIC_KEYS.map((k) => [k, "good"])) as Record<RubricKey, Level> },
     })
     const history: MemoryHistory = {
       tickets: [ticket(1, 3), ticket(2, 0), ticket(3, 0)],
