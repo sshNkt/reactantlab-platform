@@ -4,10 +4,13 @@ export const LEASE_SECONDS = 180
  * `reviews.attempts` counts claims since the last grade update, and claim_review has already counted the current one. The AI is
  * called only while attempts <= MAX_ATTEMPTS: after three claims that did not finish (the worker died or GitHub failed each time),
  * the fourth claim and later ones do not call the AI (ai_outcome "error") and only finish the approve by the tests.
+ * The rule Q4 in giveUpSafely (RL-38: a failed AI call plus a GitHub limit in the window is an ordinary failure, the attempt stays used) relies on
+ * MAX_ATTEMPTS < MAX_CLAIMS: the AI is never called in the claims where giveUp starts, so a limit there never has a paid call to protect.
+ * Pinned by a test (tests/reviews-rl38.test.ts).
  */
 export const MAX_ATTEMPTS = 3
 /**
- * Claims in all, whatever the reason (the AI limit above is only about the AI call). A claim that ends with a caught error leaves the row
+ * Claims in all, whatever the reason (the AI limit above is only about the AI call; it must stay below MAX_CLAIMS, see MAX_ATTEMPTS). A claim that ends with a caught error leaves the row
  * pending with `lease_until` pushed by CLAIM_BACKOFF_MINUTES[attempts - 1]; after the MAX_CLAIMS-th failed claim the review is given up:
  * done, ai_outcome "error", no approve, a loud log line `[reviews] gave_up review=<id>`.
  */
@@ -15,7 +18,8 @@ export const MAX_CLAIMS = 6
 /**
  * RL-38: the hard bound of claims for a review whose GitHub rate limit keeps coming after the refund window (RATE_LIMIT_REFUND_WINDOW_MS).
  * Past the window a limit inside giveUp can only wait out the pause, so the claims would grow without end; from this number of claims on, that
- * limit closes the row `gave_up` without any GitHub request (a request would hit the limit again). MAX_CLAIMS + 3 = three more pauses at most.
+ * limit closes the row `gave_up` without a GitHub request for the close itself, only the write of the close (the claim before it has already made requests, and that is
+ * where the limit is caught; a request in giveUp would hit the limit again). MAX_CLAIMS + 3 = three more pauses at most.
  */
 export const MAX_CLAIMS_HARD = MAX_CLAIMS + 3
 /** RL-25: the longest pause of one GitHub rate limit for a review lease, in seconds (as the stored pause: at most one hour). */

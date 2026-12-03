@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { CallAiResult } from "@/lib/ai/call-ai"
 import { MAX_ATTEMPTS, MAX_CLAIMS, MAX_CLAIMS_HARD, RATE_LIMIT_REFUND_WINDOW_MS } from "@/lib/reviews/config"
+import type { ReviewDeps } from "@/lib/reviews/types"
 import { runReview } from "@/lib/reviews/worker"
 import { GithubRateLimitError, SECONDARY_LIMIT_MIN_WAIT_SECONDS } from "@/lib/tickets/errors"
 import { BOT_ID, DIFF, fakeReviewDeps, hashOf, HEAD, HEAD2, memoryReviewStore, seedPending } from "./stubs/review-world"
@@ -148,12 +149,31 @@ describe("RL-38 Q4: a failed AI call in this claim and a GitHub limit inside the
     }
     await runReview(id, f.deps)
     expect(m.rows.get(id)).toMatchObject({ status: "pending", attempts: 1 })
+    // The step is above the longest backoff of these claims (20 min), and the whole run stays inside the 6 h window (7 claims * 21 min).
     for (let i = 0; i < 6; i++) {
-      m.clock.now += 3_600_000
+      m.clock.now += 21 * 60_000
       await runReview(id, f.deps)
     }
-    expect(f.ai.mock.calls.length).toBeLessThanOrEqual(MAX_ATTEMPTS)
+    expect(m.clock.now - Date.parse(m.rows.get(id)!.created_at)).toBeLessThan(RATE_LIMIT_REFUND_WINDOW_MS)
     expect(f.ai.mock.calls.length).toBe(MAX_ATTEMPTS)
+  })
+
+  it("the lease is not before the end of a pause that is longer than the backoff", async () => {
+    quiet()
+    const m = memoryReviewStore()
+    const id = await seedPending(m)
+    const f = fakeReviewDeps(m, { ai: timeout })
+    f.deps.github.listReviews = async () => {
+      throw new GithubRateLimitError(429, 3600)
+    }
+    await runReview(id, f.deps)
+    // Claim 1: the backoff is 5 min, the pause is 60 min.
+    expect(m.rows.get(id)).toMatchObject({ status: "pending", attempts: 1 })
+    expect(Date.parse(m.rows.get(id)!.lease_until!) - m.clock.now).toBeGreaterThanOrEqual(3600 * 1000)
+  })
+
+  it("MAX_ATTEMPTS < MAX_CLAIMS: giveUp (rule Q4) never starts in a claim that calls the AI", () => {
+    expect(MAX_ATTEMPTS, "Q4 in giveUpSafely relies on MAX_ATTEMPTS < MAX_CLAIMS, see lib/reviews/config.ts").toBeLessThan(MAX_CLAIMS)
   })
 
   it("without a failed AI call in the claim the attempt is still given back", async () => {
@@ -195,6 +215,31 @@ describe("RL-38 S2: after the window a limit inside giveUp closes the row in a f
     expect(m.rows.get(id)).toMatchObject({ status: "done", close_reason: "gave_up", ai_outcome: "error", attempts: MAX_CLAIMS_HARD })
     expect(f.calls.approve).toEqual([])
     expect(f.calls.listReviews).toBe(listsBefore + 1)
+    expect(err).toHaveBeenCalledWith(`[reviews] gave_up review=${id} blind=1`)
+  })
+
+  it("attempts = MAX_CLAIMS - 1 after the window: limit, giveUp, limit, lease; then on to the blind close at MAX_CLAIMS_HARD", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    const m = memoryReviewStore()
+    const id = await seedPending(m, { attempts: MAX_CLAIMS - 1 })
+    m.clock.now += RATE_LIMIT_REFUND_WINDOW_MS + 1000
+    const f = fakeReviewDeps(m)
+    limited(f)
+    // Claim MAX_CLAIMS: the limit in processClaimed -> ordinaryFailure -> giveUp -> the limit again -> a lease, not closed.
+    await runReview(id, f.deps)
+    expect(m.rows.get(id)).toMatchObject({ status: "pending", close_reason: null, attempts: MAX_CLAIMS })
+    expect(Date.parse(m.rows.get(id)!.lease_until!)).toBeGreaterThan(m.clock.now)
+    expect(f.calls.listReviews).toBeGreaterThanOrEqual(2)
+    for (let n = MAX_CLAIMS + 1; n < MAX_CLAIMS_HARD; n++) {
+      m.clock.now += 121_000
+      await runReview(id, f.deps)
+      expect(m.rows.get(id)).toMatchObject({ status: "pending", attempts: n })
+    }
+    m.clock.now += 121_000
+    await runReview(id, f.deps)
+    expect(m.rows.get(id)).toMatchObject({ status: "done", close_reason: "gave_up", attempts: MAX_CLAIMS_HARD })
+    expect(f.calls.approve).toEqual([])
     expect(err).toHaveBeenCalledWith(`[reviews] gave_up review=${id} blind=1`)
   })
 
@@ -264,12 +309,13 @@ describe("RL-38: giveUp keeps the call id only of an error outcome", () => {
     expect(m.rows.get(id)).toMatchObject({ status: "done", close_reason: "gave_up", ai_outcome: "error" })
     f.deps.github.getDiff = getDiff
     await regrade(m)
-    await runReview(id, fakeDepsLike(f))
+    await runReview(id, withWorkingApprove(f))
     return { m, id, f }
   }
-  const fakeDepsLike = (f: ReturnType<typeof fakeReviewDeps>) => {
-    f.deps.github.approve = async (_r, _n, commitId, body) => (f.calls.approve.push({ commitId, body }), 4242)
-    return f.deps
+  /** The deps of `f` with a working approve (a copy of the github part: `f` itself is not changed). */
+  const withWorkingApprove = (f: ReturnType<typeof fakeReviewDeps>): ReviewDeps => {
+    const approve: ReviewDeps["github"]["approve"] = async (_repo, _number, commitId, body) => (f.calls.approve.push({ commitId, body }), 4242)
+    return { ...f.deps, github: { ...f.deps.github, approve } }
   }
 
   it("stub then gave_up: the id is dropped, the next grade calls the AI", async () => {

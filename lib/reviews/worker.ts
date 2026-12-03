@@ -54,8 +54,8 @@ export const retryAfter = (attempts: number, now: Date): Date => {
  * minimum of 60 s). No giveUp. This holds only for RATE_LIMIT_REFUND_WINDOW_MS from the creation of the row (`created_at`), and not for a claim
  * in which the AI was called and failed (`aiFailed`, RL-38): that attempt stays used (an ordinary failure), so repeated AI calls stay bounded.
  * Past the window the limit is an ordinary failure without exceptions (the attempt stays used, MAX_CLAIMS and giveUp apply). A limit inside
- * giveUp past the window waits out the pause, and from MAX_CLAIMS_HARD claims on closes the row `gave_up` without a GitHub request
- * (accepted limit: an approve may have gone out before the write failed; a new grade finds it, see findOwnApprove).
+ * giveUp past the window waits out the pause, and from MAX_CLAIMS_HARD claims on closes the row `gave_up` without a GitHub request for the close itself, only its write (the claim before that has already made requests, where the limit
+ * was caught; accepted limit: an approve may have gone out before the write failed; a new grade finds it, see findOwnApprove).
  * A log line with the id of the review is written when an attempt is given back. Never throws.
  */
 async function onRateLimit(row: ReviewRow, token: string, deps: ReviewDeps, error: GithubRateLimitError, fromGiveUp = false, aiFailed = false): Promise<void> {
@@ -75,11 +75,12 @@ async function onRateLimit(row: ReviewRow, token: string, deps: ReviewDeps, erro
     }
     if (fromGiveUp) {
       // Inside giveUp the window is over (in it a limit is refunded above): wait out the pause, or, past MAX_CLAIMS_HARD claims, close without GitHub.
-      if (!inWindow && row.attempts >= MAX_CLAIMS_HARD) await closeBlind(row, token, deps)
+      if (row.attempts >= MAX_CLAIMS_HARD) await closeBlind(row, token, deps)
       else await deps.store.setLeaseUntil(row.id, token, pauseEnd)
       return
     }
-    await ordinaryFailure(row, token, deps)
+    // RL-38 Q4 (a failed AI call, the limit in the window): the lease is not before the end of the pause, else the next claim would hit the limit again.
+    await ordinaryFailure(row, token, deps, inWindow ? pauseEnd : undefined)
   } catch (e) {
     if (!(await logUnlessUserGone(e, row.user_id, "review"))) logError("review pause handling failed", e, "reviews")
   }
@@ -104,14 +105,18 @@ async function giveUpSafely(deps: ReviewDeps, row: ReviewRow, token: string): Pr
   }
 }
 
-/** A failure that is not the rate limit (or the limit past its window): the last claim gives up (with the row as it is stored now), any other pushes the lease by the backoff. Never throws. */
-async function ordinaryFailure(row: ReviewRow, token: string, deps: ReviewDeps): Promise<void> {
+/**
+ * A failure that is not the rate limit (or the limit past its window): the last claim gives up (with the row as it is stored now), any other pushes the lease
+ * by the backoff, or to `notBefore` (the end of a limit pause) when that is later. Never throws.
+ */
+async function ordinaryFailure(row: ReviewRow, token: string, deps: ReviewDeps, notBefore?: Date): Promise<void> {
   if (row.attempts >= MAX_CLAIMS) {
     await giveUpSafely(deps, row, token)
     return
   }
   try {
-    await deps.store.setLeaseUntil(row.id, token, retryAfter(row.attempts, nowOf(deps)))
+    const backoffEnd = retryAfter(row.attempts, nowOf(deps))
+    await deps.store.setLeaseUntil(row.id, token, notBefore && notBefore > backoffEnd ? notBefore : backoffEnd)
   } catch (e) {
     if (!(await logUnlessUserGone(e, row.user_id, "review"))) logError("review failure handling failed", e, "reviews")
   }

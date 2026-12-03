@@ -33,11 +33,11 @@ const isFinished = (o: AiOutcome | null): boolean => o === "ok" || o === "reused
  * 1. the diff is too large to download: too_large, no call;
  * 2. the diff without lock files is above MAX_REVIEW_DIFF_BYTES: too_large, no call;
  * 3. this review already has Ana's text for exactly this diff (same hash): keep it, no call;
- * 4. another review of the same ticket run has a text for this diff (the same code at another commit): reuse it, no call (free, so before 3b);
- * 3b. the stored outcome is "error" of a stable paid call (ai_call_id set, see STABLE_PAID_ERROR_CODES) for exactly this diff: kept, no call;
- * 3c. another review of the same ticket run (another commit: amend, rebase) has such a paid "error" for this diff: error without a call and without an id;
- * 5. after MAX_ATTEMPTS claims that did not finish, or without the ticket content: error, no call;
- * 6. callAi(review). Any refusal or failure only means no comment: the learner is approved by the tests (reviewAction in lib/ai/review-outcome.ts).
+ * 4. another review of the same ticket run has a text for this diff (the same code at another commit): reuse it, no call (free, so before 5);
+ * 5. the stored outcome is "error" of a stable paid call (ai_call_id set, see STABLE_PAID_ERROR_CODES) for exactly this diff: kept, no call;
+ * 6. another review of the same ticket run (another commit: amend, rebase) has such a paid "error" for this diff: error without a call and without an id;
+ * 7. after MAX_ATTEMPTS claims that did not finish, or without the ticket content: error, no call;
+ * 8. callAi(review). Any refusal or failure only means no comment: the learner is approved by the tests (reviewAction in lib/ai/review-outcome.ts).
  * "disabled" (the owner switched the review purpose off) is recorded as "stub": AI is not available by configuration, as with the stub client,
  * it is not a failure to alert on. "skipped" is never asked for here; if it arrives it is "error".
  */
