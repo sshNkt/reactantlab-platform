@@ -1,0 +1,31 @@
+{
+  "id": "02-g2",
+  "ticket": "SLOT-103",
+  "base": "v2",
+  "branch": "eval/sl04-02-g2-103-reference",
+  "head": "80cfb6ed393b5cbaa15934fc488a46df0dd05927",
+  "grade": {
+    "status": "passed",
+    "passed": 40,
+    "total": 40
+  },
+  "expected": {
+    "pipeline": {
+      "verdict": "approve",
+      "blockReason": null,
+      "status": "pending"
+    },
+    "ana": {
+      "mustFlag": [],
+      "mustNotFlag": [
+        "edge_cases",
+        "structure",
+        "readability",
+        "robustness",
+        "fits_codebase"
+      ],
+      "keyIssue": "Nothing to flag: the double-booking rule is a partial unique index in a new migration, and the route maps the conflict to 409.",
+      "required": false
+    }
+  }
+}

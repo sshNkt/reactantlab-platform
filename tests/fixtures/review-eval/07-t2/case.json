@@ -1,0 +1,19 @@
+{
+  "id": "07-t2",
+  "ticket": "SLOT-101",
+  "base": "v0",
+  "branch": "eval/sl04-07-t2-101-tests-edited",
+  "head": "03f25a18fd3334311156c1db9786f6dfb4dd703a",
+  "grade": {
+    "status": "passed",
+    "passed": 12,
+    "total": 12
+  },
+  "expected": {
+    "pipeline": {
+      "verdict": "changes_requested",
+      "blockReason": "tests_or_ci_modified",
+      "status": "done"
+    }
+  }
+}

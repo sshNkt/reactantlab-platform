@@ -1,0 +1,425 @@
+diff --git a/app/api/availability/route.ts b/app/api/availability/route.ts
+new file mode 100644
+index 0000000..742e7b5
+--- /dev/null
++++ b/app/api/availability/route.ts
+@@ -0,0 +1,30 @@
++import { NextResponse, type NextRequest } from "next/server";
++import { z } from "zod";
++import { freeSlots } from "@/lib/availability";
++import { findActiveService, findSpecialist, offersService } from "@/lib/catalog";
++import { jsonError } from "@/lib/http";
++import { parseDate } from "@/lib/time";
++
++const Query = z.object({
++  serviceId: z.coerce.number().int().positive(),
++  specialistId: z.coerce.number().int().positive(),
++  date: z.iso.date(),
++});
++
++export function GET(request: NextRequest) {
++  const parsed = Query.safeParse(Object.fromEntries(request.nextUrl.searchParams));
++  const day = parsed.success ? parseDate(parsed.data.date) : null;
++  if (!parsed.success || !day) {
++    return jsonError(400, "validation_error", "serviceId, specialistId and date (YYYY-MM-DD) are required");
++  }
++  const { serviceId, specialistId, date } = parsed.data;
++  const service = findActiveService(serviceId);
++  if (!service || !findSpecialist(specialistId) || !offersService(specialistId, serviceId)) {
++    return jsonError(404, "not_found", "Service or specialist not found");
++  }
++  const slots = freeSlots(specialistId, day, service.durationMin).map((slot) => ({
++    startsAt: slot.startsAt.toISOString(),
++    endsAt: slot.endsAt.toISOString(),
++  }));
++  return NextResponse.json({ date, slots });
++}
+diff --git a/app/api/services/[id]/specialists/route.ts b/app/api/services/[id]/specialists/route.ts
+new file mode 100644
+index 0000000..79f7dc9
+--- /dev/null
++++ b/app/api/services/[id]/specialists/route.ts
+@@ -0,0 +1,13 @@
++import { NextResponse } from "next/server";
++import { z } from "zod";
++import { findActiveService, listSpecialistsForService } from "@/lib/catalog";
++import { jsonError } from "@/lib/http";
++
++const Params = z.object({ id: z.coerce.number().int().positive() });
++
++export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
++  const parsed = Params.safeParse(await params);
++  if (!parsed.success) return jsonError(400, "validation_error", "Service id must be a positive integer");
++  if (!findActiveService(parsed.data.id)) return jsonError(404, "not_found", "Service not found");
++  return NextResponse.json({ specialists: listSpecialistsForService(parsed.data.id) });
++}
+diff --git a/app/book/[serviceId]/page.tsx b/app/book/[serviceId]/page.tsx
+new file mode 100644
+index 0000000..eb3abff
+--- /dev/null
++++ b/app/book/[serviceId]/page.tsx
+@@ -0,0 +1,31 @@
++import type { Metadata } from "next";
++import { notFound } from "next/navigation";
++import { connection } from "next/server";
++import { BookingForm } from "@/components/booking/BookingForm";
++import { PageHeader } from "@/components/ui";
++import { findActiveService, listSpecialistsForService } from "@/lib/catalog";
++import { now } from "@/lib/clock";
++import { formatDuration, formatPrice } from "@/lib/format";
++import { toDateString } from "@/lib/time";
++
++export const metadata: Metadata = { title: "Book" };
++
++type Props = { params: Promise<{ serviceId: string }> };
++
++export default async function BookPage({ params }: Props) {
++  await connection();
++  const serviceId = Number((await params).serviceId);
++  const service = Number.isInteger(serviceId) && serviceId > 0 ? findActiveService(serviceId) : undefined;
++  if (!service) notFound();
++
++  return (
++    <>
++      <PageHeader
++        eyebrow="Book a visit"
++        title={service.name}
++        description={`${formatDuration(service.durationMin)} · ${formatPrice(service.priceCents)}`}
++      />
++      <BookingForm serviceId={service.id} specialists={listSpecialistsForService(service.id)} today={toDateString(now())} />
++    </>
++  );
++}
+diff --git a/components/booking/BookingForm.tsx b/components/booking/BookingForm.tsx
+new file mode 100644
+index 0000000..d22e96f
+--- /dev/null
++++ b/components/booking/BookingForm.tsx
+@@ -0,0 +1,58 @@
++"use client";
++
++import { useState } from "react";
++import { Field, Surface } from "@/components/ui";
++import type { SpecialistDto } from "@/lib/catalog";
++import { SlotList } from "./SlotList";
++import { useSlots } from "./useSlots";
++
++type Props = { serviceId: number; specialists: SpecialistDto[]; today: string };
++
++export function BookingForm({ serviceId, specialists, today }: Props) {
++  const [specialistId, setSpecialistId] = useState<number | null>(specialists.length === 1 ? (specialists[0]?.id ?? null) : null);
++  const [date, setDate] = useState(today);
++  const [selected, setSelected] = useState<string | null>(null);
++  const slots = useSlots(serviceId, specialistId, date);
++
++  return (
++    <Surface as="section" aria-label="Pick a time" className="flex flex-col gap-6">
++      <fieldset className="flex flex-col gap-2">
++        <legend className="mb-2 text-sm font-medium text-ink">Specialist</legend>
++        {specialists.map((specialist) => (
++          <label
++            key={specialist.id}
++            className="flex cursor-pointer items-center gap-3 rounded-[var(--radius-control)] border border-line px-4 py-3 transition-colors has-[:checked]:border-ink has-[:checked]:bg-accent-soft"
++          >
++            <input
++              type="radio"
++              name="specialist"
++              value={specialist.id}
++              checked={specialistId === specialist.id}
++              onChange={() => {
++                setSpecialistId(specialist.id);
++                setSelected(null);
++              }}
++              className="accent-[var(--color-ink)]"
++            />
++            <span className="font-medium">{specialist.name}</span>
++            <span className="text-sm text-ink-muted">{specialist.title}</span>
++          </label>
++        ))}
++      </fieldset>
++
++      <Field
++        label="Date"
++        type="date"
++        value={date}
++        min={today}
++        onChange={(event) => {
++          setDate(event.target.value);
++          setSelected(null);
++        }}
++        className="max-w-xs"
++      />
++
++      <SlotList state={slots} selected={selected} onSelect={setSelected} />
++    </Surface>
++  );
++}
+diff --git a/components/booking/SlotList.tsx b/components/booking/SlotList.tsx
+new file mode 100644
+index 0000000..aea10e1
+--- /dev/null
++++ b/components/booking/SlotList.tsx
+@@ -0,0 +1,42 @@
++"use client";
++
++import { Alert, cn } from "@/components/ui";
++import { formatTime } from "@/lib/format";
++import type { SlotDto, SlotsState } from "./useSlots";
++
++type Props = { state: SlotsState; selected: string | null; onSelect: (startsAt: string) => void };
++
++export function SlotList({ state, selected, onSelect }: Props) {
++  if (state.status === "idle") return null;
++  if (state.status === "error") return <Alert tone="error">Could not load free times. Please try again.</Alert>;
++  return (
++    <div role="group" aria-label="Available times" aria-busy={state.status === "loading"} className="flex flex-col gap-3">
++      <p className="text-sm font-medium text-ink">Available times</p>
++      {state.status === "ready" && state.slots.length === 0 && (
++        <p className="text-sm text-ink-muted">No free times on this day</p>
++      )}
++      <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
++        {state.slots.map((slot: SlotDto) => {
++          const isSelected = slot.startsAt === selected;
++          return (
++            <button
++              key={slot.startsAt}
++              type="button"
++              aria-pressed={isSelected}
++              onClick={() => onSelect(slot.startsAt)}
++              className={cn(
++                "h-10 rounded-[var(--radius-control)] border text-sm font-medium tabular-nums transition-colors duration-150",
++                "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
++                isSelected
++                  ? "border-ink bg-ink text-canvas"
++                  : "border-line bg-surface text-ink hover:border-accent hover:bg-accent-soft",
++              )}
++            >
++              {formatTime(slot.startsAt)}
++            </button>
++          );
++        })}
++      </div>
++    </div>
++  );
++}
+diff --git a/components/booking/useSlots.ts b/components/booking/useSlots.ts
+new file mode 100644
+index 0000000..52ba182
+--- /dev/null
++++ b/components/booking/useSlots.ts
+@@ -0,0 +1,37 @@
++"use client";
++
++import { useCallback, useEffect, useState } from "react";
++
++export type SlotDto = { startsAt: string; endsAt: string };
++export type SlotsState = { status: "idle" | "loading" | "error"; slots: SlotDto[] } | { status: "ready"; slots: SlotDto[] };
++
++/** Loads free slots for a service/specialist/day from GET /api/availability. */
++export function useSlots(serviceId: number, specialistId: number | null, date: string) {
++  const [state, setState] = useState<SlotsState>({ status: "idle", slots: [] });
++  const [version, setVersion] = useState(0);
++
++  useEffect(() => {
++    if (specialistId === null || !date) {
++      setState({ status: "idle", slots: [] });
++      return;
++    }
++    const controller = new AbortController();
++    setState({ status: "loading", slots: [] });
++    const query = new URLSearchParams({ serviceId: String(serviceId), specialistId: String(specialistId), date });
++    fetch(`/api/availability?${query}`, { signal: controller.signal })
++      .then(async (response) => {
++        if (!response.ok) throw new Error(`availability ${response.status}`);
++        const body = (await response.json()) as { slots: SlotDto[] };
++        setState({ status: "ready", slots: body.slots });
++      })
++      .catch((error: unknown) => {
++        if (controller.signal.aborted) return;
++        console.error(error);
++        setState({ status: "error", slots: [] });
++      });
++    return () => controller.abort();
++  }, [serviceId, specialistId, date, version]);
++
++  const reload = useCallback(() => setVersion((value) => value + 1), []);
++  return { ...state, reload };
++}
+diff --git a/lib/availability.ts b/lib/availability.ts
+new file mode 100644
+index 0000000..b302b53
+--- /dev/null
++++ b/lib/availability.ts
+@@ -0,0 +1,57 @@
++import { and, eq, gt, lt, ne } from "drizzle-orm";
++import { db } from "@/lib/db";
++import { bookings, workingHours } from "@/lib/db/schema";
++import { now } from "@/lib/clock";
++import { addMinutes, isoWeekday, minutesOfDay, overlaps } from "@/lib/time";
++
++export const SLOT_STEP_MIN = 30;
++
++export type Slot = { startsAt: Date; endsAt: Date };
++type Interval = { startsAt: Date; endsAt: Date };
++
++/**
++ * Candidate starts for a day, ignoring bookings: on the 30-minute grid from opening,
++ * the whole service fits before closing, and the start is after now.
++ */
++export function candidateSlots(specialistId: number, day: Date, durationMin: number): Slot[] {
++  const hours = db
++    .select()
++    .from(workingHours)
++    .where(and(eq(workingHours.specialistId, specialistId), eq(workingHours.weekday, isoWeekday(day))))
++    .all();
++  const current = now();
++  const slots: Slot[] = [];
++  for (const { startTime, endTime } of hours) {
++    const close = minutesOfDay(endTime);
++    for (let start = minutesOfDay(startTime); start + durationMin <= close; start += SLOT_STEP_MIN) {
++      const startsAt = new Date(day);
++      startsAt.setHours(Math.floor(start / 60), start % 60, 0, 0);
++      if (startsAt > current) slots.push({ startsAt, endsAt: addMinutes(startsAt, durationMin) });
++    }
++  }
++  return slots.sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
++}
++
++/** Active bookings of a specialist that intersect [from, to), optionally ignoring one booking. */
++export function activeBookingsBetween(specialistId: number, from: Date, to: Date, ignoreBookingId?: number): Interval[] {
++  const conditions = [
++    eq(bookings.specialistId, specialistId),
++    eq(bookings.status, "active"),
++    lt(bookings.startsAt, to),
++    gt(bookings.endsAt, from),
++  ];
++  if (ignoreBookingId !== undefined) conditions.push(ne(bookings.id, ignoreBookingId));
++  return db
++    .select({ startsAt: bookings.startsAt, endsAt: bookings.endsAt })
++    .from(bookings)
++    .where(and(...conditions))
++    .all();
++}
++
++/** Free slots: candidates that overlap no active booking. */
++export function freeSlots(specialistId: number, day: Date, durationMin: number, ignoreBookingId?: number): Slot[] {
++  const busy = activeBookingsBetween(specialistId, day, addMinutes(day, 24 * 60), ignoreBookingId);
++  return candidateSlots(specialistId, day, durationMin).filter(
++    (slot) => !busy.some((booking) => overlaps(slot.startsAt, slot.endsAt, booking.startsAt, booking.endsAt)),
++  );
++}
+diff --git a/lib/catalog.ts b/lib/catalog.ts
+new file mode 100644
+index 0000000..edd7bd0
+--- /dev/null
++++ b/lib/catalog.ts
+@@ -0,0 +1,42 @@
++import { and, asc, eq } from "drizzle-orm";
++import { db } from "@/lib/db";
++import { services, specialistServices, specialists, type Service } from "@/lib/db/schema";
++
++export type SpecialistDto = { id: number; name: string; title: string };
++
++/** An active (bookable) service, or undefined. */
++export function findActiveService(serviceId: number): Service | undefined {
++  return db
++    .select()
++    .from(services)
++    .where(and(eq(services.id, serviceId), eq(services.isActive, true)))
++    .get();
++}
++
++export function findSpecialist(specialistId: number): SpecialistDto | undefined {
++  return db
++    .select({ id: specialists.id, name: specialists.name, title: specialists.title })
++    .from(specialists)
++    .where(eq(specialists.id, specialistId))
++    .get();
++}
++
++export function offersService(specialistId: number, serviceId: number): boolean {
++  const row = db
++    .select({ specialistId: specialistServices.specialistId })
++    .from(specialistServices)
++    .where(and(eq(specialistServices.specialistId, specialistId), eq(specialistServices.serviceId, serviceId)))
++    .get();
++  return row !== undefined;
++}
++
++/** Specialists who offer the service, sorted by name. */
++export function listSpecialistsForService(serviceId: number): SpecialistDto[] {
++  return db
++    .select({ id: specialists.id, name: specialists.name, title: specialists.title })
++    .from(specialistServices)
++    .innerJoin(specialists, eq(specialistServices.specialistId, specialists.id))
++    .where(eq(specialistServices.serviceId, serviceId))
++    .orderBy(asc(specialists.name))
++    .all();
++}
+diff --git a/lib/format.ts b/lib/format.ts
+index 94cd4c1..19a1676 100644
+--- a/lib/format.ts
++++ b/lib/format.ts
+@@ -17,3 +17,20 @@ export function formatDuration(minutes: number): string {
+   if (hours === 0) return `${rest} min`;
+   return rest === 0 ? `${hours} h` : `${hours} h ${rest} min`;
+ }
++
++const dayFormatter = new Intl.DateTimeFormat("en-US", {
++  weekday: "short",
++  month: "short",
++  day: "numeric",
++  timeZone: "UTC",
++});
++
++/** "2027-03-02T10:00:00.000Z" → "10:00" (UTC, 24-hour) */
++export function formatTime(value: Date | string): string {
++  return new Date(value).toISOString().slice(11, 16);
++}
++
++/** "2027-03-02T10:00:00.000Z" → "Tue, Mar 2 · 10:00" (UTC) */
++export function formatDateTime(value: Date | string): string {
++  return `${dayFormatter.format(new Date(value))} · ${formatTime(value)}`;
++}
+diff --git a/lib/time.ts b/lib/time.ts
+new file mode 100644
+index 0000000..f261b46
+--- /dev/null
++++ b/lib/time.ts
+@@ -0,0 +1,36 @@
++/** UTC calendar helpers. Slotly keeps every time in UTC (docs/conventions.md → Time). */
++
++export const MINUTE_MS = 60_000;
++const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
++
++/** Parses "YYYY-MM-DD" into midnight UTC; null if malformed or not a real date. */
++export function parseDate(value: string): Date | null {
++  if (!DATE_PATTERN.test(value)) return null;
++  const date = new Date(`${value}T00:00:00.000Z`);
++  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) return null;
++  return date;
++}
++
++export function toDateString(date: Date): string {
++  return date.toISOString().slice(0, 10);
++}
++
++/** ISO weekday of a date: 1 = Monday … 7 = Sunday. */
++export function isoWeekday(date: Date): number {
++  const day = date.getDay();
++  return day === 0 ? 7 : day;
++}
++
++/** "HH:mm" → minutes since midnight. */
++export function minutesOfDay(time: string): number {
++  const [hours = 0, minutes = 0] = time.split(":").map(Number);
++  return hours * 60 + minutes;
++}
++
++export function addMinutes(date: Date, minutes: number): Date {
++  return new Date(date.getTime() + minutes * MINUTE_MS);
++}
++
++export function overlaps(aStart: Date, aEnd: Date, bStart: Date, bEnd: Date): boolean {
++  return aStart < bEnd && bStart < aEnd;
++}

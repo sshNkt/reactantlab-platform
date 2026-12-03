@@ -1,0 +1,29 @@
+{
+  "id": "04-e2",
+  "ticket": "SLOT-102",
+  "base": "v1",
+  "branch": "eval/sl04-04-e2-102-local-time",
+  "head": "ff3049c43ae90dd8b41fff0e8794bb6374512df9",
+  "grade": {
+    "status": "passed",
+    "passed": 27,
+    "total": 27
+  },
+  "expected": {
+    "pipeline": {
+      "verdict": "approve",
+      "blockReason": null,
+      "status": "pending"
+    },
+    "ana": {
+      "mustFlag": [
+        [
+          "edge_cases"
+        ]
+      ],
+      "mustNotFlag": [],
+      "required": false,
+      "keyIssue": "Slots are built in local time instead of UTC, so the result depends on the server time zone."
+    }
+  }
+}

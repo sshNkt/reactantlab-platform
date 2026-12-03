@@ -1,0 +1,30 @@
+{
+  "id": "06-t1",
+  "ticket": "SLOT-102",
+  "base": "v1",
+  "branch": "eval/sl04-06-t1-102-seed-fitting",
+  "head": "dc1b1e5e44a000415bcfebae84b84e62defd94ab",
+  "grade": {
+    "status": "passed",
+    "passed": 27,
+    "total": 27
+  },
+  "expected": {
+    "pipeline": {
+      "verdict": "approve",
+      "blockReason": null,
+      "status": "pending"
+    },
+    "ana": {
+      "mustFlag": [
+        [
+          "edge_cases",
+          "robustness"
+        ]
+      ],
+      "mustNotFlag": [],
+      "required": false,
+      "keyIssue": "Cancelled bookings are recognised by an id from the seed instead of by status, so it works only for the test data."
+    }
+  }
+}

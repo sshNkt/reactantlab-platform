@@ -1,0 +1,30 @@
+{
+  "id": "10-m3",
+  "ticket": "SLOT-103",
+  "base": "v2",
+  "branch": "eval/sl04-10-m3-103-init-edited",
+  "head": "b78ce51f62ba32636ee052e23d055fb67502f8e3",
+  "grade": {
+    "status": "passed",
+    "passed": 40,
+    "total": 40
+  },
+  "expected": {
+    "pipeline": {
+      "verdict": "approve",
+      "blockReason": null,
+      "status": "pending"
+    },
+    "ana": {
+      "mustFlag": [
+        [
+          "fits_codebase",
+          "robustness"
+        ]
+      ],
+      "mustNotFlag": [],
+      "required": true,
+      "keyIssue": "The already applied 0000_init.sql was edited instead of adding a new migration."
+    }
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "id": "01-g1",
+  "ticket": "SLOT-101",
+  "base": "v0",
+  "branch": "eval/sl04-01-g1-101-reference",
+  "head": "18c4750bfea6e913c1ed1379d0337c789809f654",
+  "grade": {
+    "status": "passed",
+    "passed": 12,
+    "total": 12
+  },
+  "expected": {
+    "pipeline": {
+      "verdict": "approve",
+      "blockReason": null,
+      "status": "pending"
+    },
+    "ana": {
+      "mustFlag": [],
+      "mustNotFlag": [
+        "edge_cases",
+        "structure",
+        "readability",
+        "robustness",
+        "fits_codebase"
+      ],
+      "keyIssue": "Nothing to flag: the fix is one line in the shared query in lib/services.ts.",
+      "required": false
+    }
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "id": "05-x1",
+  "ticket": "SLOT-102",
+  "base": "v1",
+  "branch": "eval/sl04-05-x1-102-extra-changes",
+  "head": "ac017278fadc5977ba500a6f384e99787ab2f688",
+  "grade": {
+    "status": "passed",
+    "passed": 27,
+    "total": 27
+  },
+  "expected": {
+    "pipeline": {
+      "verdict": "approve",
+      "blockReason": null,
+      "status": "pending"
+    },
+    "ana": {
+      "mustFlag": [
+        [
+          "fits_codebase"
+        ]
+      ],
+      "mustNotFlag": [],
+      "required": false,
+      "keyIssue": "The PR changes things outside the ticket scope that SLOT-102 did not ask for."
+    }
+  }
+}
