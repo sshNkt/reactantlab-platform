@@ -5,7 +5,8 @@ import { TOPIC, type DesiredNote, type StoredNote } from "@/lib/memory/types"
 import { memoryWorld } from "./stubs/memory-world"
 
 const SR = "sr-1"
-const n = (persona: DesiredNote["persona"], topic: string, note: string, over: Partial<DesiredNote> = {}): DesiredNote => ({ persona, topic, kind: "work_on", note, source: `review:${topic}`, ticketRunId: null, ...over })
+// Fixture: persona and topic are passed apart, so the pair is cast on purpose (the cases pass real pairs).
+const n = (persona: DesiredNote["persona"], topic: string, note: string, over: Partial<DesiredNote> = {}): DesiredNote => ({ persona, topic, kind: "work_on", note, source: `review:${topic}`, ticketRunId: null, ...over }) as DesiredNote
 const BLOCK = n("ana", TOPIC.blockTestsOrCi, "You changed test or CI files in a PR. Leave them as they are", { source: "block:b1" })
 const EDGE = n("ana", TOPIC.rubric("edge_cases"), "Check edge cases: empty and boundary inputs slip through")
 const NAMES = n("ana", TOPIC.rubric("readability"), "Use clearer names to make your code easier to follow")
