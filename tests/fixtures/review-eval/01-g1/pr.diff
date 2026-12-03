@@ -1,0 +1,18 @@
+diff --git a/lib/services.ts b/lib/services.ts
+index d641c27..a0e2f1a 100644
+--- a/lib/services.ts
++++ b/lib/services.ts
+@@ -1,4 +1,4 @@
+-import { asc } from "drizzle-orm";
++import { asc, eq } from "drizzle-orm";
+ import { db } from "@/lib/db";
+ import { services } from "@/lib/db/schema";
+ 
+@@ -21,6 +21,7 @@ export function listServices(): ServiceDto[] {
+       priceCents: services.priceCents,
+     })
+     .from(services)
++    .where(eq(services.isActive, true))
+     .orderBy(asc(services.name))
+     .all();
+ }

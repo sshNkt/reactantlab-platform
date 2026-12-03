@@ -1,0 +1,23 @@
+{
+  "paths": [
+    "app/api/services/route.ts",
+    "app/services/page.tsx"
+  ],
+  "files": [
+    {
+      "path": "app/api/services/route.ts",
+      "previousPath": null,
+      "status": "modified",
+      "changes": 10,
+      "patch": "@@ -1,6 +1,12 @@\n+import { asc } from \"drizzle-orm\";\n import { NextResponse } from \"next/server\";\n-import { listServices } from \"@/lib/services\";\n+import { db } from \"@/lib/db\";\n+import { services } from \"@/lib/db/schema\";\n \n export function GET() {\n-  return NextResponse.json({ services: listServices() });\n+  const rows = db.select().from(services).orderBy(asc(services.name)).all();\n+  const active = rows\n+    .filter((service) => service.isActive)\n+    .map(({ id, name, description, durationMin, priceCents }) => ({ id, name, description, durationMin, priceCents }));\n+  return NextResponse.json({ services: active });\n }"
+    },
+    {
+      "path": "app/services/page.tsx",
+      "previousPath": null,
+      "status": "modified",
+      "changes": 11,
+      "patch": "@@ -1,14 +1,21 @@\n import type { Metadata } from \"next\";\n import { connection } from \"next/server\";\n import { Badge, ButtonLink, EmptyState, PageHeader, Surface } from \"@/components/ui\";\n+import { asc } from \"drizzle-orm\";\n+import { db } from \"@/lib/db\";\n+import { services as servicesTable } from \"@/lib/db/schema\";\n import { formatDuration, formatPrice } from \"@/lib/format\";\n-import { listServices } from \"@/lib/services\";\n \n export const metadata: Metadata = { title: \"Services\" };\n \n export default async function ServicesPage() {\n   await connection(); // render per request: the catalog lives in the database\n-  const services = listServices();\n+  const services = db\n+    .select()\n+    .from(servicesTable)\n+    .orderBy(asc(servicesTable.name))\n+    .all()\n+    .filter((service) => service.isActive);\n \n   return (\n     <>"
+    }
+  ],
+  "truncated": false
+}

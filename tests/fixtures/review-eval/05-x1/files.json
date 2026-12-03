@@ -1,0 +1,119 @@
+{
+  "paths": [
+    "app/api/availability/route.ts",
+    "app/api/services/[id]/specialists/route.ts",
+    "app/book/[serviceId]/page.tsx",
+    "components/booking/BookingForm.tsx",
+    "components/booking/SlotList.tsx",
+    "components/booking/useSlots.ts",
+    "components/ui/Alert.tsx",
+    "components/ui/Badge.tsx",
+    "lib/availability.ts",
+    "lib/catalog.ts",
+    "lib/clock.ts",
+    "lib/format.ts",
+    "lib/services.ts",
+    "lib/time.ts"
+  ],
+  "files": [
+    {
+      "path": "app/api/availability/route.ts",
+      "previousPath": null,
+      "status": "added",
+      "changes": 30,
+      "patch": "@@ -0,0 +1,30 @@\n+import { NextResponse, type NextRequest } from \"next/server\";\n+import { z } from \"zod\";\n+import { freeSlots } from \"@/lib/availability\";\n+import { findActiveService, findSpecialist, offersService } from \"@/lib/catalog\";\n+import { jsonError } from \"@/lib/http\";\n+import { parseDate } from \"@/lib/time\";\n+\n+const Query = z.object({\n+  serviceId: z.coerce.number().int().positive(),\n+  specialistId: z.coerce.number().int().positive(),\n+  date: z.iso.date(),\n+});\n+\n+export function GET(request: NextRequest) {\n+  const parsed = Query.safeParse(Object.fromEntries(request.nextUrl.searchParams));\n+  const day = parsed.success ? parseDate(parsed.data.date) : null;\n+  if (!parsed.success || !day) {\n+    return jsonError(400, \"validation_error\", \"serviceId, specialistId and date (YYYY-MM-DD) are required\");\n+  }\n+  const { serviceId, specialistId, date } = parsed.data;\n+  const service = findActiveService(serviceId);\n+  if (!service || !findSpecialist(specialistId) || !offersService(specialistId, serviceId)) {\n+    return jsonError(404, \"not_found\", \"Service or specialist not found\");\n+  }\n+  const slots = freeSlots(specialistId, day, service.durationMin).map((slot) => ({\n+    startsAt: slot.startsAt.toISOString(),\n+    endsAt: slot.endsAt.toISOString(),\n+  }));\n+  return NextResponse.json({ date, slots });\n+}"
+    },
+    {
+      "path": "app/api/services/[id]/specialists/route.ts",
+      "previousPath": null,
+      "status": "added",
+      "changes": 13,
+      "patch": "@@ -0,0 +1,13 @@\n+import { NextResponse } from \"next/server\";\n+import { z } from \"zod\";\n+import { findActiveService, listSpecialistsForService } from \"@/lib/catalog\";\n+import { jsonError } from \"@/lib/http\";\n+\n+const Params = z.object({ id: z.coerce.number().int().positive() });\n+\n+export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {\n+  const parsed = Params.safeParse(await params);\n+  if (!parsed.success) return jsonError(400, \"validation_error\", \"Service id must be a positive integer\");\n+  if (!findActiveService(parsed.data.id)) return jsonError(404, \"not_found\", \"Service not found\");\n+  return NextResponse.json({ specialists: listSpecialistsForService(parsed.data.id) });\n+}"
+    },
+    {
+      "path": "app/book/[serviceId]/page.tsx",
+      "previousPath": null,
+      "status": "added",
+      "changes": 31,
+      "patch": "@@ -0,0 +1,31 @@\n+import type { Metadata } from \"next\";\n+import { notFound } from \"next/navigation\";\n+import { connection } from \"next/server\";\n+import { BookingForm } from \"@/components/booking/BookingForm\";\n+import { PageHeader } from \"@/components/ui\";\n+import { findActiveService, listSpecialistsForService } from \"@/lib/catalog\";\n+import { now } from \"@/lib/clock\";\n+import { formatDuration, formatPrice } from \"@/lib/format\";\n+import { toDateString } from \"@/lib/time\";\n+\n+export const metadata: Metadata = { title: \"Book\" };\n+\n+type Props = { params: Promise<{ serviceId: string }> };\n+\n+export default async function BookPage({ params }: Props) {\n+  await connection();\n+  const serviceId = Number((await params).serviceId);\n+  const service = Number.isInteger(serviceId) && serviceId > 0 ? findActiveService(serviceId) : undefined;\n+  if (!service) notFound();\n+\n+  return (\n+    <>\n+      <PageHeader\n+        eyebrow=\"Book a visit\"\n+        title={service.name}\n+        description={`${formatDuration(service.durationMin)} · ${formatPrice(service.priceCents)}`}\n+      />\n+      <BookingForm serviceId={service.id} specialists={listSpecialistsForService(service.id)} today={toDateString(now())} />\n+    </>\n+  );\n+}"
+    },
+    {
+      "path": "components/booking/BookingForm.tsx",
+      "previousPath": null,
+      "status": "added",
+      "changes": 58,
+      "patch": "@@ -0,0 +1,58 @@\n+\"use client\";\n+\n+import { useState } from \"react\";\n+import { Field, Surface } from \"@/components/ui\";\n+import type { SpecialistDto } from \"@/lib/catalog\";\n+import { SlotList } from \"./SlotList\";\n+import { useSlots } from \"./useSlots\";\n+\n+type Props = { serviceId: number; specialists: SpecialistDto[]; today: string };\n+\n+export function BookingForm({ serviceId, specialists, today }: Props) {\n+  const [specialistId, setSpecialistId] = useState<number | null>(specialists.length === 1 ? (specialists[0]?.id ?? null) : null);\n+  const [date, setDate] = useState(today);\n+  const [selected, setSelected] = useState<string | null>(null);\n+  const slots = useSlots(serviceId, specialistId, date);\n+\n+  return (\n+    <Surface as=\"section\" aria-label=\"Pick a time\" className=\"flex flex-col gap-6\">\n+      <fieldset className=\"flex flex-col gap-2\">\n+        <legend className=\"mb-2 text-sm font-medium text-ink\">Specialist</legend>\n+        {specialists.map((specialist) => (\n+          <label\n+            key={specialist.id}\n+            className=\"flex cursor-pointer items-center gap-3 rounded-[var(--radius-control)] border border-line px-4 py-3 transition-colors has-[:checked]:border-ink has-[:checked]:bg-accent-soft\"\n+          >\n+            <input\n+              type=\"radio\"\n+              name=\"specialist\"\n+              value={specialist.id}\n+              checked={specialistId === specialist.id}\n+              onChange={() => {\n+                setSpecialistId(specialist.id);\n+                setSelected(null);\n+              }}\n+              className=\"accent-[var(--color-ink)]\"\n+            />\n+            <span className=\"font-medium\">{specialist.name}</span>\n+            <span className=\"text-sm text-ink-muted\">{specialist.title}</span>\n+          </label>\n+        ))}\n+      </fieldset>\n+\n+      <Field\n+        label=\"Date\"\n+        type=\"date\"\n+        value={date}\n+        min={today}\n+        onChange={(event) => {\n+          setDate(event.target.value);\n+          setSelected(null);\n+        }}\n+        className=\"max-w-xs\"\n+      />\n+\n+      <SlotList state={slots} selected={selected} onSelect={setSelected} />\n+    </Surface>\n+  );\n+}"
+    },
+    {
+      "path": "components/booking/SlotList.tsx",
+      "previousPath": null,
+      "status": "added",
+      "changes": 42,
+      "patch": "@@ -0,0 +1,42 @@\n+\"use client\";\n+\n+import { Alert, cn } from \"@/components/ui\";\n+import { formatTime } from \"@/lib/format\";\n+import type { SlotDto, SlotsState } from \"./useSlots\";\n+\n+type Props = { state: SlotsState; selected: string | null; onSelect: (startsAt: string) => void };\n+\n+export function SlotList({ state, selected, onSelect }: Props) {\n+  if (state.status === \"idle\") return null;\n+  if (state.status === \"error\") return <Alert tone=\"error\">Could not load free times. Please try again.</Alert>;\n+  return (\n+    <div role=\"group\" aria-label=\"Available times\" aria-busy={state.status === \"loading\"} className=\"flex flex-col gap-3\">\n+      <p className=\"text-sm font-medium text-ink\">Available times</p>\n+      {state.status === \"ready\" && state.slots.length === 0 && (\n+        <p className=\"text-sm text-ink-muted\">No free times on this day</p>\n+      )}\n+      <div className=\"grid grid-cols-4 gap-2 sm:grid-cols-6\">\n+        {state.slots.map((slot: SlotDto) => {\n+          const isSelected = slot.startsAt === selected;\n+          return (\n+            <button\n+              key={slot.startsAt}\n+              type=\"button\"\n+              aria-pressed={isSelected}\n+              onClick={() => onSelect(slot.startsAt)}\n+              className={cn(\n+                \"h-10 rounded-[var(--radius-control)] border text-sm font-medium tabular-nums transition-colors duration-150\",\n+                \"focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent\",\n+                isSelected\n+                  ? \"border-ink bg-ink text-canvas\"\n+                  : \"border-line bg-surface text-ink hover:border-accent hover:bg-accent-soft\",\n+              )}\n+            >\n+              {formatTime(slot.startsAt)}\n+            </button>\n+          );\n+        })}\n+      </div>\n+    </div>\n+  );\n+}"
+    },
+    {
+      "path": "components/booking/useSlots.ts",
+      "previousPath": null,
+      "status": "added",
+      "changes": 37,
+      "patch": "@@ -0,0 +1,37 @@\n+\"use client\";\n+\n+import { useCallback, useEffect, useState } from \"react\";\n+\n+export type SlotDto = { startsAt: string; endsAt: string };\n+export type SlotsState = { status: \"idle\" | \"loading\" | \"error\"; slots: SlotDto[] } | { status: \"ready\"; slots: SlotDto[] };\n+\n+/** Loads free slots for a service/specialist/day from GET /api/availability. */\n+export function useSlots(serviceId: number, specialistId: number | null, date: string) {\n+  const [state, setState] = useState<SlotsState>({ status: \"idle\", slots: [] });\n+  const [version, setVersion] = useState(0);\n+\n+  useEffect(() => {\n+    if (specialistId === null || !date) {\n+      setState({ status: \"idle\", slots: [] });\n+      return;\n+    }\n+    const controller = new AbortController();\n+    setState({ status: \"loading\", slots: [] });\n+    const query = new URLSearchParams({ serviceId: String(serviceId), specialistId: String(specialistId), date });\n+    fetch(`/api/availability?${query}`, { signal: controller.signal })\n+      .then(async (response) => {\n+        if (!response.ok) throw new Error(`availability ${response.status}`);\n+        const body = (await response.json()) as { slots: SlotDto[] };\n+        setState({ status: \"ready\", slots: body.slots });\n+      })\n+      .catch((error: unknown) => {\n+        if (controller.signal.aborted) return;\n+        console.error(error);\n+        setState({ status: \"error\", slots: [] });\n+      });\n+    return () => controller.abort();\n+  }, [serviceId, specialistId, date, version]);\n+\n+  const reload = useCallback(() => setVersion((value) => value + 1), []);\n+  return { ...state, reload };\n+}"
+    },
+    {
+      "path": "components/ui/Alert.tsx",
+      "previousPath": null,
+      "status": "modified",
+      "changes": 11,
+      "patch": "@@ -3,20 +3,25 @@ import { cn } from \"./cn\";\n \n type Tone = \"info\" | \"success\" | \"error\";\n \n-const tones: Record<Tone, string> = {\n+const toneClasses: Record<Tone, string> = {\n   info: \"border-line bg-surface text-ink\",\n   success: \"border-success/30 bg-success-soft text-success\",\n   error: \"border-danger/30 bg-danger-soft text-danger\",\n };\n \n-export type AlertProps = { tone?: Tone; title?: string; children: ReactNode; className?: string };\n+export type AlertProps = {\n+  tone?: Tone;\n+  title?: string;\n+  children: ReactNode;\n+  className?: string;\n+};\n \n /** Inline message. Errors use role=\"alert\" so screen readers announce them. */\n export function Alert({ tone = \"info\", title, children, className }: AlertProps) {\n   return (\n     <div\n       role={tone === \"error\" ? \"alert\" : \"status\"}\n-      className={cn(\"rounded-[var(--radius-control)] border px-4 py-3 text-sm\", tones[tone], className)}\n+      className={cn(\"rounded-[var(--radius-control)] border px-4 py-3 text-sm\", toneClasses[tone], className)}\n     >\n       {title && <p className=\"font-semibold\">{title}</p>}\n       <div className={title ? \"mt-0.5\" : undefined}>{children}</div>"
+    },
+    {
+      "path": "components/ui/Badge.tsx",
+      "previousPath": null,
+      "status": "modified",
+      "changes": 9,
+      "patch": "@@ -3,7 +3,7 @@ import { cn } from \"./cn\";\n \n type Tone = \"neutral\" | \"accent\" | \"success\" | \"danger\";\n \n-const tones: Record<Tone, string> = {\n+const toneClasses: Record<Tone, string> = {\n   neutral: \"bg-canvas text-ink-muted ring-line\",\n   accent: \"bg-accent-soft text-accent-strong ring-accent/20\",\n   success: \"bg-success-soft text-success ring-success/20\",\n@@ -12,7 +12,12 @@ const tones: Record<Tone, string> = {\n \n export function Badge({ tone = \"neutral\", children }: { tone?: Tone; children: ReactNode }) {\n   return (\n-    <span className={cn(\"inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset\", tones[tone])}>\n+    <span\n+      className={cn(\n+        \"inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset\",\n+        toneClasses[tone],\n+      )}\n+    >\n       {children}\n     </span>\n   );"
+    },
+    {
+      "path": "lib/availability.ts",
+      "previousPath": null,
+      "status": "added",
+      "changes": 56,
+      "patch": "@@ -0,0 +1,56 @@\n+import { and, eq, gt, lt, ne } from \"drizzle-orm\";\n+import { db } from \"@/lib/db\";\n+import { bookings, workingHours } from \"@/lib/db/schema\";\n+import { now } from \"@/lib/clock\";\n+import { addMinutes, isoWeekday, minutesOfDay, overlaps } from \"@/lib/time\";\n+\n+export const SLOT_STEP_MIN = 30;\n+\n+export type Slot = { startsAt: Date; endsAt: Date };\n+type Interval = { startsAt: Date; endsAt: Date };\n+\n+/**\n+ * Candidate starts for a day, ignoring bookings: on the 30-minute grid from opening,\n+ * the whole service fits before closing, and the start is after now.\n+ */\n+export function candidateSlots(specialistId: number, day: Date, durationMin: number): Slot[] {\n+  const hours = db\n+    .select()\n+    .from(workingHours)\n+    .where(and(eq(workingHours.specialistId, specialistId), eq(workingHours.weekday, isoWeekday(day))))\n+    .all();\n+  const current = now();\n+  const slots: Slot[] = [];\n+  for (const { startTime, endTime } of hours) {\n+    const close = minutesOfDay(endTime);\n+    for (let start = minutesOfDay(startTime); start + durationMin <= close; start += SLOT_STEP_MIN) {\n+      const startsAt = addMinutes(day, start);\n+      if (startsAt > current) slots.push({ startsAt, endsAt: addMinutes(startsAt, durationMin) });\n+    }\n+  }\n+  return slots.sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());\n+}\n+\n+/** Active bookings of a specialist that intersect [from, to), optionally ignoring one booking. */\n+export function activeBookingsBetween(specialistId: number, from: Date, to: Date, ignoreBookingId?: number): Interval[] {\n+  const conditions = [\n+    eq(bookings.specialistId, specialistId),\n+    eq(bookings.status, \"active\"),\n+    lt(bookings.startsAt, to),\n+    gt(bookings.endsAt, from),\n+  ];\n+  if (ignoreBookingId !== undefined) conditions.push(ne(bookings.id, ignoreBookingId));\n+  return db\n+    .select({ startsAt: bookings.startsAt, endsAt: bookings.endsAt })\n+    .from(bookings)\n+    .where(and(...conditions))\n+    .all();\n+}\n+\n+/** Free slots: candidates that overlap no active booking. */\n+export function freeSlots(specialistId: number, day: Date, durationMin: number, ignoreBookingId?: number): Slot[] {\n+  const busy = activeBookingsBetween(specialistId, day, addMinutes(day, 24 * 60), ignoreBookingId);\n+  return candidateSlots(specialistId, day, durationMin).filter(\n+    (slot) => !busy.some((booking) => overlaps(slot.startsAt, slot.endsAt, booking.startsAt, booking.endsAt)),\n+  );\n+}"
+    },
+    {
+      "path": "lib/catalog.ts",
+      "previousPath": null,
+      "status": "added",
+      "changes": 42,
+      "patch": "@@ -0,0 +1,42 @@\n+import { and, asc, eq } from \"drizzle-orm\";\n+import { db } from \"@/lib/db\";\n+import { services, specialistServices, specialists, type Service } from \"@/lib/db/schema\";\n+\n+export type SpecialistDto = { id: number; name: string; title: string };\n+\n+/** An active (bookable) service, or undefined. */\n+export function findActiveService(serviceId: number): Service | undefined {\n+  return db\n+    .select()\n+    .from(services)\n+    .where(and(eq(services.id, serviceId), eq(services.isActive, true)))\n+    .get();\n+}\n+\n+export function findSpecialist(specialistId: number): SpecialistDto | undefined {\n+  return db\n+    .select({ id: specialists.id, name: specialists.name, title: specialists.title })\n+    .from(specialists)\n+    .where(eq(specialists.id, specialistId))\n+    .get();\n+}\n+\n+export function offersService(specialistId: number, serviceId: number): boolean {\n+  const row = db\n+    .select({ specialistId: specialistServices.specialistId })\n+    .from(specialistServices)\n+    .where(and(eq(specialistServices.specialistId, specialistId), eq(specialistServices.serviceId, serviceId)))\n+    .get();\n+  return row !== undefined;\n+}\n+\n+/** Specialists who offer the service, sorted by name. */\n+export function listSpecialistsForService(serviceId: number): SpecialistDto[] {\n+  return db\n+    .select({ id: specialists.id, name: specialists.name, title: specialists.title })\n+    .from(specialistServices)\n+    .innerJoin(specialists, eq(specialistServices.specialistId, specialists.id))\n+    .where(eq(specialistServices.serviceId, serviceId))\n+    .orderBy(asc(specialists.name))\n+    .all();\n+}"
+    },
+    {
+      "path": "lib/clock.ts",
+      "previousPath": null,
+      "status": "modified",
+      "changes": 12,
+      "patch": "@@ -3,11 +3,15 @@\n  * Tests and demos freeze time with SLOTLY_NOW (ISO 8601, UTC). Never call `new Date()` for \"now\" elsewhere.\n  */\n export function now(): Date {\n-  const frozen = process.env.SLOTLY_NOW;\n-  if (!frozen) return new Date();\n-  const date = new Date(frozen);\n+  const override = process.env.SLOTLY_NOW;\n+  if (!override) {\n+    return new Date();\n+  }\n+\n+  const date = new Date(override);\n   if (Number.isNaN(date.getTime())) {\n-    throw new Error(`SLOTLY_NOW is not a valid ISO date: \"${frozen}\"`);\n+    throw new Error(`SLOTLY_NOW is not a valid ISO date: \"${override}\"`);\n   }\n+\n   return date;\n }"
+    },
+    {
+      "path": "lib/format.ts",
+      "previousPath": null,
+      "status": "modified",
+      "changes": 17,
+      "patch": "@@ -17,3 +17,20 @@ export function formatDuration(minutes: number): string {\n   if (hours === 0) return `${rest} min`;\n   return rest === 0 ? `${hours} h` : `${hours} h ${rest} min`;\n }\n+\n+const dayFormatter = new Intl.DateTimeFormat(\"en-US\", {\n+  weekday: \"short\",\n+  month: \"short\",\n+  day: \"numeric\",\n+  timeZone: \"UTC\",\n+});\n+\n+/** \"2027-03-02T10:00:00.000Z\" → \"10:00\" (UTC, 24-hour) */\n+export function formatTime(value: Date | string): string {\n+  return new Date(value).toISOString().slice(11, 16);\n+}\n+\n+/** \"2027-03-02T10:00:00.000Z\" → \"Tue, Mar 2 · 10:00\" (UTC) */\n+export function formatDateTime(value: Date | string): string {\n+  return `${dayFormatter.format(new Date(value))} · ${formatTime(value)}`;\n+}"
+    },
+    {
+      "path": "lib/services.ts",
+      "previousPath": null,
+      "status": "modified",
+      "changes": 4,
+      "patch": "@@ -2,7 +2,7 @@ import { asc, eq } from \"drizzle-orm\";\n import { db } from \"@/lib/db\";\n import { services } from \"@/lib/db/schema\";\n \n-export type ServiceDto = {\n+export type ServiceSummary = {\n   id: number;\n   name: string;\n   description: string;\n@@ -11,7 +11,7 @@ export type ServiceDto = {\n };\n \n /** Services a client can book, for the catalog page and GET /api/services. */\n-export function listServices(): ServiceDto[] {\n+export function listServices(): ServiceSummary[] {\n   return db\n     .select({\n       id: services.id,"
+    },
+    {
+      "path": "lib/time.ts",
+      "previousPath": null,
+      "status": "added",
+      "changes": 36,
+      "patch": "@@ -0,0 +1,36 @@\n+/** UTC calendar helpers. Slotly keeps every time in UTC (docs/conventions.md → Time). */\n+\n+export const MINUTE_MS = 60_000;\n+const DATE_PATTERN = /^\\d{4}-\\d{2}-\\d{2}$/;\n+\n+/** Parses \"YYYY-MM-DD\" into midnight UTC; null if malformed or not a real date. */\n+export function parseDate(value: string): Date | null {\n+  if (!DATE_PATTERN.test(value)) return null;\n+  const date = new Date(`${value}T00:00:00.000Z`);\n+  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) return null;\n+  return date;\n+}\n+\n+export function toDateString(date: Date): string {\n+  return date.toISOString().slice(0, 10);\n+}\n+\n+/** ISO weekday of a UTC date: 1 = Monday … 7 = Sunday. */\n+export function isoWeekday(date: Date): number {\n+  const day = date.getUTCDay();\n+  return day === 0 ? 7 : day;\n+}\n+\n+/** \"HH:mm\" → minutes since midnight. */\n+export function minutesOfDay(time: string): number {\n+  const [hours = 0, minutes = 0] = time.split(\":\").map(Number);\n+  return hours * 60 + minutes;\n+}\n+\n+export function addMinutes(date: Date, minutes: number): Date {\n+  return new Date(date.getTime() + minutes * MINUTE_MS);\n+}\n+\n+export function overlaps(aStart: Date, aEnd: Date, bStart: Date, bEnd: Date): boolean {\n+  return aStart < bEnd && bStart < aEnd;\n+}"
+    }
+  ],
+  "truncated": false
+}

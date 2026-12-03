@@ -1,0 +1,1138 @@
+diff --git a/app/api/bookings/route.ts b/app/api/bookings/route.ts
+new file mode 100644
+index 0000000..3adef71
+--- /dev/null
++++ b/app/api/bookings/route.ts
+@@ -0,0 +1,23 @@
++import { NextResponse } from "next/server";
++import { z } from "zod";
++import { createBooking } from "@/lib/bookings";
++import { errorResponse, jsonError } from "@/lib/http";
++
++const Body = z.object({
++  serviceId: z.number().int().positive(),
++  specialistId: z.number().int().positive(),
++  startsAt: z.iso.datetime(),
++  clientName: z.string().trim().min(1).max(80),
++  clientEmail: z.string().trim().toLowerCase().pipe(z.email()),
++});
++
++export async function POST(request: Request) {
++  const parsed = Body.safeParse(await request.json().catch(() => null));
++  if (!parsed.success) return jsonError(400, "validation_error", "Check the booking details");
++  try {
++    const booking = createBooking({ ...parsed.data, startsAt: new Date(parsed.data.startsAt) });
++    return NextResponse.json({ booking }, { status: 201 });
++  } catch (error) {
++    return errorResponse(error);
++  }
++}
+diff --git a/app/bookings/[id]/page.tsx b/app/bookings/[id]/page.tsx
+new file mode 100644
+index 0000000..8ba4a86
+--- /dev/null
++++ b/app/bookings/[id]/page.tsx
+@@ -0,0 +1,33 @@
++import type { Metadata } from "next";
++import { notFound } from "next/navigation";
++import { connection } from "next/server";
++import { ButtonLink, PageHeader, Surface } from "@/components/ui";
++import { findBooking } from "@/lib/bookings";
++import { formatDateTime } from "@/lib/format";
++
++export const metadata: Metadata = { title: "Booking confirmed" };
++
++type Props = { params: Promise<{ id: string }> };
++
++/** Public confirmation: no client name or email, the URL may be shared. */
++export default async function BookingConfirmedPage({ params }: Props) {
++  await connection();
++  const id = Number((await params).id);
++  const booking = Number.isInteger(id) && id > 0 ? findBooking(id) : undefined;
++  if (!booking) notFound();
++
++  return (
++    <>
++      <PageHeader eyebrow="All set" title="You're booked" />
++      <Surface className="flex flex-col gap-2">
++        <p className="font-display text-2xl font-semibold">
++          {booking.serviceName} with {booking.specialistName}
++        </p>
++        <p className="text-lg text-ink-muted tabular-nums">{formatDateTime(booking.startsAt)}</p>
++      </Surface>
++      <ButtonLink href="/services" variant="secondary" className="mt-8">
++        Book another visit
++      </ButtonLink>
++    </>
++  );
++}
+diff --git a/components/booking/BookingForm.tsx b/components/booking/BookingForm.tsx
+index d22e96f..815b3a3 100644
+--- a/components/booking/BookingForm.tsx
++++ b/components/booking/BookingForm.tsx
+@@ -1,21 +1,77 @@
+ "use client";
+ 
+-import { useState } from "react";
+-import { Field, Surface } from "@/components/ui";
++import { useRouter } from "next/navigation";
++import { useState, type FormEvent } from "react";
++import { Alert, Button, Field, Surface } from "@/components/ui";
+ import type { SpecialistDto } from "@/lib/catalog";
+ import { SlotList } from "./SlotList";
+ import { useSlots } from "./useSlots";
+ 
+ type Props = { serviceId: number; specialists: SpecialistDto[]; today: string };
++type FieldErrors = { clientName?: string; clientEmail?: string };
++
++const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
++const SLOT_TAKEN_MESSAGE = "This time was just taken. Please pick another one.";
++
++function validate(clientName: string, clientEmail: string): FieldErrors {
++  const errors: FieldErrors = {};
++  if (!clientName.trim()) errors.clientName = "Enter your name";
++  else if (clientName.trim().length > 80) errors.clientName = "Use at most 80 characters";
++  if (!EMAIL_PATTERN.test(clientEmail.trim())) errors.clientEmail = "Enter a valid email";
++  return errors;
++}
+ 
+ export function BookingForm({ serviceId, specialists, today }: Props) {
++  const router = useRouter();
+   const [specialistId, setSpecialistId] = useState<number | null>(specialists.length === 1 ? (specialists[0]?.id ?? null) : null);
+   const [date, setDate] = useState(today);
+   const [selected, setSelected] = useState<string | null>(null);
+   const slots = useSlots(serviceId, specialistId, date);
++  const [clientName, setClientName] = useState("");
++  const [clientEmail, setClientEmail] = useState("");
++  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
++  const [formError, setFormError] = useState<string | null>(null);
++  const [submitting, setSubmitting] = useState(false);
++
++  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
++    event.preventDefault();
++    if (!selected || specialistId === null) return;
++    const errors = validate(clientName, clientEmail);
++    setFieldErrors(errors);
++    setFormError(null);
++    if (Object.keys(errors).length > 0) return;
++
++    setSubmitting(true);
++    try {
++      const response = await fetch("/api/bookings", {
++        method: "POST",
++        headers: { "content-type": "application/json" },
++        body: JSON.stringify({ serviceId, specialistId, startsAt: selected, clientName, clientEmail }),
++      });
++      if (response.status === 201) {
++        const { booking } = (await response.json()) as { booking: { id: number } };
++        router.push(`/bookings/${booking.id}`);
++        return;
++      }
++      if (response.status === 409) {
++        setFormError(SLOT_TAKEN_MESSAGE);
++        setSelected(null);
++        slots.reload();
++      } else {
++        const body = (await response.json().catch(() => null)) as { error?: { message?: string } } | null;
++        setFormError(body?.error?.message ?? "Something went wrong. Please try again.");
++      }
++    } catch (error) {
++      console.error(error);
++      setFormError("Could not reach the server. Please try again.");
++    } finally {
++      setSubmitting(false);
++    }
++  }
+ 
+   return (
+-    <Surface as="section" aria-label="Pick a time" className="flex flex-col gap-6">
++    <Surface as="section" aria-label="Book a time">
++      <form noValidate onSubmit={handleSubmit} className="flex flex-col gap-6">
+       <fieldset className="flex flex-col gap-2">
+         <legend className="mb-2 text-sm font-medium text-ink">Specialist</legend>
+         {specialists.map((specialist) => (
+@@ -53,6 +109,31 @@ export function BookingForm({ serviceId, specialists, today }: Props) {
+       />
+ 
+       <SlotList state={slots} selected={selected} onSelect={setSelected} />
++
++      <div className="grid gap-4 border-t border-line pt-6 sm:grid-cols-2">
++        <Field
++          label="Your name"
++          autoComplete="name"
++          value={clientName}
++          onChange={(event) => setClientName(event.target.value)}
++          error={fieldErrors.clientName}
++        />
++        <Field
++          label="Email"
++          type="email"
++          autoComplete="email"
++          value={clientEmail}
++          onChange={(event) => setClientEmail(event.target.value)}
++          error={fieldErrors.clientEmail}
++        />
++      </div>
++
++      {formError && <Alert tone="error">{formError}</Alert>}
++
++      <Button type="submit" disabled={!selected || submitting} className="self-start">
++        Confirm booking
++      </Button>
++      </form>
+     </Surface>
+   );
+ }
+diff --git a/drizzle/0001_unique_active_booking.sql b/drizzle/0001_unique_active_booking.sql
+new file mode 100644
+index 0000000..e9f64cb
+--- /dev/null
++++ b/drizzle/0001_unique_active_booking.sql
+@@ -0,0 +1 @@
++CREATE UNIQUE INDEX `bookings_active_slot_uq` ON `bookings` (`specialist_id`,`starts_at`);
+\ No newline at end of file
+diff --git a/drizzle/meta/0001_snapshot.json b/drizzle/meta/0001_snapshot.json
+new file mode 100644
+index 0000000..0f72ea9
+--- /dev/null
++++ b/drizzle/meta/0001_snapshot.json
+@@ -0,0 +1,723 @@
++{
++  "version": "6",
++  "dialect": "sqlite",
++  "id": "d3226d2c-5080-4e50-a518-5379c8dc7fe7",
++  "prevId": "3ebc9902-c86a-4001-a168-b78962ec5da4",
++  "tables": {
++    "bookings": {
++      "name": "bookings",
++      "columns": {
++        "id": {
++          "name": "id",
++          "type": "integer",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": true
++        },
++        "service_id": {
++          "name": "service_id",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "specialist_id": {
++          "name": "specialist_id",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "client_name": {
++          "name": "client_name",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "client_email": {
++          "name": "client_email",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "starts_at": {
++          "name": "starts_at",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "ends_at": {
++          "name": "ends_at",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "status": {
++          "name": "status",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": "'active'"
++        },
++        "cancelled_at": {
++          "name": "cancelled_at",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "created_at": {
++          "name": "created_at",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": "(unixepoch() * 1000)"
++        }
++      },
++      "indexes": {
++        "bookings_specialist_starts_idx": {
++          "name": "bookings_specialist_starts_idx",
++          "columns": [
++            "specialist_id",
++            "starts_at"
++          ],
++          "isUnique": false
++        },
++        "bookings_active_slot_uq": {
++          "name": "bookings_active_slot_uq",
++          "columns": [
++            "specialist_id",
++            "starts_at"
++          ],
++          "isUnique": true
++        }
++      },
++      "foreignKeys": {
++        "bookings_service_id_services_id_fk": {
++          "name": "bookings_service_id_services_id_fk",
++          "tableFrom": "bookings",
++          "tableTo": "services",
++          "columnsFrom": [
++            "service_id"
++          ],
++          "columnsTo": [
++            "id"
++          ],
++          "onDelete": "no action",
++          "onUpdate": "no action"
++        },
++        "bookings_specialist_id_specialists_id_fk": {
++          "name": "bookings_specialist_id_specialists_id_fk",
++          "tableFrom": "bookings",
++          "tableTo": "specialists",
++          "columnsFrom": [
++            "specialist_id"
++          ],
++          "columnsTo": [
++            "id"
++          ],
++          "onDelete": "no action",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "services": {
++      "name": "services",
++      "columns": {
++        "id": {
++          "name": "id",
++          "type": "integer",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": true
++        },
++        "name": {
++          "name": "name",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "description": {
++          "name": "description",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "duration_min": {
++          "name": "duration_min",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "price_cents": {
++          "name": "price_cents",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "is_active": {
++          "name": "is_active",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": true
++        },
++        "created_at": {
++          "name": "created_at",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": "(unixepoch() * 1000)"
++        }
++      },
++      "indexes": {},
++      "foreignKeys": {},
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "specialist_services": {
++      "name": "specialist_services",
++      "columns": {
++        "specialist_id": {
++          "name": "specialist_id",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "service_id": {
++          "name": "service_id",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        }
++      },
++      "indexes": {},
++      "foreignKeys": {
++        "specialist_services_specialist_id_specialists_id_fk": {
++          "name": "specialist_services_specialist_id_specialists_id_fk",
++          "tableFrom": "specialist_services",
++          "tableTo": "specialists",
++          "columnsFrom": [
++            "specialist_id"
++          ],
++          "columnsTo": [
++            "id"
++          ],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        },
++        "specialist_services_service_id_services_id_fk": {
++          "name": "specialist_services_service_id_services_id_fk",
++          "tableFrom": "specialist_services",
++          "tableTo": "services",
++          "columnsFrom": [
++            "service_id"
++          ],
++          "columnsTo": [
++            "id"
++          ],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {
++        "specialist_services_specialist_id_service_id_pk": {
++          "columns": [
++            "specialist_id",
++            "service_id"
++          ],
++          "name": "specialist_services_specialist_id_service_id_pk"
++        }
++      },
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "specialists": {
++      "name": "specialists",
++      "columns": {
++        "id": {
++          "name": "id",
++          "type": "integer",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": true
++        },
++        "name": {
++          "name": "name",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "title": {
++          "name": "title",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "created_at": {
++          "name": "created_at",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": "(unixepoch() * 1000)"
++        }
++      },
++      "indexes": {},
++      "foreignKeys": {},
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "working_hours": {
++      "name": "working_hours",
++      "columns": {
++        "id": {
++          "name": "id",
++          "type": "integer",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": true
++        },
++        "specialist_id": {
++          "name": "specialist_id",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "weekday": {
++          "name": "weekday",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "start_time": {
++          "name": "start_time",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "end_time": {
++          "name": "end_time",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        }
++      },
++      "indexes": {
++        "working_hours_specialist_weekday_idx": {
++          "name": "working_hours_specialist_weekday_idx",
++          "columns": [
++            "specialist_id",
++            "weekday"
++          ],
++          "isUnique": false
++        }
++      },
++      "foreignKeys": {
++        "working_hours_specialist_id_specialists_id_fk": {
++          "name": "working_hours_specialist_id_specialists_id_fk",
++          "tableFrom": "working_hours",
++          "tableTo": "specialists",
++          "columnsFrom": [
++            "specialist_id"
++          ],
++          "columnsTo": [
++            "id"
++          ],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "account": {
++      "name": "account",
++      "columns": {
++        "id": {
++          "name": "id",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "account_id": {
++          "name": "account_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "provider_id": {
++          "name": "provider_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "user_id": {
++          "name": "user_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "access_token": {
++          "name": "access_token",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "refresh_token": {
++          "name": "refresh_token",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "id_token": {
++          "name": "id_token",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "access_token_expires_at": {
++          "name": "access_token_expires_at",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "refresh_token_expires_at": {
++          "name": "refresh_token_expires_at",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "scope": {
++          "name": "scope",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "password": {
++          "name": "password",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "created_at": {
++          "name": "created_at",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
++        },
++        "updated_at": {
++          "name": "updated_at",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        }
++      },
++      "indexes": {
++        "account_userId_idx": {
++          "name": "account_userId_idx",
++          "columns": [
++            "user_id"
++          ],
++          "isUnique": false
++        }
++      },
++      "foreignKeys": {
++        "account_user_id_user_id_fk": {
++          "name": "account_user_id_user_id_fk",
++          "tableFrom": "account",
++          "tableTo": "user",
++          "columnsFrom": [
++            "user_id"
++          ],
++          "columnsTo": [
++            "id"
++          ],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "session": {
++      "name": "session",
++      "columns": {
++        "id": {
++          "name": "id",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "expires_at": {
++          "name": "expires_at",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "token": {
++          "name": "token",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "created_at": {
++          "name": "created_at",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
++        },
++        "updated_at": {
++          "name": "updated_at",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "ip_address": {
++          "name": "ip_address",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "user_agent": {
++          "name": "user_agent",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "user_id": {
++          "name": "user_id",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        }
++      },
++      "indexes": {
++        "session_token_unique": {
++          "name": "session_token_unique",
++          "columns": [
++            "token"
++          ],
++          "isUnique": true
++        },
++        "session_userId_idx": {
++          "name": "session_userId_idx",
++          "columns": [
++            "user_id"
++          ],
++          "isUnique": false
++        }
++      },
++      "foreignKeys": {
++        "session_user_id_user_id_fk": {
++          "name": "session_user_id_user_id_fk",
++          "tableFrom": "session",
++          "tableTo": "user",
++          "columnsFrom": [
++            "user_id"
++          ],
++          "columnsTo": [
++            "id"
++          ],
++          "onDelete": "cascade",
++          "onUpdate": "no action"
++        }
++      },
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "user": {
++      "name": "user",
++      "columns": {
++        "id": {
++          "name": "id",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "name": {
++          "name": "name",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "email": {
++          "name": "email",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "email_verified": {
++          "name": "email_verified",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": false
++        },
++        "image": {
++          "name": "image",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": false,
++          "autoincrement": false
++        },
++        "created_at": {
++          "name": "created_at",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
++        },
++        "updated_at": {
++          "name": "updated_at",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
++        }
++      },
++      "indexes": {
++        "user_email_unique": {
++          "name": "user_email_unique",
++          "columns": [
++            "email"
++          ],
++          "isUnique": true
++        }
++      },
++      "foreignKeys": {},
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    },
++    "verification": {
++      "name": "verification",
++      "columns": {
++        "id": {
++          "name": "id",
++          "type": "text",
++          "primaryKey": true,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "identifier": {
++          "name": "identifier",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "value": {
++          "name": "value",
++          "type": "text",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "expires_at": {
++          "name": "expires_at",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false
++        },
++        "created_at": {
++          "name": "created_at",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
++        },
++        "updated_at": {
++          "name": "updated_at",
++          "type": "integer",
++          "primaryKey": false,
++          "notNull": true,
++          "autoincrement": false,
++          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
++        }
++      },
++      "indexes": {
++        "verification_identifier_idx": {
++          "name": "verification_identifier_idx",
++          "columns": [
++            "identifier"
++          ],
++          "isUnique": false
++        }
++      },
++      "foreignKeys": {},
++      "compositePrimaryKeys": {},
++      "uniqueConstraints": {},
++      "checkConstraints": {}
++    }
++  },
++  "views": {},
++  "enums": {},
++  "_meta": {
++    "schemas": {},
++    "tables": {},
++    "columns": {}
++  },
++  "internal": {
++    "indexes": {}
++  }
++}
+\ No newline at end of file
+diff --git a/drizzle/meta/_journal.json b/drizzle/meta/_journal.json
+index 203f4b8..79c519d 100644
+--- a/drizzle/meta/_journal.json
++++ b/drizzle/meta/_journal.json
+@@ -8,6 +8,13 @@
+       "when": 1794933635902,
+       "tag": "0000_init",
+       "breakpoints": true
++    },
++    {
++      "idx": 1,
++      "version": "6",
++      "when": 1796321693665,
++      "tag": "0001_unique_active_booking",
++      "breakpoints": true
+     }
+   ]
+ }
+\ No newline at end of file
+diff --git a/lib/bookings.ts b/lib/bookings.ts
+new file mode 100644
+index 0000000..4128788
+--- /dev/null
++++ b/lib/bookings.ts
+@@ -0,0 +1,114 @@
++import { eq } from "drizzle-orm";
++import { activeBookingsBetween, candidateSlots } from "@/lib/availability";
++import { findActiveService, findSpecialist, offersService } from "@/lib/catalog";
++import { db } from "@/lib/db";
++import { bookings, services, specialists, type Service } from "@/lib/db/schema";
++import { AppError, isUniqueViolation } from "@/lib/errors";
++import { addMinutes, parseDate } from "@/lib/time";
++
++export type BookingDto = {
++  id: number;
++  serviceId: number;
++  serviceName: string;
++  specialistId: number;
++  specialistName: string;
++  clientName: string;
++  clientEmail: string;
++  startsAt: string;
++  endsAt: string;
++  status: "active" | "cancelled";
++};
++
++const bookingColumns = {
++  id: bookings.id,
++  serviceId: bookings.serviceId,
++  serviceName: services.name,
++  specialistId: bookings.specialistId,
++  specialistName: specialists.name,
++  clientName: bookings.clientName,
++  clientEmail: bookings.clientEmail,
++  startsAt: bookings.startsAt,
++  endsAt: bookings.endsAt,
++  status: bookings.status,
++};
++
++type BookingRow = Omit<BookingDto, "startsAt" | "endsAt"> & { startsAt: Date; endsAt: Date };
++
++export function toDto(row: BookingRow): BookingDto {
++  return { ...row, startsAt: row.startsAt.toISOString(), endsAt: row.endsAt.toISOString() };
++}
++
++export function bookingQuery() {
++  return db
++    .select(bookingColumns)
++    .from(bookings)
++    .innerJoin(services, eq(bookings.serviceId, services.id))
++    .innerJoin(specialists, eq(bookings.specialistId, specialists.id));
++}
++
++export function findBooking(id: number): BookingDto | undefined {
++  const row = bookingQuery().where(eq(bookings.id, id)).get();
++  return row ? toDto(row) : undefined;
++}
++
++/** Throws 400 unless `startsAt` is an offered slot for the day (bookings ignored). */
++export function assertOfferedSlot(specialistId: number, service: Service, startsAt: Date): void {
++  const day = parseDate(startsAt.toISOString().slice(0, 10));
++  const offered = day !== null && candidateSlots(specialistId, day, service.durationMin).some(
++    (slot) => slot.startsAt.getTime() === startsAt.getTime(),
++  );
++  if (!offered) throw new AppError(400, "validation_error", "This time is not available for booking");
++}
++
++/** Throws 409 if [startsAt, endsAt) overlaps another active booking of the specialist. */
++export function assertFree(specialistId: number, startsAt: Date, endsAt: Date, ignoreBookingId?: number): void {
++  if (activeBookingsBetween(specialistId, startsAt, endsAt, ignoreBookingId).length > 0) {
++    throw new AppError(409, "slot_taken", "This time is no longer available");
++  }
++}
++
++export type CreateBookingInput = {
++  serviceId: number;
++  specialistId: number;
++  startsAt: Date;
++  clientName: string;
++  clientEmail: string;
++  userId?: string | null;
++};
++
++export function createBooking(input: CreateBookingInput): BookingDto {
++  const service = findActiveService(input.serviceId);
++  if (!service || !findSpecialist(input.specialistId)) throw new AppError(404, "not_found", "Service or specialist not found");
++  if (!offersService(input.specialistId, input.serviceId)) {
++    throw new AppError(400, "validation_error", "This specialist does not offer the service");
++  }
++  assertOfferedSlot(input.specialistId, service, input.startsAt);
++  const endsAt = addMinutes(input.startsAt, service.durationMin);
++
++  try {
++    // Synchronous transaction: the overlap check and the insert run without interleaving.
++    // The partial unique index is the last line of defence for identical starts.
++    const id = db.transaction((tx) => {
++      assertFree(input.specialistId, input.startsAt, endsAt);
++      const row = tx
++        .insert(bookings)
++        .values({
++          serviceId: input.serviceId,
++          specialistId: input.specialistId,
++          clientName: input.clientName,
++          clientEmail: input.clientEmail,
++          startsAt: input.startsAt,
++          endsAt,
++        })
++        .returning({ id: bookings.id })
++        .get();
++      return row.id;
++    });
++    const booking = findBooking(id);
++    if (!booking) throw new Error(`Booking ${id} vanished after insert`);
++    return booking;
++  } catch (error) {
++    if (isUniqueViolation(error)) throw new AppError(409, "slot_taken", "This time is no longer available");
++    throw error;
++  }
++}
+diff --git a/lib/db/schema.ts b/lib/db/schema.ts
+index 3e12225..7670969 100644
+--- a/lib/db/schema.ts
++++ b/lib/db/schema.ts
+@@ -1,5 +1,5 @@
+ import { sql } from "drizzle-orm";
+-import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
++import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+ 
+ /**
+  * Slotly domain tables. See docs/data-model.md for the full product model:
+@@ -77,7 +77,11 @@ export const bookings = sqliteTable(
+     cancelledAt: integer("cancelled_at", { mode: "timestamp_ms" }),
+     createdAt: createdAt(),
+   },
+-  (table) => [index("bookings_specialist_starts_idx").on(table.specialistId, table.startsAt)],
++  (table) => [
++    index("bookings_specialist_starts_idx").on(table.specialistId, table.startsAt),
++    // The database itself refuses a second booking for the same specialist and start.
++    uniqueIndex("bookings_active_slot_uq").on(table.specialistId, table.startsAt),
++  ],
+ );
+ 
+ export type Service = typeof services.$inferSelect;
+diff --git a/lib/errors.ts b/lib/errors.ts
+new file mode 100644
+index 0000000..3b06fe5
+--- /dev/null
++++ b/lib/errors.ts
+@@ -0,0 +1,25 @@
++import type { ApiErrorCode } from "@/lib/http";
++
++/** A business-rule failure that maps to an API error response. */
++export class AppError extends Error {
++  constructor(
++    readonly status: number,
++    readonly code: ApiErrorCode,
++    message: string,
++  ) {
++    super(message);
++    this.name = "AppError";
++  }
++}
++
++/** better-sqlite3 unique violation, possibly wrapped by Drizzle. */
++export function isUniqueViolation(error: unknown): boolean {
++  let current: unknown = error;
++  for (let depth = 0; depth < 3 && current; depth += 1) {
++    if (typeof current === "object" && current !== null && "code" in current && current.code === "SQLITE_CONSTRAINT_UNIQUE") {
++      return true;
++    }
++    current = typeof current === "object" && current !== null && "cause" in current ? current.cause : undefined;
++  }
++  return false;
++}
+diff --git a/lib/http.ts b/lib/http.ts
+index c5f65bd..1e869ed 100644
+--- a/lib/http.ts
++++ b/lib/http.ts
+@@ -1,4 +1,5 @@
+ import { NextResponse } from "next/server";
++import { AppError } from "@/lib/errors";
+ 
+ /** Error codes used across the API. See docs/api.md → Errors. */
+ export type ApiErrorCode =
+@@ -13,3 +14,10 @@ export type ApiErrorCode =
+ export function jsonError(status: number, code: ApiErrorCode, message: string): NextResponse {
+   return NextResponse.json({ error: { code, message } }, { status });
+ }
++
++/** Maps AppError to its JSON error; anything else is logged and becomes a 500 without details. */
++export function errorResponse(error: unknown): NextResponse {
++  if (error instanceof AppError) return jsonError(error.status, error.code, error.message);
++  console.error(error);
++  return jsonError(500, "internal_error", "Something went wrong");
++}

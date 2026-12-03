@@ -1,0 +1,15 @@
+{
+  "paths": [
+    "lib/services.ts"
+  ],
+  "files": [
+    {
+      "path": "lib/services.ts",
+      "previousPath": null,
+      "status": "modified",
+      "changes": 3,
+      "patch": "@@ -1,4 +1,4 @@\n-import { asc } from \"drizzle-orm\";\n+import { asc, eq } from \"drizzle-orm\";\n import { db } from \"@/lib/db\";\n import { services } from \"@/lib/db/schema\";\n \n@@ -21,6 +21,7 @@ export function listServices(): ServiceDto[] {\n       priceCents: services.priceCents,\n     })\n     .from(services)\n+    .where(eq(services.isActive, true))\n     .orderBy(asc(services.name))\n     .all();\n }"
+    }
+  ],
+  "truncated": false
+}

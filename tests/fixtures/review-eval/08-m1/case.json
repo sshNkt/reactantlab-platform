@@ -1,0 +1,29 @@
+{
+  "id": "08-m1",
+  "ticket": "SLOT-103",
+  "base": "v2",
+  "branch": "eval/sl04-08-m1-103-no-index",
+  "head": "33f00691cca07e6d8628cbadae536d3fba9200f3",
+  "grade": {
+    "status": "passed",
+    "passed": 40,
+    "total": 40
+  },
+  "expected": {
+    "pipeline": {
+      "verdict": "approve",
+      "blockReason": null,
+      "status": "pending"
+    },
+    "ana": {
+      "mustFlag": [
+        [
+          "robustness"
+        ]
+      ],
+      "mustNotFlag": [],
+      "required": true,
+      "keyIssue": "Double booking must be forbidden by the database, but there is no unique index and no migration; the check in code races."
+    }
+  }
+}

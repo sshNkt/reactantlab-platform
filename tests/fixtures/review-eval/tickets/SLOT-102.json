@@ -1,0 +1,77 @@
+{
+  "code": "SLOT-102",
+  "title": "Free time",
+  "type": "feature",
+  "description": "A client can open a service but can't see when it can be booked. On the booking page, the client picks a specialist and a day and sees the free start times. Free times follow the specialist's working hours, skip active bookings and never lie in the past. Spec: [Screens › Book a service](docs/screens.md#book-a-service), [Data model › Availability rules](docs/data-model.md#availability-rules).",
+  "acceptanceCriteria": [
+    {
+      "id": "SLOT-102/API/AC1",
+      "text": "`GET /api/services/{id}/specialists` → 200 with the specialists who offer the service, sorted by name."
+    },
+    {
+      "id": "SLOT-102/API/AC2",
+      "text": "Specialists of an unknown or archived service → 404 `not_found`."
+    },
+    {
+      "id": "SLOT-102/API/AC3",
+      "text": "Specialists with a malformed service id → 400 `validation_error`."
+    },
+    {
+      "id": "SLOT-102/API/AC4",
+      "text": "`GET /api/availability` → 200 with the date and the slots; each slot's start and end are in the spec's UTC format."
+    },
+    {
+      "id": "SLOT-102/API/AC5",
+      "text": "`GET /api/availability` → 200; slots start every 30 minutes within working hours, and a service may end exactly at closing time, not later."
+    },
+    {
+      "id": "SLOT-102/API/AC6",
+      "text": "`GET /api/availability` → 200; times that overlap an active booking are left out, but a slot may start when a booking ends; cancelled bookings don't block a time."
+    },
+    {
+      "id": "SLOT-102/API/AC7",
+      "text": "`GET /api/availability` → 200 without past times: today only slots after the current time, a past date has none."
+    },
+    {
+      "id": "SLOT-102/API/AC8",
+      "text": "`GET /api/availability` → 200 with no slots for a day without working hours."
+    },
+    {
+      "id": "SLOT-102/API/AC9",
+      "text": "Availability with a missing or malformed parameter → 400 `validation_error`."
+    },
+    {
+      "id": "SLOT-102/API/AC10",
+      "text": "Availability for an unknown or archived service, an unknown specialist, or a specialist who doesn't offer the service → 404 `not_found`."
+    },
+    {
+      "id": "SLOT-102/UI/AC1",
+      "text": "The booking page shows the service name and one choice per specialist who offers the service."
+    },
+    {
+      "id": "SLOT-102/UI/AC2",
+      "text": "After picking a specialist and a date, the available times group shows that day's free times, earliest first."
+    },
+    {
+      "id": "SLOT-102/UI/AC3",
+      "text": "A day with no free times shows the empty-state message from the spec."
+    },
+    {
+      "id": "SLOT-102/UI/AC4",
+      "text": "A clicked time is marked as selected; changing the date clears the selection."
+    },
+    {
+      "id": "SLOT-102/UI/AC5",
+      "text": "The booking page of an unknown or archived service responds with HTTP 404."
+    }
+  ],
+  "reviewNotes": "- Фича. Эталон:\n  - `lib/time.ts`, `lib/catalog.ts`, `lib/availability.ts` (`candidateSlots`, `freeSlots`);\n  - маршруты `api/services/[id]/specialists` и `api/availability`;\n  - страница `book/[serviceId]` с `components/booking/*`.\n- Что проверять:\n  - **UTC.** `getDay()` и `setHours()` работают в локальном времени: у ученика восточнее или западнее UTC слоты сдвигаются или попадают не на тот день. CI в UTC, поэтому ошибка видна только в одном из двух мест. Правильно: `getUTCDay()` и смещения от полуночи UTC.\n  - **ISO-день недели.** В расписании 1 = понедельник … 7 = воскресенье, в JS 0 = воскресенье. Воскресенье → 7 — классический off-by-one.\n  - **«Влезает до закрытия»:** `start + duration <= end`. Ловит API AC5 (окрашивание, последний слот 15:00).\n  - **Пересечение:** `a.start < b.end && b.start < a.end`. Касание концов — не пересечение (AC6 ждёт 11:00 свободным). Отменённые записи игнорируются: в seed такая во вторник в 15:30.\n  - **Сейчас** — только через `now()`. С `new Date()` падает AC7, потому что часы тестов заморожены.\n  - **Порядок валидации:** сначала формат (400), потом поиск (404). `2027-3-2` и `2027-02-30` — это 400.\n  - **UI:** перезагрузка слотов и сброс выбора при смене специалиста или даты; `aria-pressed` у выбранного; у группы «Available times» есть имя.\n- Хорошее решение: кандидаты считаются в одном месте и переиспользуются в SLOT-103 и SLOT-203; нет `new Date()` для «сейчас» и локальных геттеров; коды ответов и ошибок как в `docs/api.md`; шаг 30 минут и часы в константах, не размазаны по коду.\n- Типичные ошибки:\n  - **Слоты в браузере** (на клиент уходят чужие записи): утечка данных. API должен отдавать только свободное время.\n  - Выборка записей только по `starts_at >= day` (упомянуть).\n  - Запрос на каждый слот (N+1): для 16 слотов терпимо, но стоит комментария.\n  - Ответ в `Date` или локальных строках вместо `toISOString()`.\n  - `useEffect` без отмены предыдущего запроса: при быстрой смене даты видны устаревшие слоты.",
+  "scopeMasks": [
+    "app/book/**",
+    "app/api/availability/**",
+    "app/api/services/**",
+    "components/**",
+    "lib/*.ts"
+  ],
+  "outsideLimit": 3
+}

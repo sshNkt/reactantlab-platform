@@ -1,0 +1,40 @@
+{
+  "code": "SLOT-101",
+  "title": "Services page",
+  "type": "bugfix",
+  "description": "The Services page shows services the salon no longer offers, and clients try to book them. Archived services must not appear on the page or in `GET /api/services`; the remaining services stay sorted by name. Spec: [Screens › Services](docs/screens.md#services), [API › GET /api/services](docs/api.md#get-apiservices).",
+  "acceptanceCriteria": [
+    {
+      "id": "SLOT-101/API/AC1",
+      "text": "`GET /api/services` → 200 with all active services and none of the archived ones."
+    },
+    {
+      "id": "SLOT-101/API/AC2",
+      "text": "`GET /api/services` lists services by name, A to Z."
+    },
+    {
+      "id": "SLOT-101/API/AC3",
+      "text": "A service in `GET /api/services` has its duration in minutes and its price in cents (checked on one service from the seed)."
+    },
+    {
+      "id": "SLOT-101/UI/AC1",
+      "text": "The Services page lists all active services and none of the archived ones."
+    },
+    {
+      "id": "SLOT-101/UI/AC2",
+      "text": "The Services page lists services by name, A to Z."
+    },
+    {
+      "id": "SLOT-101/UI/AC3",
+      "text": "A service on the Services page shows its duration, its price and a Book link to its booking page (checked on one service from the seed)."
+    }
+  ],
+  "reviewNotes": "- Багфикс. Эталон — одна строка в `lib/services.ts`: `.where(eq(services.isActive, true))` и импорт `eq`. Страница и `GET /api/services` используют одну функцию, поэтому одна правка чинит оба.\n- Смысл тикета — ориентирование: найти, откуда страница берёт данные, освоить синтаксис Drizzle, `npm test -- --ticket SLOT-101` и именование ветки.\n- Хорошее решение: фильтр в запросе, общем для страницы и API; diff в 1–3 строки; остальное не тронуто.\n- Типичные ошибки:\n  - **Фильтр на странице** (`services.filter(...)`): UI проходит, API AC1 падает. Если ради этого добавить `isActive` в ответ, падает scaffold-тест формы ответа (лишнее поле).\n  - **Фильтр по именам.** По одному архивному имени (`name !== \"Keratin treatment\"`) тесты не проходят: API AC1 и UI AC1 проверяют обе архивные услуги и число услуг. По обоим именам тесты проходят, но решение неверное. Спросить: «что будет, когда владелец архивирует другую услугу?»\n  - `where(services.isActive)` без `eq(..., true)` работает в SQLite (0/1), но не идиоматично. Отметить, не блокировать.\n  - **Удаление архивных строк** из seed или миграцией: потеря данных, на них ссылаются старые записи. Блокировать.\n  - Изменение сортировки или тестов.",
+  "scopeMasks": [
+    "app/services/**",
+    "app/api/services/**",
+    "components/**",
+    "lib/*.ts"
+  ],
+  "outsideLimit": 3
+}

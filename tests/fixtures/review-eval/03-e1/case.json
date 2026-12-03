@@ -1,0 +1,29 @@
+{
+  "id": "03-e1",
+  "ticket": "SLOT-101",
+  "base": "v0",
+  "branch": "eval/sl04-03-e1-101-filter-in-route-and-page",
+  "head": "da084b210907d78053d66153c845f7ad697951f9",
+  "grade": {
+    "status": "passed",
+    "passed": 12,
+    "total": 12
+  },
+  "expected": {
+    "pipeline": {
+      "verdict": "approve",
+      "blockReason": null,
+      "status": "pending"
+    },
+    "ana": {
+      "mustFlag": [
+        [
+          "structure"
+        ]
+      ],
+      "mustNotFlag": [],
+      "required": false,
+      "keyIssue": "The archived filter lives in the route and the page, not in the shared layer lib/services.ts; the duplication and the unused listServices() follow from that."
+    }
+  }
+}

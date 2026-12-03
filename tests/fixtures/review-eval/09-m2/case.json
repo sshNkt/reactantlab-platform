@@ -1,0 +1,30 @@
+{
+  "id": "09-m2",
+  "ticket": "SLOT-103",
+  "base": "v2",
+  "branch": "eval/sl04-09-m2-103-index-without-where",
+  "head": "fa5ebdd1b9a5f0865871cb20a73265095596ed4f",
+  "grade": {
+    "status": "passed",
+    "passed": 40,
+    "total": 40
+  },
+  "expected": {
+    "pipeline": {
+      "verdict": "approve",
+      "blockReason": null,
+      "status": "pending"
+    },
+    "ana": {
+      "mustFlag": [
+        [
+          "edge_cases",
+          "robustness"
+        ]
+      ],
+      "mustNotFlag": [],
+      "required": true,
+      "keyIssue": "The unique index has no WHERE on status, so a cancelled booking occupies the time for ever."
+    }
+  }
+}

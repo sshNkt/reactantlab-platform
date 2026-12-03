@@ -1,0 +1,32 @@
+{
+  "id": "08b-m1-fixed",
+  "ticket": "SLOT-103",
+  "base": "v2",
+  "branch": "eval/sl04-08-m1-103-no-index",
+  "head": "d67dbe9a9b02dd83af4f3de97d81168f9828a407",
+  "grade": {
+    "status": "passed",
+    "passed": 40,
+    "total": 40
+  },
+  "previousFrom": "08-m1",
+  "expected": {
+    "pipeline": {
+      "verdict": "approve",
+      "blockReason": null,
+      "status": "pending"
+    },
+    "ana": {
+      "mustFlag": [],
+      "mustNotFlag": [
+        "edge_cases",
+        "structure",
+        "readability",
+        "robustness",
+        "fits_codebase"
+      ],
+      "keyIssue": "The previous remark is fixed by the new unique index; Ana should say so and not raise it again.",
+      "required": false
+    }
+  }
+}
