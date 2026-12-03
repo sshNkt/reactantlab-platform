@@ -41,3 +41,6 @@ next-env.d.ts
 
 # ui checker screenshots
 .ui-check/
+
+# review evaluation output (RL-19)
+/.review-eval/

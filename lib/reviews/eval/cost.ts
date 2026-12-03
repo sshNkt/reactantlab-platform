@@ -1,0 +1,30 @@
+// Cost helpers of the evaluation (criterion 8 and the budget). Pure.
+import { computeCostUsd, estimateCostUsd, type ModelId, type Usage } from "../../ai/pricing-core.ts"
+import type { ReviewRequest } from "../prompt.ts"
+
+/** Conservative: real code takes about 3 characters per token, so 2 overestimates the input. */
+export const CHARS_PER_TOKEN_ESTIMATE = 2
+
+export const requestChars = (req: ReviewRequest): number => req.cacheablePrefix.length + req.system.length + req.messages.reduce((n, m) => n + m.content.length, 0)
+
+/** Worst case of one call before it is made: the input by length at the dearer input rate, the whole `maxTokens` as output. */
+export const worstCaseUsd = (model: ModelId, req: ReviewRequest, maxTokens: number): number =>
+  estimateCostUsd(model, Math.ceil(requestChars(req) / CHARS_PER_TOKEN_ESTIMATE), maxTokens)
+
+export const costOf = (model: ModelId, usage: Usage): number => computeCostUsd(model, usage)
+
+export const mean = (xs: ReadonlyArray<number>): number | null => (xs.length === 0 ? null : xs.reduce((a, b) => a + b, 0) / xs.length)
+
+/** Share of the prompt that came from the cache: cacheRead / (input + cacheRead + cacheWrite). */
+export function cacheShare(usages: ReadonlyArray<Usage>): number | null {
+  const read = usages.reduce((n, u) => n + u.cacheRead, 0)
+  const total = usages.reduce((n, u) => n + u.input + u.cacheRead + u.cacheWrite, 0)
+  return total === 0 ? null : read / total
+}
+
+export const SPRINT_TICKETS = 3
+export const PUSHES_MAIN = 2
+export const PUSHES_RANGE = [1, 2, 3] as const
+
+/** First sprint: 3 tickets, the first push is a first review, every next push a repeated one (as 08b). */
+export const sprintCostUsd = (first: number, repeat: number, pushes: number): number => SPRINT_TICKETS * (first + (pushes - 1) * repeat)

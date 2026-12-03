@@ -1,6 +1,6 @@
 import type { CallAiResult } from "@/lib/ai/call-ai"
 import { MAX_ATTEMPTS, MAX_REVIEW_DIFF_BYTES } from "./config"
-import { byteLength, filterLockfiles } from "./diff"
+import { byteLength, filterForReview } from "./diff"
 import { sha256Hex } from "./hash"
 import type { ParseContext } from "./parse"
 import { warnStubInProduction } from "./stub-warning"
@@ -31,7 +31,7 @@ const isFinished = (o: AiOutcome | null): boolean => o === "ok" || o === "reused
 /**
  * The AI part of one review, in order:
  * 1. the diff is too large to download: too_large, no call;
- * 2. the diff without lock files is above MAX_REVIEW_DIFF_BYTES: too_large, no call;
+ * 2. the diff without lock files and Drizzle snapshots is above MAX_REVIEW_DIFF_BYTES: too_large, no call;
  * 3. this review already has Ana's text for exactly this diff (same hash): keep it, no call;
  * 4. another review of the same ticket run has a text for this diff (the same code at another commit): reuse it, no call (free, so before 5);
  * 5. the stored outcome is "error" of a stable paid call (ai_call_id set, see STABLE_PAID_ERROR_CODES) for exactly this diff: kept, no call;
@@ -44,7 +44,8 @@ const isFinished = (o: AiOutcome | null): boolean => o === "ok" || o === "reused
 export async function decideAi(deps: ReviewDeps, row: ReviewRow, ticket: ReviewTicket, diff: DiffResult): Promise<AiDecision> {
   if (diff.kind === "too_large") return withoutText("too_large", null)
   const hash = sha256Hex(diff.text)
-  const reviewDiff = filterLockfiles(diff.text)
+  // The hash is of the raw diff (kept for reuse of reviews); the limit and the prompt use the filtered one.
+  const reviewDiff = filterForReview(diff.text)
   if (byteLength(reviewDiff) > MAX_REVIEW_DIFF_BYTES) return withoutText("too_large", hash)
   if (isFinished(row.ai_outcome) && row.diff_hash === hash) return { patch: { diff_hash: hash }, comment: row.comment }
 
