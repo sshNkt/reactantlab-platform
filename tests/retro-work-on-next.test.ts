@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from "vitest"
 import { buildWorkOnNext, ensureWorkOnNext, lowerFirst, pickWorkOnNextSource } from "@/lib/retro/work-on-next"
 import { startNextSprint, type StartNextOutcome } from "@/lib/retro/start-sprint"
-import { TOPIC, type DesiredNote, type StoredNote } from "@/lib/memory/types"
+import { TOPIC, type DesiredNote, type MemoryPersona, type MemoryTopic, type StoredNote } from "@/lib/memory/types"
 import { memoryWorld } from "./stubs/memory-world"
 
 const SR = "sr-1"
-const n = (persona: DesiredNote["persona"], topic: string, note: string, over: Partial<DesiredNote> = {}): DesiredNote => ({ persona, topic, kind: "work_on", note, source: `review:${topic}`, ticketRunId: null, ...over })
+// Fixture: the signature checks the persona/topic pair at the call site; the union is built with one cast inside.
+type NoteOver = Partial<Pick<DesiredNote, "kind" | "note" | "source" | "ticketRunId">>
+const n = <P extends MemoryPersona>(persona: P, topic: MemoryTopic<P>, note: string, over: NoteOver = {}): DesiredNote => ({ persona, topic, kind: "work_on", note, source: `review:${topic}`, ticketRunId: null, ...over }) as DesiredNote
 const BLOCK = n("ana", TOPIC.blockTestsOrCi, "You changed test or CI files in a PR. Leave them as they are", { source: "block:b1" })
 const EDGE = n("ana", TOPIC.rubric("edge_cases"), "Check edge cases: empty and boundary inputs slip through")
 const NAMES = n("ana", TOPIC.rubric("readability"), "Use clearer names to make your code easier to follow")
