@@ -1,3 +1,4 @@
+import { logUnlessUserGone } from "@/lib/account/user-gone-server"
 import { logError } from "@/lib/tickets/errors"
 
 /** Start of the next sprint in the same repository (RL-13a). */
@@ -26,7 +27,7 @@ export async function startNextSprint(deps: StartSprintDeps, userId: string): Pr
   try {
     await deps.saveWorkOnNext?.(userId)
   } catch (error) {
-    logError("work on next before sprint start failed", error, "retro")
+    if (!(await logUnlessUserGone(error, userId, "retro"))) logError("work on next before sprint start failed", error, "retro")
   }
   const outcome = await deps.startNext(userId)
   if (!outcome.ok) return { ok: false }

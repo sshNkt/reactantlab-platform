@@ -1,3 +1,4 @@
+import { logUnlessUserGone } from "@/lib/account/user-gone-server"
 import { dashboardCopy } from "@/lib/copy"
 import { LAST_SPRINT_POSITION } from "@/lib/dashboard/next-step"
 import { logError } from "@/lib/tickets/errors"
@@ -60,6 +61,7 @@ export async function ensureWorkOnNext(store: Pick<MemoryStore, "listAll" | "ups
       try {
         await store.upsert({ userId: input.userId, sprintRunId: input.sprintRunId, note: out.note })
       } catch (error) {
+        if (await logUnlessUserGone(error, input.userId, "retro")) return null
         logError("work on next write failed", error, "retro")
       }
     }

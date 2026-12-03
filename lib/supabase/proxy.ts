@@ -3,9 +3,11 @@ import { NextResponse, type NextRequest } from "next/server"
 import { getPublicEnv } from "./env"
 
 export const LOGIN_PATH = "/login"
+/** RL-16: the screen of an unfinished deletion (outside the dashboard shell, but needs the session like /app). */
+export const DELETING_PATH = "/deleting"
 
 export function isProtectedPath(pathname: string) {
-  return pathname === "/app" || pathname.startsWith("/app/")
+  return pathname === "/app" || pathname.startsWith("/app/") || pathname === DELETING_PATH
 }
 
 export function isSessionPath(pathname: string) {

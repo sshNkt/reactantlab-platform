@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto"
+import { revokeAndArchive } from "@/lib/account/repo-access"
 import { logError } from "@/lib/tickets/errors"
 import {
   generateFromTemplate,
@@ -34,7 +35,8 @@ export type SprintInfo = { id: string; projectName: string; templateRepo: string
 
 /** Persistence needed to start a project. The Supabase implementation lives in ./store.ts. */
 export type StartStore = {
-  getUser(userId: string): Promise<{ github_login: string; access_status: string } | null>
+  /** RL-16: `deletion_started_at` set = the account is being deleted; `github_id` is needed to take access away again. */
+  getUser(userId: string): Promise<{ github_login: string; access_status: string; github_id?: number; deletion_started_at?: string | null } | null>
   getSprint(): Promise<SprintInfo | null>
   findRun(userId: string, sprintId: string): Promise<RunRecord | null>
   /**
@@ -80,6 +82,12 @@ function slug(value: string): string {
 /** Used only when the name is chosen (first start). Afterwards the stored name is the source of truth. */
 export function baseRepoName(projectName: string, githubLogin: string): string {
   return `${slug(projectName)}-${githubLogin.toLowerCase()}`
+}
+
+/** RL-16: the user exists and the deletion mark is not set. A failed read throws (the start fails, nothing is guessed). */
+export async function isUserLive(store: Pick<StartStore, "getUser">, userId: string): Promise<boolean> {
+  const user = await store.getUser(userId)
+  return user !== null && !user.deletion_started_at
 }
 
 const defaultSuffix = () => randomBytes(3).toString("hex").slice(0, 4)
@@ -138,10 +146,12 @@ async function prepareTickets(deps: StartDeps, runId: string): Promise<void> {
  */
 export async function startProject(userId: string, deps: StartDeps): Promise<StartResult> {
   const { store, org } = deps
+  /** Set once the repository exists: lets the general catch take access away when the user was deleted meanwhile (RL-16). */
+  let compensateRepo: (() => Promise<void>) | null = null
   try {
     const user = await store.getUser(userId)
     // Re-checked on the server: the button is hidden for waiting users, but the action is callable directly.
-    if (!user || user.access_status !== "active") return { ok: false, reason: "forbidden" }
+    if (!user || user.access_status !== "active" || user.deletion_started_at) return { ok: false, reason: "forbidden" }
     if (!GITHUB_LOGIN.test(user.github_login)) {
       console.error("[projects] start project: unexpected github_login format")
       return { ok: false, reason: "failed" }
@@ -180,6 +190,22 @@ export async function startProject(userId: string, deps: StartDeps): Promise<Sta
       return { ok: false, reason: "failed" }
     }
     const [owner, name] = parts
+    // RL-16: the account may have been marked while the name was chosen: nothing is created for it.
+    if (!(await isUserLive(store, userId))) return { ok: false, reason: "forbidden" }
+
+    /** The user disappeared or was marked after the repository existed: take the access away again and archive (same function as the deletion). */
+    const compensate = async (repoId: number | null): Promise<void> => {
+      if (typeof user.github_id !== "number") {
+        console.error("[projects] start project: user gone, cannot take access away (no github id)")
+        return
+      }
+      try {
+        await revokeAndArchive({ gh, org, templateRepos: [sprint.templateRepo] }, { repo: run.repo as string, repoId }, user.github_id)
+        console.info("[projects] start project: user gone, repository archived")
+      } catch (error) {
+        logError("start project compensation failed", error, "projects")
+      }
+    }
 
     const { repo, created } = await generateFromTemplate(gh, {
       templateOwner: org,
@@ -198,6 +224,7 @@ export async function startProject(userId: string, deps: StartDeps): Promise<Sta
       }
     }
 
+    compensateRepo = () => compensate(Number(repo.id))
     const hasMain = await (deps.waitForMain ?? waitForBranch)(gh, owner, name, "main")
     if (!hasMain) {
       console.error(`[projects] start project: branch main did not appear in ${run.repo}`)
@@ -205,17 +232,42 @@ export async function startProject(userId: string, deps: StartDeps): Promise<Sta
     }
     await protectMain(gh, owner, name, REQUIRED_CHECK)
 
+    // RL-16: re-read right before the invitation, the step that gives access.
+    if (!(await isUserLive(store, userId))) {
+      await compensate(Number(repo.id))
+      return { ok: false, reason: "forbidden" }
+    }
     const invite = await inviteCollaborator(gh, owner, name, user.github_login)
     const invite_status = inviteStatusFromResponse(invite.httpStatus)
 
-    const completed = await store.completeRun(run.id, {
-      repo_id: Number(repo.id),
-      invite_status,
-      invited_at: new Date().toISOString(),
-    })
+    let completed: RunView
+    try {
+      completed = await store.completeRun(run.id, {
+        repo_id: Number(repo.id),
+        invite_status,
+        invited_at: new Date().toISOString(),
+      })
+    } catch (error) {
+      // The run row may be gone with the deleted user.
+      if (!(await isUserLive(store, userId).catch(() => true))) {
+        await compensate(Number(repo.id))
+        return { ok: false, reason: "forbidden" }
+      }
+      throw error
+    }
+    if (!(await isUserLive(store, userId).catch(() => true))) {
+      await compensate(Number(repo.id))
+      return { ok: false, reason: "forbidden" }
+    }
     await prepareTickets(deps, completed.id)
     return { ok: true, run: completed, created }
   } catch (error) {
+    // RL-16: any error after the user was deleted (for example the 403 of a repository the deletion archived) is not a failed start.
+    if (!(await isUserLive(store, userId).catch(() => true))) {
+      await compensateRepo?.()
+      console.info("[projects] start project: user gone, skipped")
+      return { ok: false, reason: "forbidden" }
+    }
     logError("start project failed", error, "projects")
     return { ok: false, reason: "failed" }
   }

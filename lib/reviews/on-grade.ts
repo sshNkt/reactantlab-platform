@@ -1,3 +1,4 @@
+import { logUnlessUserGone } from "@/lib/account/user-gone-server"
 import { logError } from "@/lib/tickets/errors"
 import { WORKING_STATUSES, type TestsResult, type TicketRun } from "@/lib/tickets/types"
 import type { BlockReason, ReviewRow, ReviewStatus, ReviewStore, ReviewVerdict } from "./types"
@@ -70,6 +71,7 @@ export function createReviewHooks({ store, schedule }: ReviewHookOptions): Revie
       const row = await upsertReview(store, input)
       if (row.status === "pending") schedule?.(row.id)
     } catch (error) {
+      if (await logUnlessUserGone(error, input.userId, "review")) return
       logError(what, error, "reviews")
     }
   }
@@ -83,7 +85,7 @@ export function createReviewHooks({ store, schedule }: ReviewHookOptions): Revie
         const have = await store.findForHead(ticket.id, ticket.tests_result.head_sha)
         if (have && !isOlderGrade(have, ticket.tests_result.run)) return
       } catch (error) {
-        logError("review lookup failed", error, "reviews")
+        if (!(await logUnlessUserGone(error, ticket.user_id, "review"))) logError("review lookup failed", error, "reviews")
       }
       await record({ ticket, userId: ticket.user_id, result: ticket.tests_result }, "review backfill failed")
     },

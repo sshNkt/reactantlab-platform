@@ -583,8 +583,21 @@ export const dashboardCopy = {
     email: "Email",
     startOver: "Start this ticket over",
     startOverNone: "You can start a ticket over once you're working on one.",
-    deleteUnavailable: "Account deletion isn't available yet.",
     deleteExplainer: "This deletes your profile, team memory and history. Your repository is archived.",
+    deleteKeepCode:
+      "Your repository stays public as a read-only archive, including your commits and review comments. To keep your code, fork it first.",
+    deleteRevoke: "You can also revoke ReactantLab's access in your GitHub settings.",
     deleteConfirm: "Type your GitHub login to confirm.",
+    deleteCancel: "Cancel",
+    deleteMismatch: "That doesn't match your GitHub login.",
+    deleteError: "Couldn't delete your account. Try again in a minute.",
+  },
+  deleting: {
+    still: "We're still deleting your account. This can take a few minutes.",
+    tryAgain: "Try again",
+    signOut: "Sign out",
+  },
+  login: {
+    deleted: "Your account was deleted.",
   },
 } as const

@@ -55,7 +55,7 @@ export async function syncProfile(db: SupabaseClient, profile: GithubProfile): P
   }
 
   if (existing.id !== profile.id) {
-    // The same GitHub account under another auth id (e.g. after account deletion): a separate task.
+    // The same GitHub account under another auth id. After a finished deletion the row is gone (RL-16), so this is not that case.
     console.error("sync profile: github_id belongs to another auth user")
     return "failed"
   }

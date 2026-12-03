@@ -141,7 +141,9 @@ export function createSupabaseReviewStore(db: Db = createAdminClient(), now: () 
       // Values inside .or(...) are double-quoted: https://docs.postgrest.org/en/stable/references/api/tables_views.html#reserved-characters
       const { data, error } = await db
         .from("reviews")
-        .select("id")
+        // RL-16: the reviews of a user whose deletion was confirmed are not worked on.
+        .select("id, users!inner(deletion_started_at)")
+        .is("users.deletion_started_at", null)
         .eq("status", "pending")
         .or(`lease_until.is.null,lease_until.lt."${now().toISOString()}"`)
         .order("updated_at", { ascending: true })

@@ -330,7 +330,7 @@ describe("webhooks during the pause: left to the reconcile, which restores the s
   const deliver = (w: ReturnType<typeof world>, event: string, payload: Record<string, unknown>, id: string) => {
     const body = JSON.stringify(payload)
     const { rows, methods } = claimRows()
-    const store: EventStore = { ...methods, findRunsByRepoId: async () => [], getGithubId: async () => 1, markInviteAccepted: async () => undefined }
+    const store: EventStore = { ...methods, hasLiveRunForRepo: async () => true, findRunsByRepoId: async () => [], getGithubId: async () => 1, markInviteAccepted: async () => undefined }
     const request = new Request("http://localhost/api/github/webhook", {
       method: "POST",
       body,
@@ -415,7 +415,7 @@ describe("webhooks during the pause: left to the reconcile, which restores the s
     p.state.until = w.clock.now + 60_000
     const { rows, methods } = claimRows()
     const accepted = vi.fn(async () => undefined)
-    const store: EventStore = { ...methods, findRunsByRepoId: async () => [{ id: "sr1", user_id: "u1" }], getGithubId: async () => 42, markInviteAccepted: accepted }
+    const store: EventStore = { ...methods, hasLiveRunForRepo: async () => true, findRunsByRepoId: async () => [{ id: "sr1", user_id: "u1" }], getGithubId: async () => 42, markInviteAccepted: accepted }
     const body = JSON.stringify({ action: "added", member: { id: 42, login: "octo" }, repository: { id: 900, full_name: "org/slotly-octo" } })
     const request = new Request("http://localhost/api/github/webhook", {
       method: "POST",

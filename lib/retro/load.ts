@@ -1,4 +1,5 @@
 import "server-only"
+import { logUnlessUserGone } from "@/lib/account/user-gone-server"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { DbError, logError } from "@/lib/tickets/errors"
 import { loadSprintView } from "@/lib/dashboard/load-sprint"
@@ -63,7 +64,7 @@ export async function loadRetro(userId: string): Promise<RetroPageData> {
   try {
     workOnNext = await ensureWorkOnNext(createSupabaseMemoryStore(db), { userId, sprintRunId: run.id, sprintPosition: run.sprint_position })
   } catch (error) {
-    logError("work on next read failed", error, "retro") // the retro opens without the block
+    if (!(await logUnlessUserGone(error, userId, "retro"))) logError("work on next read failed", error, "retro") // the retro opens without the block
   }
   const feedback: FeedbackState = !feedbackRow.data ? "none" : feedbackRow.data.skipped ? "skipped" : "sent"
   const remarks = buildRemarks({ sprintPosition: run.sprint_position, days: view.days, tickets: remarkTickets })

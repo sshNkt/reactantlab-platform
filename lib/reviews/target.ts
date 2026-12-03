@@ -1,3 +1,4 @@
+import { logUnlessUserGone } from "@/lib/account/user-gone-server"
 import { WORKING_STATUSES } from "@/lib/tickets/types"
 import { logError } from "@/lib/tickets/errors"
 import { DEFAULT_BRANCH, splitRepoName, type RepoRef } from "@/lib/tickets/github"
@@ -32,6 +33,7 @@ export async function recordApprovedSafely(deps: ReviewDeps, ticket: ReviewTicke
   try {
     await deps.store.recordApproved(ticket, headSha)
   } catch (error) {
+    if (await logUnlessUserGone(error, ticket.userId, "review")) return
     logError("review feed line failed", error, "reviews")
   }
 }

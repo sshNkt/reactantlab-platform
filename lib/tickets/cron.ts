@@ -32,6 +32,8 @@ export async function handleCron(
     defer: (task: () => Promise<void>) => void
     /** RL-25: true while the pause after the GitHub rate limit runs. Read before anything else (no client, no GitHub request); a failed read = false. */
     isPaused?: () => Promise<boolean>
+    /** RL-16: what still runs while GitHub is paused (deletions without GitHub work, blanking of orphan payloads). Never blocks the answer; an error is logged. */
+    whilePaused?: () => Promise<void>
   },
 ): Promise<Response> {
   if (!deps.secret) {
@@ -43,6 +45,7 @@ export async function handleCron(
     try {
       if (await deps.isPaused?.()) {
         console.info("[cron] sweep skipped: GitHub paused after the rate limit")
+        await deps.whilePaused?.()
         return
       }
       const c = await deps.sweep()

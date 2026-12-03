@@ -80,9 +80,11 @@ describe("SettingsScreen", () => {
     expect(out).toContain("You can start a ticket over once you&#x27;re working on one.")
     expect(out).not.toContain("/app/ticket#start-over")
   })
-  it("delete account stays disabled with a note", () => {
+  it("delete account opens a confirmation dialog, no more \"not available\" note", () => {
     const out = html("accepted", false)
-    expect(out).toContain("Account deletion isn&#x27;t available yet.")
-    expect(out).toMatch(/<button[^>]*disabled[^>]*>Delete account/)
+    expect(out).not.toContain("isn&#x27;t available")
+    expect(out).toMatch(/<button[^>]*aria-haspopup="dialog"[^>]*>Delete account/)
+    expect(out).toContain("Type your GitHub login to confirm.")
+    expect(out).toContain("To keep your code, fork it first.")
   })
 })

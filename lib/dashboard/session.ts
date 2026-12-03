@@ -30,10 +30,12 @@ export const getDashboardSession = cache(async (): Promise<DashboardSession> => 
   // RLS limits this to the signed-in user's own row.
   const { data: profile } = await supabase
     .from("users")
-    .select("github_id, github_login, email, avatar_url, access_status")
+    .select("github_id, github_login, email, avatar_url, access_status, deletion_started_at")
     .eq("id", user.id)
     .maybeSingle()
   if (!profile) redirect("/login?error=profile")
+  // RL-16: a deletion was confirmed and did not finish: the only screen is /deleting (outside the shell).
+  if (profile.deletion_started_at !== null) redirect("/deleting")
 
   return {
     userId: user.id,

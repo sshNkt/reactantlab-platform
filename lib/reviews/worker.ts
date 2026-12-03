@@ -1,3 +1,4 @@
+import { logUnlessUserGone } from "@/lib/account/user-gone-server"
 import { GithubRateLimitError, logError, SECONDARY_LIMIT_MIN_WAIT_SECONDS } from "@/lib/tickets/errors"
 import { decideAi } from "./ai-step"
 import { giveUp } from "./give-up"
@@ -72,7 +73,7 @@ async function onRateLimit(row: ReviewRow, token: string, deps: ReviewDeps, erro
     if (fromGiveUp) await deps.store.setLeaseUntil(row.id, token, pauseEnd)
     else await ordinaryFailure(row, token, deps)
   } catch (e) {
-    logError("review pause handling failed", e, "reviews")
+    if (!(await logUnlessUserGone(e, row.user_id, "review"))) logError("review pause handling failed", e, "reviews")
   }
 }
 
@@ -86,7 +87,7 @@ async function giveUpSafely(deps: ReviewDeps, row: ReviewRow, token: string): Pr
       await onRateLimit(row, token, deps, e, true)
       return
     }
-    logError("review give up failed", e, "reviews")
+    if (!(await logUnlessUserGone(e, row.user_id, "review"))) logError("review give up failed", e, "reviews")
   }
 }
 
@@ -99,12 +100,14 @@ async function ordinaryFailure(row: ReviewRow, token: string, deps: ReviewDeps):
   try {
     await deps.store.setLeaseUntil(row.id, token, retryAfter(row.attempts, nowOf(deps)))
   } catch (e) {
-    logError("review failure handling failed", e, "reviews")
+    if (!(await logUnlessUserGone(e, row.user_id, "review"))) logError("review failure handling failed", e, "reviews")
   }
 }
 
 /** A caught failure of a claim. Never throws. */
 async function onFailure(row: ReviewRow, token: string, deps: ReviewDeps, error: unknown): Promise<void> {
+  // RL-16: the user was deleted meanwhile: nothing to retry, nothing to log as an error.
+  if (await logUnlessUserGone(error, row.user_id, "review")) return
   logError("review failed", error, "reviews")
   if (error instanceof GithubRateLimitError) {
     await onRateLimit(row, token, deps, error)

@@ -44,7 +44,7 @@ describe("proxy", () => {
     expect(res.headers.get("location")).toBeNull()
   })
 
-  it("matches only /app routes", () => {
-    expect(config.matcher).toEqual(["/login", "/app", "/app/:path*"])
+  it("matches only /app routes and the deleting screen", () => {
+    expect(config.matcher).toEqual(["/login", "/app", "/app/:path*", "/deleting"])
   })
 })

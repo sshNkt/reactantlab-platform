@@ -1,3 +1,4 @@
+import { logUnlessUserGone } from "@/lib/account/user-gone-server"
 import { GithubRateLimitError, logError } from "@/lib/tickets/errors"
 import { leaseEnd } from "./clock"
 import { currentTarget, findOwnApprove, recordApprovedSafely } from "./target"
@@ -33,6 +34,7 @@ async function lastApprove(deps: ReviewDeps, row: ReviewRow, token: string): Pro
   } catch (e) {
     // RL-25: the rate limit is not a failure of the approve: it goes up, the row is not given up.
     if (e instanceof GithubRateLimitError) throw e
+    if (await logUnlessUserGone(e, row.user_id, "review")) return "failed"
     logError("review last approve failed", e, "reviews")
     return "failed"
   }
@@ -54,6 +56,7 @@ async function approvedAlready(deps: ReviewDeps, row: ReviewRow, token: string):
     return true
   } catch (e) {
     if (e instanceof GithubRateLimitError) throw e
+    if (await logUnlessUserGone(e, row.user_id, "review")) return false
     logError("review approve check failed", e, "reviews")
     return false
   }

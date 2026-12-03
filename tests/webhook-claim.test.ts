@@ -21,6 +21,7 @@ function claimStore() {
   const processEvent = vi.fn()
   const store: EventStore = {
     ...methods,
+    hasLiveRunForRepo: async () => true,
     findRunsByRepoId: async () => {
       processEvent()
       await new Promise((r) => setTimeout(r, 10))
@@ -81,16 +82,16 @@ describe("atomic claim of a delivery", () => {
 
   it("a late failure of an expired handler does not release the new claim", async () => {
     const { store, rows, clock } = claimStore()
-    const first = await store.claimEvent({ delivery_id: "d6", event: "member", action: null, repo: null, payload: {} }, CLAIM_TIMEOUT_SECONDS)
+    const first = await store.claimEvent({ delivery_id: "d6", event: "member", action: null, repo: null, repo_id: null, payload: {} }, CLAIM_TIMEOUT_SECONDS)
     clock.now += (CLAIM_TIMEOUT_SECONDS + 1) * 1000
-    const second = await store.claimEvent({ delivery_id: "d6", event: "member", action: null, repo: null, payload: {} }, CLAIM_TIMEOUT_SECONDS)
+    const second = await store.claimEvent({ delivery_id: "d6", event: "member", action: null, repo: null, repo_id: null, payload: {} }, CLAIM_TIMEOUT_SECONDS)
     expect(first.status).toBe("claimed")
     expect(second.status).toBe("claimed")
     if (first.status !== "claimed" || second.status !== "claimed") return
     await store.releaseClaim("d6", first.token)
     expect(rows.get("d6")?.token).toBe(second.token)
     expect(rows.get("d6")?.claimedAt).not.toBeNull()
-    const third = await store.claimEvent({ delivery_id: "d6", event: "member", action: null, repo: null, payload: {} }, CLAIM_TIMEOUT_SECONDS)
+    const third = await store.claimEvent({ delivery_id: "d6", event: "member", action: null, repo: null, repo_id: null, payload: {} }, CLAIM_TIMEOUT_SECONDS)
     expect(third.status).toBe("in_progress")
     await store.markProcessed("d6", first.token)
     expect(rows.get("d6")?.processed).toBe(false)

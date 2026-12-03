@@ -53,7 +53,7 @@ describe("webhook starts the review workers after the delivery is processed", ()
   }
   const setup = (find: () => Promise<null>) => {
     const { rows, methods } = claimRows()
-    const store: EventStore = { ...methods, findRunsByRepoId: async () => [], getGithubId: async () => 1, markInviteAccepted: async () => undefined }
+    const store: EventStore = { ...methods, hasLiveRunForRepo: async () => true, findRunsByRepoId: async () => [], getGithubId: async () => 1, markInviteAccepted: async () => undefined }
     const order: string[] = []
     const markProcessed = methods.markProcessed
     store.markProcessed = async (...a) => {

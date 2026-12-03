@@ -8,6 +8,8 @@ export type StoredEvent = {
   event: string
   action: string | null
   repo: string | null
+  /** RL-16: GitHub repository id of the delivery (null when the payload has none); the deletion blanks payloads by it. */
+  repo_id: number | null
   payload: unknown
 }
 
@@ -24,6 +26,8 @@ export type EventStore = {
   releaseClaim(deliveryId: string, token: string): Promise<void>
   /** Marks the delivery processed, only if the row is still claimed with this token. False = the claim was taken over meanwhile. */
   markProcessed(deliveryId: string, token: string): Promise<boolean>
+  /** RL-16: true if a run of a user WITHOUT the deletion mark uses this GitHub repository id. */
+  hasLiveRunForRepo(repoId: number): Promise<boolean>
   /** Runs that use this GitHub repository id (one user; later one row per sprint). */
   findRunsByRepoId(repoId: number): Promise<{ id: string; user_id: string }[]>
   getGithubId(userId: string): Promise<number | null>
@@ -125,13 +129,17 @@ export async function handleWebhook(request: Request, deps: WebhookDeps): Promis
 
   const action = str(payload.action)
   const repo = isObject(payload.repository) ? str(payload.repository.full_name) : null
+  const repoId = isObject(payload.repository) && typeof payload.repository.id === "number" && Number.isSafeInteger(payload.repository.id) ? payload.repository.id : null
 
   try {
     const store = deps.store()
     // The signature was checked on the original bytes above; the stored copy has U+0000 removed.
     // TODO: rate limiting of this endpoint and of the server actions is not done; add before opening beyond the beta.
+    // RL-16: the payload is kept only for an event of a handled kind whose repository belongs to the run of a user who is not being deleted.
+    // Anything else is claimed (dedupe) with an empty payload and no repository name, and is not processed (nobody needs it).
+    const needed = (HANDLED_EVENTS as readonly string[]).includes(event) && repoId !== null && (await store.hasLiveRunForRepo(repoId))
     const claim = await store.claimEvent(
-      { delivery_id: deliveryId, event, action, repo, payload: stripNulls(payload) },
+      { delivery_id: deliveryId, event, action, repo: needed ? repo : null, repo_id: repoId, payload: needed ? stripNulls(payload) : {} },
       CLAIM_TIMEOUT_SECONDS,
     )
     // Not claimed: finished earlier, or another handler is working on it. Both answer 2xx so GitHub does not retry.
@@ -142,7 +150,7 @@ export async function handleWebhook(request: Request, deps: WebhookDeps): Promis
     /** Handles the claimed delivery and marks it processed; on failure frees the claim (token) and rethrows. */
     const processClaimed = async () => {
       try {
-        await processEvent(store, deps.tickets?.() ?? null, event, action, payload)
+        if (needed) await processEvent(store, deps.tickets?.() ?? null, event, action, payload)
         if (!(await store.markProcessed(deliveryId, claim.token))) {
           // The claim expired and another handler took the delivery over; the work is idempotent, so this is only a note.
           console.info(`[github-webhook] claim taken over before processed mark event=${event} delivery=${deliveryId}`)
@@ -153,6 +161,13 @@ export async function handleWebhook(request: Request, deps: WebhookDeps): Promis
           console.error(`[github-webhook] after-processed failed event=${event} delivery=${deliveryId} ${codeText(error)}`)
         }
       } catch (error) {
+        // RL-16: after ANY error, if the repository no longer belongs to a live run (the user was deleted meanwhile; also the 403 of an archived
+        // repository), the delivery is closed quietly: nothing to retry, nothing to log as an error.
+        if (repoId !== null && !(await store.hasLiveRunForRepo(repoId).catch(() => true))) {
+          console.info(`[github-webhook] user gone, skipped event=${event} delivery=${deliveryId}`)
+          await store.markProcessed(deliveryId, claim.token).catch(() => false)
+          return
+        }
         await store.releaseClaim(deliveryId, claim.token).catch(() => {
           console.error(`[github-webhook] release failed event=${event} delivery=${deliveryId}`)
         })

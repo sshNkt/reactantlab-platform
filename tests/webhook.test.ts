@@ -16,6 +16,7 @@ function memoryStore() {
   ]
   const store: EventStore = {
     ...methods,
+    hasLiveRunForRepo: async (id) => runs.some((r) => r.repo_id === id),
     findRunsByRepoId: async (id) => runs.filter((r) => r.repo_id === id),
     getGithubId: async () => 42,
     markInviteAccepted: vi.fn(async (userId: string, repoId: number) => {

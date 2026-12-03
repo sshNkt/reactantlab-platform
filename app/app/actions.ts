@@ -1,7 +1,7 @@
 "use server"
 
 import { revalidatePath } from "next/cache"
-import { createClient } from "@/lib/supabase/server"
+import { getLiveSessionUserId } from "@/lib/account/gate"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { getInstallationClient, getOrg } from "@/lib/github/server"
 import { createSupabaseStartStore } from "@/lib/projects/store"
@@ -18,14 +18,11 @@ export type StartProjectState = { status: "idle" } | { status: "error" } | { sta
 
 // No input: the user comes from the session. Access is re-checked inside startProject.
 export async function startProjectAction(): Promise<StartProjectState> {
-  const supabase = await createClient()
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-  if (!user) return { status: "error" }
+  const userId = await getLiveSessionUserId()
+  if (!userId) return { status: "error" }
 
   try {
-    const result = await startProject(user.id, {
+    const result = await startProject(userId, {
       store: createSupabaseStartStore(createAdminClient()),
       getGh: () => getInstallationClient(),
       org: getOrg(),
@@ -42,16 +39,14 @@ export async function startProjectAction(): Promise<StartProjectState> {
 }
 
 export async function resendInviteAction(): Promise<StartProjectState> {
-  const supabase = await createClient()
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-  if (!user) return { status: "error" }
+  const userId = await getLiveSessionUserId()
+  if (!userId) return { status: "error" }
 
   try {
-    const result = await resendInvite(user.id, {
+    const result = await resendInvite(userId, {
       store: createSupabaseStartStore(createAdminClient()),
       getGh: () => getInstallationClient(),
+      org: getOrg(),
     })
     if (!result.ok) return { status: "error" }
   } catch (error) {
@@ -71,13 +66,10 @@ export async function resendInviteAction(): Promise<StartProjectState> {
  */
 export async function markTicketReadAction(code: string): Promise<void> {
   if (!isTicketCode(code)) return
-  const supabase = await createClient()
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-  if (!user) return
+  const userId = await getLiveSessionUserId()
+  if (!userId) return
   try {
-    await recordRead(user.id, code)
+    await recordRead(userId, code)
   } catch (error) {
     console.error(errorLine("mark ticket read failed", error))
   }
@@ -92,13 +84,10 @@ export async function markTicketReadAction(code: string): Promise<void> {
  */
 export async function reconcileTicketNow(): Promise<{ ok: boolean }> {
   try {
-    const supabase = await createClient()
-    const {
-      data: { user },
-    } = await supabase.auth.getUser()
-    if (!user) return { ok: false }
+    const userId = await getLiveSessionUserId()
+    if (!userId) return { ok: false }
     // guardedReconcile inside never throws and waits at most RECONCILE_WAIT_MS; the try covers the session and setup only.
-    await reconcileForScreen(user.id)
+    await reconcileForScreen(userId)
   } catch (error) {
     console.error(errorLine("reconcile now failed", error))
     return { ok: false }

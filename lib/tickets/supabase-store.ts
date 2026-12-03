@@ -126,9 +126,11 @@ export function createSupabaseTicketStore(db: Db = createAdminClient()): TicketS
     async listActiveSprintRuns(limit) {
       const { data, error } = await db
         .from("sprint_runs")
-        .select(RUN_COLUMNS)
+        .select(`${RUN_COLUMNS}, users!inner(deletion_started_at)`)
         .not("repo_id", "is", null)
         .is("completed_at", null)
+        // RL-16: a user whose deletion was confirmed is not reconciled (the cron finishes the deletion instead).
+        .is("users.deletion_started_at", null)
         .order("reconciled_at", { ascending: true, nullsFirst: true })
         .order("id", { ascending: true })
         .limit(Math.max(1, Math.floor(limit)))

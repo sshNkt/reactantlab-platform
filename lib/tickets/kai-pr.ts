@@ -1,5 +1,6 @@
 import { dashboardCopy } from "@/lib/copy"
 import { nowOf, type TicketDeps } from "./deps"
+import { logUnlessUserGone } from "@/lib/account/user-gone-server"
 import { GithubRateLimitError, logErrorDetailed } from "./errors"
 import { DEFAULT_BRANCH } from "./github"
 import { linkPullRequest } from "./link"
@@ -130,6 +131,7 @@ export async function ensureKaiPulls(deps: TicketDeps, loop: Loop): Promise<void
       await ensureKaiPull(deps, { ...loop, tickets: await deps.store.listTicketRuns(loop.run.id) }, ticket)
     } catch (error) {
       if (error instanceof GithubRateLimitError) throw error
+      if (await logUnlessUserGone(error, loop.run.user_id, "kai")) return
       logErrorDetailed(`kai pr ${ticket.code} failed`, error)
     }
   }

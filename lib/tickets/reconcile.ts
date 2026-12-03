@@ -1,4 +1,5 @@
 import { nowOf, type TicketDeps } from "./deps"
+import { logUnlessUserGone } from "@/lib/account/user-gone-server"
 import { GithubRateLimitError, logError } from "./errors"
 import { reconcileRunsFor } from "./grade"
 import { SAFE_BRANCH, ticketCodeOfBranch } from "./branch"
@@ -114,6 +115,7 @@ export async function reconcile(deps: TicketDeps, userId: string, options: Recon
       await deps.pause?.remember(error)
       throw error
     }
+    if (await logUnlessUserGone(error, userId, "reconcile")) return { ran: false }
     logError("reconcile failed", error)
     return { ran: false, failed: true }
   }
