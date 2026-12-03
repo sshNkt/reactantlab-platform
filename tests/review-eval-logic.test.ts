@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest"
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { checkAnswer, checkFormat, foundKeyIssue } from "@/lib/reviews/eval/checks"
 import { loadRl09, loadSl04, selectCases } from "@/lib/reviews/eval/load"
+import { saveRunJson } from "@/lib/reviews/eval/persist"
+import { requestBytes, worstCaseUsd } from "@/lib/reviews/eval/cost"
 import { buildJson, buildMarkdown } from "@/lib/reviews/eval/report"
 import { runEval, type ModelCall, type RunOptions } from "@/lib/reviews/eval/run"
 import { summarize } from "@/lib/reviews/eval/summary"
@@ -21,8 +26,8 @@ const ok = (text: string): ModelCall => async () => ({ text, stopReason: "end_tu
 const opts = (cases: EvalCase[], call: ModelCall, over: { runs?: number; budgetUsd?: number } = {}): RunOptions => ({ cases, runs: over.runs ?? 1, budgetUsd: over.budgetUsd ?? 100, model: EVAL_MODEL, maxTokens: EVAL_MAX_TOKENS, call })
 
 describe("loading", () => {
-  it("finds the 11 cases of SL-04 and the 7 diffs of RL-09 incl. 07 and the previous review of 06", () => {
-    expect(loadSl04(root).map((c) => c.id)).toEqual(["01-g1", "02-g2", "03-e1", "04-e2", "05-x1", "06-t1", "07-t2", "08-m1", "08b-m1-fixed", "09-m2", "10-m3"])
+  it("finds the 12 cases of SL-04 and the 7 diffs of RL-09 incl. 07 and the previous review of 06", () => {
+    expect(loadSl04(root).map((c) => c.id)).toEqual(["01-g1", "02-g2", "03-e1", "04-e2", "05-x1", "06-t1", "07-t2", "08-m1", "08b-m1-fixed", "09-m2", "10-m3", "11-d1"])
     const rl = loadRl09(root)
     expect(rl.map((c) => c.id)).toHaveLength(7)
     expect(rl.map((c) => c.id)).toContain("07-weak-filter-in-route")
@@ -69,6 +74,15 @@ describe("checks", () => {
   it("criterion 10: phrases about no automatic block", () => {
     const r = checkAnswer(m3, answerJson({}, [{ rubric: "robustness", text: "Nothing blocks this edit automatically, so add a new migration." }], "Tests pass but the old migration changed."), m3.diff, false)
     expect(r.checks.noBlockPhrases.length).toBeGreaterThan(0)
+  })
+  it("criterion 10 is taken from every answer of every case, 10-m3 and 11-d1 included, and ends up in the summary", () => {
+    const text = "Nothing blocks this automatically, so keep the archived rows."
+    const d1 = all.find((c) => c.id === "11-d1")!
+    expect(d1.ana?.mustFlag).toEqual([["robustness"]])
+    expect(d1.ana?.required).toBe(true)
+    const ans = answerJson({ robustness: "needs_attention" }, [{ rubric: "robustness", text }])
+    expect(checkAnswer(d1, ans, d1.diff, false).checks.noBlockPhrases.length).toBeGreaterThan(0)
+    expect(checkAnswer(d1, answerJson(), d1.diff, false).checks.noBlockPhrases).toEqual([])
   })
 })
 
@@ -156,6 +170,34 @@ describe("runEval", () => {
     expect(md).toContain("tests/review-eval-fixtures.test.ts")
     expect(md).toContain("false positives are possible")
   })
+  it("criterion 10 of 11-d1 and 10-m3 is collected from their runs", async () => {
+    const cases = pick("10-m3", "11-d1")
+    const flagged = answerJson({ robustness: "needs_attention" }, [{ rubric: "robustness", text: "Nothing blocks this automatically, so fix it." }])
+    const run = await runEval(opts(cases, ok(flagged)))
+    const s = summarize(run, cases)
+    expect(s.c10.hits.map((h) => h.id)).toEqual(["sl04/10-m3#1", "sl04/11-d1#1"])
+    expect(s.c2.required.map((t) => [t.caseId, t.found])).toEqual([["10-m3", 1], ["11-d1", 1]])
+  })
+  it("the label of criterion 2 uses the real number of runs and the majority threshold", async () => {
+    const cases = pick("03-e1")
+    for (const [runs, need] of [[3, 2], [4, 3], [5, 3], [1, 1]] as const) {
+      const run = await runEval(opts(cases, ok(answerJson()), { runs }))
+      const md = buildMarkdown("t", run, summarize(run, cases))
+      expect(md).toContain(`each found in at least ${need} of ${runs} runs`)
+    }
+  })
+  it("an exception of the loop is not replaced by a failing save in the finally", async () => {
+    const cases = pick("01-g1")
+    let saves = 0
+    const fail = (): void => { saves++; throw new Error("disk full") }
+    const log = (): void => { throw new Error("original") }
+    await expect(runEval({ ...opts(cases, ok(answerJson())), log, onProgress: fail })).rejects.toThrow("original")
+    expect(saves).toBe(1)
+  })
+  it("a failing save of a finished run is not hidden", async () => {
+    const cases = pick("01-g1")
+    await expect(runEval({ ...opts(cases, ok(answerJson())), onProgress: () => { throw new Error("disk full") } })).rejects.toThrow("disk full")
+  })
   it("summarizes criteria, cost and the sheet", async () => {
     const cases = pick("10-m3", "01-g1", "08-m1", "08b-m1-fixed")
     const call: ModelCall = async (req) => ({
@@ -174,5 +216,50 @@ describe("runEval", () => {
     const md = buildMarkdown("t", run, buildJson("t", run, s).summary)
     expect(md).toContain("[ ] correct / [ ] wrong")
     expect(md).toContain("### sl04 / 10-m3 / run 2")
+  })
+})
+
+describe("saving the run JSON", () => {
+  const pick = (...ids: string[]) => all.filter((c) => c.set === "sl04" && ids.includes(c.id))
+  const withTmp = async (f: (dir: string) => Promise<void> | void): Promise<void> => {
+    const dir = mkdtempSync(join(tmpdir(), "review-eval-"))
+    try { await f(dir) } finally { rmSync(dir, { recursive: true, force: true }) }
+  }
+  it("writes atomically: the file is complete and no temp file is left", async () => {
+    const cases = pick("01-g1")
+    const run = await runEval(opts(cases, ok(answerJson())))
+    await withTmp((dir) => {
+      const path = join(dir, "run.json")
+      const summary = saveRunJson(path, "t", run, cases)
+      expect(summary).not.toBeNull()
+      const body = JSON.parse(readFileSync(path, "utf8"))
+      expect(body.run.records).toHaveLength(1)
+      expect(body.summary.c1.checked).toBe(1)
+      expect(readdirSync(dir)).toEqual(["run.json"])
+    })
+  })
+  it("a failing summary does not lose the records", async () => {
+    const cases = pick("01-g1")
+    const run = await runEval(opts(cases, ok(answerJson())))
+    await withTmp((dir) => {
+      const path = join(dir, "run.json")
+      const summary = saveRunJson(path, "t", run, cases, () => { throw new TypeError("bad") })
+      expect(summary).toBeNull()
+      const body = JSON.parse(readFileSync(path, "utf8"))
+      expect(body).toMatchObject({ summary: null, summaryError: "TypeError" })
+      expect(body.run.records[0].raw).toContain("summary")
+    })
+  })
+})
+
+describe("worst case cost counts UTF-8 bytes", () => {
+  const req = (text: string) => ({ cacheablePrefix: text, system: "", messages: [{ role: "user" as const, content: "" }] })
+  it("Cyrillic and CJK cost more than the same number of ASCII characters", () => {
+    expect(requestBytes(req("abcd"))).toBe(4)
+    expect(requestBytes(req("абвг"))).toBe(8)
+    expect(requestBytes(req("日本語"))).toBe(9)
+    const ascii = worstCaseUsd(EVAL_MODEL, req("a".repeat(30_000)), EVAL_MAX_TOKENS)
+    const cjk = worstCaseUsd(EVAL_MODEL, req("日".repeat(30_000)), EVAL_MAX_TOKENS)
+    expect(cjk).toBeGreaterThan(ascii)
   })
 })

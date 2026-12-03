@@ -22,8 +22,6 @@ const MOVE_LINE = /^(rename|copy) (from|to) /m
  * Drizzle snapshots live in `<out>/meta`: `out: "./drizzle"` in `drizzle.config.ts` of slotly-reference (all tags v0-v6), drizzle-kit writes
  * `_journal.json` and `<n>_snapshot.json` there. Only this path from the root of the repo counts (`foo/drizzle/meta/...` is not touched).
  */
-export const DRIZZLE_SNAPSHOT_DIR = "drizzle/meta/"
-
 const DRIZZLE_SNAPSHOT_PATH = /^drizzle\/meta\/(_journal|\d+_snapshot)\.json$/
 
 const isDrizzleSnapshot = (path: string): boolean => DRIZZLE_SNAPSHOT_PATH.test(path)

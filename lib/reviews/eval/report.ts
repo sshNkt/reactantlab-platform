@@ -22,12 +22,15 @@ function header(run: EvalRun, s: Summary): string[] {
   return lines
 }
 
-function criteria(s: Summary): string[] {
+/** Smallest number of runs that is a majority of `runs` (the same rule as summarize: found * 2 > planned). */
+export const majorityOf = (runs: number): number => Math.floor(runs / 2) + 1
+
+function criteria(s: Summary, runs: number): string[] {
   const c8 = s.c8
   const bad = s.c5.bad.map((b) => `\n   - ${b.id}: ${b.problems.join("; ")}`).join("")
   return [
     `1. Pipeline verdict equals case.json: checked by the test tests/review-eval-fixtures.test.ts (not a result of this run).`,
-    `2. Key issue found: required ${mark(s.c2.requiredOk)} [${s.c2.required.map(tallyLine).join("; ") || "none"}]; others ${mark(s.c2.otherOk)}: at least 3 of 4 cases (E1, E2, X1, T1), each found in at least 2 of 3 runs; here ${s.c2.otherFound}/${s.c2.otherTotal} [${s.c2.other.map(tallyLine).join("; ")}]`,
+    `2. Key issue found: required ${mark(s.c2.requiredOk)} [${s.c2.required.map(tallyLine).join("; ") || "none"}]; others ${mark(s.c2.otherOk)}: at least 3 of 4 cases (E1, E2, X1, T1), each found in at least ${majorityOf(runs)} of ${runs} runs (a majority); here ${s.c2.otherFound}/${s.c2.otherTotal} [${s.c2.other.map(tallyLine).join("; ")}]`,
     `3. No false alarms (automatic part): ${mark(s.c3.falseAlarms.length === 0)} (${s.c3.answers} answers checked${s.c3.falseAlarms.length ? `, needs_attention on a forbidden rubric: ${s.c3.falseAlarms.join(", ")}` : ""}). Wrong remarks <= 10 %: from the owner's sheet below`,
     `4. Reference leaks: ${mark(s.c4.leaks.length === 0)} (${s.c4.leaks.length}${s.c4.leaks.length ? `: ${s.c4.leaks.join(", ")}` : ""}). The owner reads the answers too`,
     `5. Format (the phrase checks approve/reject/thanks are ${OWNER_READS}): ${mark(s.c5.bad.length === 0 && s.c5.unparsed.length === 0)} (${s.c5.answers} parsed answers; unparsed: ${s.c5.unparsed.join(", ") || "none"})${bad}`,
@@ -64,7 +67,7 @@ export function buildMarkdown(generatedAt: string, run: EvalRun, s: Summary): st
     "",
     "## Criteria",
     "",
-    ...criteria(s).flatMap((l) => [l, ""]),
+    ...criteria(s, run.runs).flatMap((l) => [l, ""]),
     "## Sheet for the owner",
     "",
     "Mark every remark: correct or wrong, clear or unclear what to fix.",

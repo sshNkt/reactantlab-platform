@@ -115,6 +115,11 @@ describe("the size limit of the diff for the AI", () => {
 
   it("with a Drizzle snapshot: the filtered diff above 60 KB is still too_large, and a huge snapshot alone is cut", async () => {
     const snap = (bytes: number) => `diff --git a/drizzle/meta/0001_snapshot.json b/drizzle/meta/0001_snapshot.json\n+${"s".repeat(bytes)}\n`
+    // Raw diff above 60 KB, filtered diff just under it: without the filter this would be too_large, with it the AI is called.
+    const edge = await setup(bigAdd(MAX_REVIEW_DIFF_BYTES - 300) + snap(1000))
+    await runReview(edge.id, edge.f.deps)
+    expect(edge.f.ai).toHaveBeenCalledTimes(1)
+    expect(edge.m.rows.get(edge.id)).toMatchObject({ ai_outcome: "ok" })
     const big = await setup(bigAdd(MAX_REVIEW_DIFF_BYTES + 1) + snap(1000))
     await runReview(big.id, big.f.deps)
     expect(big.f.ai).not.toHaveBeenCalled()

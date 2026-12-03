@@ -115,6 +115,7 @@ export async function runEval(o: RunOptions): Promise<EvalRun> {
   const slot: Slot = { stop: null, spent: 0, errors: 0, records: [] }
   const targets = o.cases.filter((c) => callsAna(c, pipelineOf))
   const snapshot = (): EvalRun => ({ model: o.model, maxTokens: o.maxTokens, runs: o.runs, budgetUsd: o.budgetUsd, spentUsd: slot.spent, stopped: slot.stop, records: [...slot.records] })
+  let failed = false
   try {
     for (let run = 1; run <= o.runs && slot.stop === null; run++) {
       const live = new Map<string, ParsedReview | null>()
@@ -130,8 +131,16 @@ export async function runEval(o: RunOptions): Promise<EvalRun> {
         o.onProgress?.(snapshot())
       }
     }
+  } catch (e) {
+    failed = true
+    throw e
   } finally {
-    o.onProgress?.(snapshot())
+    // A failed save here must not replace the exception that is already on its way out.
+    try {
+      o.onProgress?.(snapshot())
+    } catch (e) {
+      if (!failed) throw e
+    }
   }
   return snapshot()
 }
