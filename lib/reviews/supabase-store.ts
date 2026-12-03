@@ -108,6 +108,19 @@ export function createSupabaseReviewStore(db: Db = createAdminClient(), now: () 
       if (error) fail("reviews select", error)
       return data && data.length > 0 ? toRow(data[0], "reviews select") : null
     },
+    async findPaidError(ticketRunId, diffHash, excludeId) {
+      const { data, error } = await db
+        .from("reviews")
+        .select("id")
+        .eq("ticket_run_id", ticketRunId)
+        .eq("diff_hash", diffHash)
+        .eq("ai_outcome", "error")
+        .not("ai_call_id", "is", null)
+        .neq("id", excludeId)
+        .limit(1)
+      if (error) fail("reviews select", error)
+      return (data ?? []).length > 0
+    },
     async loadTicket(ticketRunId) {
       const { data, error } = await db.from("ticket_runs").select(TICKET_COLUMNS).eq("id", ticketRunId).maybeSingle()
       if (error) fail("ticket_runs select", error)

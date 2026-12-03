@@ -94,6 +94,8 @@ export interface ReviewStore {
   setLeaseUntil(id: string, leaseToken: string, until: Date): Promise<boolean>
   /** Another review of the same ticket run with this diff hash, finished by the AI (ok or reused) with a comment. */
   findReusable(ticketRunId: string, diffHash: string, excludeId: string): Promise<ReviewRow | null>
+  /** RL-38: another review of the same ticket run (any commit) with `ai_outcome` "error" that keeps the id of a paid call (`ai_call_id` set) for this diff hash. */
+  findPaidError(ticketRunId: string, diffHash: string, excludeId: string): Promise<boolean>
   loadTicket(ticketRunId: string): Promise<ReviewTicket | null>
   /** Pending rows with an expired or empty lease, oldest first. */
   listPendingIds(limit: number): Promise<string[]>

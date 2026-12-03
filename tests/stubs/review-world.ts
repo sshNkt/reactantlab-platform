@@ -102,6 +102,9 @@ export function memoryReviewStore(clock: { now: number } = { now: Date.parse("20
       const r = [...rows.values()].find((x) => x.ticket_run_id === ticketRunId && x.diff_hash === diffHash && x.id !== excludeId && (x.ai_outcome === "ok" || x.ai_outcome === "reused") && x.comment !== null)
       return r ? copy(r) : null
     },
+    async findPaidError(ticketRunId, diffHash, excludeId) {
+      return [...rows.values()].some((x) => x.ticket_run_id === ticketRunId && x.diff_hash === diffHash && x.id !== excludeId && x.ai_outcome === "error" && x.ai_call_id !== null)
+    },
     async loadTicket(id) {
       const t = tickets.get(id)
       return t ? { ...t } : null
