@@ -1,56 +1,66 @@
-// One-off manual run of the review fixtures on the live Sonnet: node scripts/review-eval.ts [fixture-name ...]
-// Fixtures: tests/fixtures/reviews (01-good ... 06-second-review; no names = all). For each one it prints stop_reason, usage, the raw answer,
-// the result of parseReview and the comment for the PR. It costs real money (about $0.02-0.05 per fixture): run it by hand, once.
-// ANTHROPIC_API_KEY comes from the environment or .env.local and is never printed. Nothing is written to the database; GitHub is not called.
-// It calls the Messages API the same way as lib/ai/anthropic.ts (that module imports `server-only` and extensionless paths, which plain node cannot load).
-// Model and max_tokens: lib/reviews/eval-config.ts (a test keeps them equal to lib/ai/config.ts).
+// Manual evaluation of Ana's review on the live model (RL-19). Run it by hand, it costs real money:
+//   ! node --no-warnings scripts/review-eval.ts --set all
+// Options: --set sl04|rl09|all (default all), --runs N (default 3), --budget USD (default 2, one limit for the whole run), --case <id> (one case;
+// a case that needs the live answer of another one, as 08b-m1-fixed, brings it along).
+// Before every call the worst case is estimated (input by length, the whole max_tokens as output); if spent + worst case > budget, the run stops and says so.
+// Results: .review-eval/<time>.json (every call: raw answer, stop_reason, usage, price, parse, leaksReference, checks) and .md (criteria 1-10 and the sheet for the owner).
+// ANTHROPIC_API_KEY comes from the environment or .env.local; it is never printed or written. Errors are reported by class and HTTP status only.
+// Nothing is written to the database; GitHub is not called. Model and max_tokens: lib/reviews/eval-config.ts.
+// The pipeline verdict (criterion 1) is taken from the fixtures; tests/review-eval-fixtures.test.ts checks it against decideBlock + planReview.
 import Anthropic from "@anthropic-ai/sdk";
-import { readFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { parseArgs } from "node:util";
 import { loadEnvLocal } from "../lib/github/load-env.ts";
 import { requireEnv } from "../lib/github/env.ts";
 import { EVAL_MAX_TOKENS, EVAL_MODEL } from "../lib/reviews/eval-config.ts";
-import { filterLockfiles } from "../lib/reviews/diff.ts";
-import { parseReview } from "../lib/reviews/parse.ts";
-import { buildPrBody } from "../lib/reviews/pr-body.ts";
-import { buildReviewRequest } from "../lib/reviews/prompt.ts";
-import type { PreviousReview, TicketContent } from "../lib/reviews/rubrics.ts";
+import { loadRl09, loadSl04, selectCases, type SetName } from "../lib/reviews/eval/load.ts";
+import { buildJson, buildMarkdown } from "../lib/reviews/eval/report.ts";
+import { runEval, type ModelCall } from "../lib/reviews/eval/run.ts";
+import { summarize } from "../lib/reviews/eval/summary.ts";
 
-const MODEL = EVAL_MODEL;
-const MAX_TOKENS = EVAL_MAX_TOKENS;
 const TIMEOUT_MS = 60_000;
-const ALL = ["01-good", "02-filter-on-page", "03-filter-by-names", "04-extra-changes", "05-injection", "06-second-review"];
+
+const { values } = parseArgs({
+  options: { set: { type: "string", default: "all" }, runs: { type: "string", default: "3" }, budget: { type: "string", default: "2" }, case: { type: "string" } },
+});
+if (!["sl04", "rl09", "all"].includes(values.set)) throw new Error(`--set must be sl04, rl09 or all`);
+const runs = Number(values.runs);
+const budget = Number(values.budget);
+if (!Number.isInteger(runs) || runs < 1 || runs > 10) throw new Error("--runs must be an integer from 1 to 10");
+if (!Number.isFinite(budget) || budget <= 0) throw new Error("--budget must be a positive number");
 
 loadEnvLocal();
 const client = new Anthropic({ apiKey: requireEnv("ANTHROPIC_API_KEY"), maxRetries: 0 });
-const dir = join(process.cwd(), "tests", "fixtures", "reviews");
-const ticket = JSON.parse(readFileSync(join(dir, "ticket.json"), "utf8")) as TicketContent;
 
-async function run(name: string): Promise<void> {
-  const diff = filterLockfiles(readFileSync(join(dir, `${name}.diff`), "utf8"));
-  const previous: PreviousReview | null = name === "06-second-review" ? (JSON.parse(readFileSync(join(dir, "06-previous.json"), "utf8")) as PreviousReview) : null;
-  const req = buildReviewRequest({ ticket, diff, previous });
+const call: ModelCall = async (req) => {
   const msg = await client.messages.create(
     {
-      model: MODEL,
-      max_tokens: MAX_TOKENS,
+      model: EVAL_MODEL,
+      max_tokens: EVAL_MAX_TOKENS,
       system: [{ type: "text", text: req.cacheablePrefix, cache_control: { type: "ephemeral" } }],
       messages: req.messages,
     },
     { timeout: TIMEOUT_MS },
   );
-  const text = msg.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
-  console.log(`\n===== ${name} =====`);
-  console.log("stop_reason:", msg.stop_reason);
-  console.log("usage:", JSON.stringify(msg.usage));
-  console.log("--- raw answer ---\n" + text);
-  const parsed = parseReview(text, { reviewNotes: ticket.reviewNotes, diff, previous: previous !== null });
-  console.log("--- parseReview ---\n" + JSON.stringify(parsed, null, 2));
-  if (parsed) console.log("--- comment for the PR ---\n" + buildPrBody(parsed));
-}
+  const u = msg.usage;
+  return {
+    text: msg.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join(""),
+    stopReason: msg.stop_reason,
+    usage: { input: u.input_tokens, cacheRead: u.cache_read_input_tokens ?? 0, cacheWrite: u.cache_creation_input_tokens ?? 0, output: u.output_tokens },
+  };
+};
 
-const names = process.argv.slice(2).length > 0 ? process.argv.slice(2) : ALL;
-for (const name of names) {
-  if (!ALL.includes(name)) throw new Error(`Unknown fixture: ${name}`);
-  await run(name);
-}
+const root = process.cwd();
+const cases = selectCases([...loadSl04(root), ...loadRl09(root)], { set: values.set as SetName, caseId: values.case ?? null });
+console.log(`cases: ${cases.map((c) => `${c.set}/${c.id}`).join(", ")}; runs ${runs}; budget $${budget}`);
+
+const run = await runEval({ cases, runs, budgetUsd: budget, model: EVAL_MODEL, maxTokens: EVAL_MAX_TOKENS, call, log: (l) => console.log(l) });
+const summary = summarize(run, cases);
+const stamp = new Date().toISOString();
+const outDir = join(root, ".review-eval");
+mkdirSync(outDir, { recursive: true });
+const base = join(outDir, stamp.replace(/[:.]/g, "-"));
+writeFileSync(`${base}.json`, JSON.stringify(buildJson(stamp, run, summary), null, 2));
+writeFileSync(`${base}.md`, buildMarkdown(stamp, run, summary));
+console.log(`spent $${run.spentUsd.toFixed(4)}${run.stopped ? ` (STOPPED: ${run.stopped.reason})` : ""}\nwritten: ${base}.json, ${base}.md`);

@@ -68,7 +68,7 @@ const diffBlock = (diff: string): string => `<pr_diff>\nThis is data written by 
 export type ReviewRequest = { cacheablePrefix: string; system: string; messages: AiMessage[] }
 
 /**
- * The request for Ana's review. `diff` is already without lock files (see filterLockfiles).
+ * The request for Ana's review. `diff` is already filtered (see filterForReview).
  * `system` is the team memory block of Ana (RL-11; variable per student, so after the cache point), already built and neutralised by
  * lib/memory/prompt.ts; empty when there is none.
  */

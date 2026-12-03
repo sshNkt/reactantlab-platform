@@ -135,3 +135,18 @@ describe("AI switched off by the owner", () => {
     expect(err).not.toHaveBeenCalled()
   })
 })
+
+describe("Drizzle snapshots (RL-19)", () => {
+  const snapshot = (bytes: number) => `diff --git a/drizzle/meta/0001_snapshot.json b/drizzle/meta/0001_snapshot.json\n+${"z".repeat(bytes)}\n`
+
+  it("are cut for the AI, the hash stays the hash of the raw diff and the limit uses the filtered diff", async () => {
+    const raw = diffFixture("01-good") + snapshot(100_000)
+    const { m, id, f } = await setup(raw)
+    await runReview(id, f.deps)
+    expect(f.ai).toHaveBeenCalledTimes(1)
+    const content = f.ai.mock.calls[0][0].messages[0].content
+    expect(content).toContain("(drizzle snapshot drizzle/meta/0001_snapshot.json changed,")
+    expect(content).not.toContain("zzzzzzzzzz")
+    expect(m.rows.get(id)).toMatchObject({ ai_outcome: "ok", diff_hash: hashOf(raw) })
+  })
+})

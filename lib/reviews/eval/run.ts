@@ -1,0 +1,97 @@
+// The evaluation loop: the requests are built as in production, the model is a function that the caller passes in (no network here).
+import type { ModelId } from "../../ai/pricing-core.ts"
+import { filterForReview } from "../diff.ts"
+import { buildReviewRequest, type ReviewRequest } from "../prompt.ts"
+import type { ParsedReview, PreviousReview } from "../rubrics.ts"
+import { checkAnswer } from "./checks.ts"
+import { costOf, worstCaseUsd } from "./cost.ts"
+import { callsAna, fixturePipeline } from "./load.ts"
+import type { CallRecord, EvalCase, EvalRun, ModelAnswer, Pipeline, StopInfo } from "./types.ts"
+
+export type ModelCall = (req: ReviewRequest) => Promise<ModelAnswer>
+
+export type RunOptions = {
+  cases: EvalCase[]
+  runs: number
+  budgetUsd: number
+  model: ModelId
+  maxTokens: number
+  call: ModelCall
+  /** Pipeline of a case (production: decideBlock + planReview). Default: the fixture's `expected.pipeline`. */
+  pipelineOf?: (c: EvalCase) => Pipeline
+  /** Progress line without any secret; default: nothing. */
+  log?: (line: string) => void
+}
+
+/** Consecutive failed calls after which the run stops (a wrong key or an outage would otherwise try every case). */
+export const MAX_CONSECUTIVE_ERRORS = 3
+
+/** A label of a failed call that is safe to print: the class name and the HTTP status, never the message or the headers. */
+export function errorLabel(e: unknown): string {
+  const name = e instanceof Error ? e.constructor.name : typeof e
+  const status = typeof e === "object" && e !== null && "status" in e && typeof (e as { status: unknown }).status === "number" ? ` status=${(e as { status: number }).status}` : ""
+  return `${name}${status}`
+}
+
+const previousOf = (p: ParsedReview): PreviousReview => ({ summary: p.summary, remarks: p.remarks })
+
+type Slot = { stop: StopInfo | null; spent: number; errors: number; records: CallRecord[] }
+
+function baseRecord(c: EvalCase, run: number): CallRecord {
+  return { set: c.set, caseId: c.id, run, skipped: null, error: null, raw: null, stopReason: null, usage: null, costUsd: 0, hadPrevious: false, parsed: null, checks: checkAnswer(c, null, "", false).checks }
+}
+
+/** The previous review of a case in this run: fixed, or the live parsed answer of `previousFrom`. `undefined` = the live one is missing. */
+function resolvePrevious(c: EvalCase, live: Map<string, ParsedReview | null>): PreviousReview | null | undefined {
+  if (c.previousFrom === null) return c.previous
+  const from = live.get(c.previousFrom)
+  return from ? previousOf(from) : undefined
+}
+
+async function oneCall(o: RunOptions, slot: Slot, c: EvalCase, run: number, previous: PreviousReview | null): Promise<ParsedReview | null> {
+  const reviewDiff = filterForReview(c.diff)
+  // The team memory block is empty, as for a student without memories.
+  const req = buildReviewRequest({ ticket: c.ticket, diff: reviewDiff, previous, memory: "" })
+  const worst = worstCaseUsd(o.model, req, o.maxTokens)
+  const rec = { ...baseRecord(c, run), hadPrevious: previous !== null }
+  if (slot.spent + worst > o.budgetUsd) {
+    slot.stop = { reason: "budget", set: c.set, caseId: c.id, run, spentUsd: slot.spent, worstCaseUsd: worst }
+    return null
+  }
+  try {
+    const answer = await o.call(req)
+    const cost = costOf(o.model, answer.usage)
+    slot.spent += cost
+    slot.errors = 0
+    const { parsed, checks } = checkAnswer(c, answer.text, reviewDiff, previous !== null)
+    slot.records.push({ ...rec, raw: answer.text, stopReason: answer.stopReason, usage: answer.usage, costUsd: cost, parsed, checks })
+    o.log?.(`${c.set} ${c.id} run ${run}: ${parsed ? "parsed" : `not parsed (${checks.failure})`}, $${cost.toFixed(4)}`)
+    return parsed
+  } catch (e) {
+    slot.errors++
+    slot.records.push({ ...rec, error: errorLabel(e) })
+    o.log?.(`${c.set} ${c.id} run ${run}: call failed (${errorLabel(e)})`)
+    if (slot.errors >= MAX_CONSECUTIVE_ERRORS) slot.stop = { reason: "errors", set: c.set, caseId: c.id, run, spentUsd: slot.spent, worstCaseUsd: worst }
+    return null
+  }
+}
+
+export async function runEval(o: RunOptions): Promise<EvalRun> {
+  const pipelineOf = o.pipelineOf ?? fixturePipeline
+  const slot: Slot = { stop: null, spent: 0, errors: 0, records: [] }
+  const targets = o.cases.filter((c) => callsAna(c, pipelineOf))
+  for (let run = 1; run <= o.runs && slot.stop === null; run++) {
+    const live = new Map<string, ParsedReview | null>()
+    for (const c of targets) {
+      if (slot.stop !== null) break
+      const previous = resolvePrevious(c, live)
+      if (previous === undefined) {
+        slot.records.push({ ...baseRecord(c, run), skipped: "previous_unparsed" })
+        o.log?.(`${c.set} ${c.id} run ${run}: skipped, no parsed answer of ${c.previousFrom}`)
+        continue
+      }
+      live.set(c.id, await oneCall(o, slot, c, run, previous))
+    }
+  }
+  return { model: o.model, maxTokens: o.maxTokens, runs: o.runs, budgetUsd: o.budgetUsd, spentUsd: slot.spent, stopped: slot.stop, records: slot.records }
+}
