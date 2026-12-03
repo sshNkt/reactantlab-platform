@@ -109,9 +109,9 @@ describe("callAi failures never throw", () => {
     expect(await callAi(params(), s.deps)).toEqual({ kind: "error", code: "http_529" })
     expect(s.finishes[0]).toMatchObject({ status: "error", errorCode: "http_529", inputTokens: null })
   })
-  it("review: a connection failure without usage is journaled at the estimate (counts toward the limit and the budgets)", async () => {
+  it("review: a connection failure without usage is journaled at the estimate (counts toward the limit and the budgets), but has no call id", async () => {
     const s = setup({ client: { complete: async () => { throw new AiClientError("connection") } } })
-    expect(await callAi(params(), s.deps)).toEqual({ kind: "error", code: "connection", callId: "c1" })
+    expect(await callAi(params(), s.deps)).toEqual({ kind: "error", code: "connection" })
     expect(s.reserves[0].estimatedCostUsd).toBeGreaterThan(0)
     expect(s.finishes[0]).toMatchObject({ errorCode: "connection", costUsd: s.reserves[0].estimatedCostUsd })
   })
@@ -127,13 +127,13 @@ describe("callAi failures never throw", () => {
     await callAi(params(), s.deps)
     expect(s.finishes[0]).toMatchObject({ errorCode: "http_401", costUsd: 0 })
   })
-  it("review: a timeout is journaled at the estimate", async () => {
+  it("review: a timeout is journaled at the estimate, but has no call id (nothing was delivered)", async () => {
     vi.useFakeTimers()
     try {
       const s = setup({ client: { complete: () => new Promise(() => {}) } })
       const p = callAi(params(), s.deps)
       await vi.advanceTimersByTimeAsync(300_000)
-      expect(await p).toEqual({ kind: "error", code: "timeout", callId: "c1" })
+      expect(await p).toEqual({ kind: "error", code: "timeout" })
       expect(s.finishes[0]).toMatchObject({ status: "error", errorCode: "timeout", costUsd: s.reserves[0].estimatedCostUsd })
       expect(s.finishes[0].costUsd).toBeGreaterThan(0)
     } finally {

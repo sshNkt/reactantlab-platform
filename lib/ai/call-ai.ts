@@ -38,7 +38,11 @@ export type CallAiResult =
   | { kind: "disabled" }
   | { kind: "skipped"; reason: string }
   | { kind: "too_large" }
-  /** `callId` is set when the call was (by estimate) paid for although the answer is unusable: the caller can remember it and not pay again for the same input. */
+  /**
+   * `callId` is set only when the provider answered with a usage (a paid answer) that is unusable (cut, refused, empty, a stop other than end_turn):
+   * the caller can remember it and not pay again for the same input. A timeout or a broken connection (no answer, no usage) has no `callId`:
+   * the journal may count it at the reservation estimate (money), but for the caller nothing was delivered and the call may be repeated.
+   */
   | { kind: "error"; code: string; callId?: string }
 
 export interface AiDeps {
@@ -198,9 +202,12 @@ async function run(p: CallAiParams, model: ModelId, deps: AiDeps): Promise<CallA
   }
 }
 
-/** An error of a reserved call: with the call id when the journal counts it as paid (cost above 0, the same rule as `settle`), so it can be remembered. */
+/**
+ * An error of a reserved call: with the call id only when the provider answered with a usage and the journal counts it as paid (cost above 0,
+ * the same rule as `settle`). Without usage (timeout, connection, any failure before an answer) there is no call id, whatever the journal says.
+ */
 function errorResult(deps: AiDeps, reserved: Reserved, model: ModelId, code: string, usage: AiResponse["usage"] | null): CallAiResult {
-  return costOf(deps, reserved, model, usage, code) > 0 ? { kind: "error", code, callId: reserved.id } : { kind: "error", code }
+  return usage !== null && costOf(deps, reserved, model, usage, code) > 0 ? { kind: "error", code, callId: reserved.id } : { kind: "error", code }
 }
 
 /** A failed journal write must not turn a delivered answer into an error or throw; the reservation keeps counting toward the budget at its estimate (no expiry); age only frees the per-ticket count. */

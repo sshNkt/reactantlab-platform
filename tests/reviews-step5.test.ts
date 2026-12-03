@@ -423,7 +423,7 @@ describe("RL-25: the GitHub rate limit and the paid answer of Ana", () => {
     expect(err).not.toHaveBeenCalledWith(expect.stringContaining("gave_up"))
   })
 
-  it("a paid but cut answer (max_tokens, with its call id) and a pause on listReviews: one paid call in all, also after the pause", async () => {
+  it("a paid but cut answer (max_tokens, with its call id) and a pause on listReviews: one paid call in all, also after the pause (the attempt is not given back: the AI failed in this claim)", async () => {
     quiet()
     const m = memoryReviewStore()
     const id = await seedPending(m)
@@ -438,8 +438,9 @@ describe("RL-25: the GitHub rate limit and the paid answer of Ana", () => {
       return list(...a)
     }
     await runReview(id, f.deps)
-    expect(m.rows.get(id)).toMatchObject({ status: "pending", ai_outcome: "error", ai_call_id: "call-9", attempts: 0 })
-    m.clock.now += 121_000
+    expect(m.rows.get(id)).toMatchObject({ status: "pending", ai_outcome: "error", ai_call_id: "call-9", attempts: 1 })
+    // An ordinary failure: the backoff of the first claim (5 minutes), not the pause.
+    m.clock.now += 301_000
     await runReview(id, f.deps)
     expect(f.ai).toHaveBeenCalledTimes(1)
     expect(f.calls.approve).toEqual([{ commitId: HEAD, body: null }])

@@ -137,7 +137,7 @@ describe("runReview: the normal path", () => {
     const id = await seedPending(m)
     const f = fakeReviewDeps(m, { ai: { kind: "ok", text: "  ", callId: "c1", provider: "anthropic" } })
     await runReview(id, f.deps)
-    expect(m.rows.get(id)).toMatchObject({ ai_outcome: "error", comment: null, ai_call_id: "c1" })
+    expect(m.rows.get(id)).toMatchObject({ ai_outcome: "error", comment: null, ai_call_id: null })
   })
 })
 

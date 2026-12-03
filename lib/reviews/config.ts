@@ -12,11 +12,19 @@ export const MAX_ATTEMPTS = 3
  * done, ai_outcome "error", no approve, a loud log line `[reviews] gave_up review=<id>`.
  */
 export const MAX_CLAIMS = 6
+/**
+ * RL-38: the hard bound of claims for a review whose GitHub rate limit keeps coming after the refund window (RATE_LIMIT_REFUND_WINDOW_MS).
+ * Past the window a limit inside giveUp can only wait out the pause, so the claims would grow without end; from this number of claims on, that
+ * limit closes the row `gave_up` without any GitHub request (a request would hit the limit again). MAX_CLAIMS + 3 = three more pauses at most.
+ */
+export const MAX_CLAIMS_HARD = MAX_CLAIMS + 3
 /** RL-25: the longest pause of one GitHub rate limit for a review lease, in seconds (as the stored pause: at most one hour). */
 export const RATE_LIMIT_MAX_PAUSE_SECONDS = 3600
 /**
- * RL-25: how long a review may wait out the GitHub rate limit without using up claims, counted from the creation of the row (`reviews.created_at`).
- * Longer than this, the limit costs an attempt as any failure (MAX_CLAIMS, giveUp), so a limit that never ends cannot keep a review pending forever.
+ * RL-25: how long a review may wait out the GitHub rate limit without using up claims, counted from the creation of the row (`reviews.created_at`;
+ * a new grade of the same commit does not reset it, so after a re-grade the window may be shorter or already over: the safe side, the ordinary rules).
+ * Longer than this, the limit is an ordinary failure without exceptions: the attempt stays used, MAX_CLAIMS and giveUp apply, and a limit inside
+ * giveUp closes the row `gave_up` after MAX_CLAIMS_HARD claims (no GitHub request), so a limit that never ends cannot keep a review pending forever.
  */
 export const RATE_LIMIT_REFUND_WINDOW_MS = 6 * 60 * 60 * 1000
 /** Pause before the next claim after a failed claim number n = 1..5 (index n - 1), in minutes. */

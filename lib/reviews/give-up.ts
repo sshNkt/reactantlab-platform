@@ -63,6 +63,17 @@ async function approvedAlready(deps: ReviewDeps, row: ReviewRow, token: string):
 }
 
 /**
+ * The patch that closes a review as given up. A text of Ana for the current diff (ok or reused) is kept; otherwise outcome "error" and no text.
+ * RL-38: the id of a paid call stays only if the outcome already was "error" (a paid answer that is not to be paid for again); a stub or an empty
+ * outcome loses its id, so after a new grade the 3b rule does not wrongly skip the AI.
+ */
+export function giveUpPatch(row: ReviewRow): ReviewPatch {
+  return isFinished(row.ai_outcome)
+    ? { status: "done", close_reason: "gave_up" }
+    : { status: "done", ai_outcome: "error", comment: null, rubric_scores: {}, close_reason: "gave_up", ai_call_id: row.ai_outcome === "error" ? row.ai_call_id : null }
+}
+
+/**
  * The review cannot be finished: after one last approve without a text (see lastApprove) and a check that no approve of ours is on the PR already (approvedAlready), the row is closed without an approve.
  * A text of Ana for the current diff (ok or reused) is kept; otherwise outcome "error" and no text.
  * The loud line is written only after the guarded write succeeded (a row that a new grade reset is not touched and not logged).
@@ -71,8 +82,5 @@ async function approvedAlready(deps: ReviewDeps, row: ReviewRow, token: string):
 export async function giveUp(deps: ReviewDeps, row: ReviewRow, token: string): Promise<void> {
   if ((await lastApprove(deps, row, token)) === "done") return
   if (await approvedAlready(deps, row, token)) return
-  const patch: ReviewPatch = isFinished(row.ai_outcome)
-    ? { status: "done", close_reason: "gave_up" }
-    : { status: "done", ai_outcome: "error", comment: null, rubric_scores: {}, close_reason: "gave_up" }
-  if (await deps.store.update(row.id, token, patch)) console.error(`[reviews] gave_up review=${row.id}`)
+  if (await deps.store.update(row.id, token, giveUpPatch(row))) console.error(`[reviews] gave_up review=${row.id}`)
 }

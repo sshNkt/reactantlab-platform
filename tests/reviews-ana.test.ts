@@ -43,7 +43,7 @@ describe("the review with the real prompt", () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined)
     const { m, id, f } = await setup(diffFixture("02-filter-on-page"), answer({ summary: "Use .where(eq(services.isActive, true)) instead." }))
     await runReview(id, f.deps)
-    expect(m.rows.get(id)).toMatchObject({ ai_outcome: "error", comment: null, ai_call_id: "c1", status: "done" })
+    expect(m.rows.get(id)).toMatchObject({ ai_outcome: "error", comment: null, ai_call_id: null, status: "done" })
     expect(f.calls.approve).toEqual([{ commitId: HEAD, body: null }])
   })
 
