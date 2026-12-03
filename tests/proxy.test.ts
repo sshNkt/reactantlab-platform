@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const getUser = vi.fn()
+const signOut = vi.fn(async () => ({ error: null }))
 vi.mock("@supabase/ssr", () => ({
-  createServerClient: () => ({ auth: { getUser } }),
+  createServerClient: () => ({ auth: { getUser, signOut } }),
 }))
 
 import { NextRequest } from "next/server"
@@ -42,6 +43,26 @@ describe("proxy", () => {
     const res = await proxy(req(path))
     expect(getUser).not.toHaveBeenCalled()
     expect(res.headers.get("location")).toBeNull()
+  })
+
+  it("B4: the cookie of a user that no longer exists is cleared (signOut local), a plain anonymous visit does not call it", async () => {
+    getUser.mockResolvedValue({ data: { user: null }, error: { code: "user_not_found", status: 403 } })
+    const res = await proxy(req("/login"))
+    expect(signOut).toHaveBeenCalledWith({ scope: "local" })
+    expect(res.headers.get("location")).toBeNull()
+    signOut.mockClear()
+    getUser.mockResolvedValue({ data: { user: null }, error: { code: "session_not_found", status: 401 } })
+    await proxy(req("/login"))
+    getUser.mockResolvedValue({ data: { user: { id: "u" } }, error: null })
+    await proxy(req("/app"))
+    expect(signOut).not.toHaveBeenCalled()
+  })
+
+  it("B4: a deleted user on /app is cleared and sent to /login", async () => {
+    getUser.mockResolvedValue({ data: { user: null }, error: { code: "user_not_found", status: 403 } })
+    const res = await proxy(req("/app"))
+    expect(signOut).toHaveBeenCalledWith({ scope: "local" })
+    expect(new URL(res.headers.get("location")!).pathname).toBe("/login")
   })
 
   it("matches only /app routes and the deleting screen", () => {

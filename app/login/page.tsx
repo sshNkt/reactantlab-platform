@@ -1,24 +1,7 @@
 import { Suspense } from "react"
 import { CircleX } from "lucide-react"
-import { redirect } from "next/navigation"
-import { Button } from "@/components/ui/button"
 import { copy, dashboardCopy } from "@/lib/copy"
-import { createClient } from "@/lib/supabase/server"
-import { signInWithGitHub } from "@/app/auth/actions"
-
-async function LoginForm() {
-  const supabase = await createClient()
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-  if (user) redirect("/app")
-
-  return (
-    <form action={signInWithGitHub}>
-      <Button type="submit">Sign in with GitHub</Button>
-    </form>
-  )
-}
+import { LoginForm } from "./login-form"
 
 const LOGIN_ERRORS = ["auth", "profile"]
 
