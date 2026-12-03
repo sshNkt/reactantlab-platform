@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process"
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { notesFromSql, readLiteral } from "./notes-reader.mjs"
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, "..", "..", "..")
@@ -51,16 +52,6 @@ const cases = [
 ]
 
 // --- ticket texts from the migrations (SQL string literals) ---
-function readLiteral(s, i) {
-  // s[i] === "'"; returns [value, indexAfterClosingQuote]
-  let out = ""
-  for (i++; i < s.length; i++) {
-    if (s[i] === "'") {
-      if (s[i + 1] === "'") { out += "'"; i++ } else return [out, i + 1]
-    } else out += s[i]
-  }
-  throw new Error("unterminated string literal")
-}
 const TICKET_COLUMNS = 13
 const NUMBER_COLUMN = 5 // position
 // Strict: any unexpected shape in a row (column count, null, a function call, a non-string where a string is expected) throws.
@@ -109,20 +100,11 @@ function parseRows(sql) {
 const contentSql = readFileSync(join(root, "supabase/migrations/20261124120000_rl03_ticket_content.sql"), "utf8")
 const scopeSql = readFileSync(join(root, "supabase/migrations/20261204130000_rl30_ticket_scope.sql"), "utf8")
 const byCode = new Map(parseRows(contentSql).map((r) => [r[2], r]))
-// review_notes replaced by later migrations (`update ... set review_notes = v.review_notes from (values ('SLOT-1', '<text>'), ...)`): the latest file wins.
+// review_notes replaced by later migrations: the latest file wins; an unknown form of writing review_notes throws (notes-reader.mjs).
 const notes = new Map()
 for (const f of readdirSync(join(root, "supabase/migrations")).filter((x) => x.endsWith(".sql")).sort()) {
   const sql = readFileSync(join(root, "supabase/migrations", f), "utf8")
-  if (!/set review_notes = v\.review_notes/.test(sql)) continue
-  const body = sql.slice(sql.indexOf("from (values") + "from (values".length, sql.indexOf(") as v(code, review_notes)"))
-  for (let i = 0; i < body.length; i++) {
-    if (/\s|,/.test(body[i])) continue
-    const m = /^\(\s*'(SLOT-\d+)'\s*,\s*(?=')/.exec(body.slice(i))
-    if (!m) throw new Error(`${f}: unexpected text in the review_notes update at offset ${i}`)
-    const [text, j] = readLiteral(body, i + m[0].length)
-    notes.set(m[1], text)
-    i = body.indexOf(")", j)
-  }
+  for (const [code, text] of notesFromSql(sql, (q) => new Map(parseRows(q).map((r) => [r[2], r])))) notes.set(code, text)
 }
 const scopes = new Map([...scopeSql.matchAll(/\('(SLOT-\d+)', array\[(.*?)\], (\d+)\)/g)].map((m) => [m[1], { masks: [...m[2].matchAll(/'([^']+)'/g)].map((x) => x[1]), limit: Number(m[3]) }]))
 
