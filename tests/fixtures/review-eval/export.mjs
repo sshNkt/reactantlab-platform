@@ -1,7 +1,7 @@
 // SL-04: builds tests/fixtures/review-eval/** from the local clone of slotly-reference and the ticket migrations.
 // Local git and files only: no network, no keys. Usage: node tests/fixtures/review-eval/export.mjs <path-to-slotly-reference>
 import { execFileSync } from "node:child_process"
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -109,6 +109,21 @@ function parseRows(sql) {
 const contentSql = readFileSync(join(root, "supabase/migrations/20261124120000_rl03_ticket_content.sql"), "utf8")
 const scopeSql = readFileSync(join(root, "supabase/migrations/20261204130000_rl30_ticket_scope.sql"), "utf8")
 const byCode = new Map(parseRows(contentSql).map((r) => [r[2], r]))
+// review_notes replaced by later migrations (`update ... set review_notes = v.review_notes from (values ('SLOT-1', '<text>'), ...)`): the latest file wins.
+const notes = new Map()
+for (const f of readdirSync(join(root, "supabase/migrations")).filter((x) => x.endsWith(".sql")).sort()) {
+  const sql = readFileSync(join(root, "supabase/migrations", f), "utf8")
+  if (!/set review_notes = v\.review_notes/.test(sql)) continue
+  const body = sql.slice(sql.indexOf("from (values") + "from (values".length, sql.indexOf(") as v(code, review_notes)"))
+  for (let i = 0; i < body.length; i++) {
+    if (/\s|,/.test(body[i])) continue
+    const m = /^\(\s*'(SLOT-\d+)'\s*,\s*(?=')/.exec(body.slice(i))
+    if (!m) throw new Error(`${f}: unexpected text in the review_notes update at offset ${i}`)
+    const [text, j] = readLiteral(body, i + m[0].length)
+    notes.set(m[1], text)
+    i = body.indexOf(")", j)
+  }
+}
 const scopes = new Map([...scopeSql.matchAll(/\('(SLOT-\d+)', array\[(.*?)\], (\d+)\)/g)].map((m) => [m[1], { masks: [...m[2].matchAll(/'([^']+)'/g)].map((x) => x[1]), limit: Number(m[3]) }]))
 
 const out = join(here)
@@ -118,7 +133,7 @@ for (const code of ["SLOT-101", "SLOT-102", "SLOT-103"]) {
   if (!r) throw new Error(`ticket ${code} not found in the content migration`)
   const scope = scopes.get(code)
   if (!scope) throw new Error(`ticket ${code} not found in the scope migration`)
-  const ticket = { code, title: r[3], type: r[4], description: r[8], acceptanceCriteria: JSON.parse(r[9]), reviewNotes: r[12], scopeMasks: scope.masks, outsideLimit: scope.limit }
+  const ticket = { code, title: r[3], type: r[4], description: r[8], acceptanceCriteria: JSON.parse(r[9]), reviewNotes: notes.get(code) ?? r[12], scopeMasks: scope.masks, outsideLimit: scope.limit }
   writeFileSync(join(out, "tickets", `${code}.json`), JSON.stringify(ticket, null, 2) + "\n")
 }
 
