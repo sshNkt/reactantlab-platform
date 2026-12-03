@@ -35,7 +35,7 @@ export const RATE_LIMIT_REFUND_WINDOW_MS = 6 * 60 * 60 * 1000
 export const CLAIM_BACKOFF_MINUTES = [5, 10, 20, 40, 80] as const
 /** The diff of the PR is downloaded up to this size (bytes of the response); above it GitHub's diff is not read at all (ai_outcome "too_large"). */
 export const MAX_DIFF_DOWNLOAD_BYTES = 200_000
-/** What is sent to the AI: the diff without lock files above this size (bytes) is not sent (ai_outcome "too_large", the learner is approved by the tests). */
+/** What is sent to the AI: the diff without lock files and Drizzle snapshots above this size (bytes) is not sent (ai_outcome "too_large", the learner is approved by the tests). */
 export const MAX_REVIEW_DIFF_BYTES = 60_000
 /** Pages of 100 reviews read when looking for the bot's own approve. */
 export const REVIEW_LIST_PAGES = 3

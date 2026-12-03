@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { MAX_REVIEW_DIFF_BYTES } from "@/lib/reviews/config"
-import { filterLockfiles } from "@/lib/reviews/diff"
+import { filterForReview } from "@/lib/reviews/diff"
 import { planReview } from "@/lib/reviews/on-grade"
 import { RUBRIC_KEYS, type TicketContent } from "@/lib/reviews/rubrics"
 import { decideBlock } from "@/lib/tickets/blocks"
@@ -96,7 +96,7 @@ describe("review-eval fixtures: pipeline and diff", () => {
     const c = cases.get(id)!
     if (!c.expected.ana) return
     const diff = readFileSync(join(dir, id, "pr.diff"), "utf8")
-    expect(Buffer.byteLength(filterLockfiles(diff))).toBeLessThanOrEqual(MAX_REVIEW_DIFF_BYTES)
+    expect(Buffer.byteLength(filterForReview(diff))).toBeLessThanOrEqual(MAX_REVIEW_DIFF_BYTES)
   })
 })
 

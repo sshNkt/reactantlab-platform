@@ -22,13 +22,35 @@ describe("filterForReview", () => {
     expect(filterForReview(raw)).toBe(filterLockfiles(raw))
   })
 
-  it("handles a path with a space and a nested path", () => {
-    expect(filterForReview(section("drizzle/meta/my snap.json", ["+x"]))).toBe("(drizzle snapshot drizzle/meta/my snap.json changed, 2 lines omitted)\n")
-    expect(filterForReview(section("drizzle/meta/sub/x.json", ["+x"]))).toContain("(drizzle snapshot drizzle/meta/sub/x.json")
+  it("cuts only _journal.json and <n>_snapshot.json directly in drizzle/meta", () => {
+    expect(filterForReview(section("drizzle/meta/0012_snapshot.json", ["+x"]))).toBe("(drizzle snapshot drizzle/meta/0012_snapshot.json changed, 2 lines omitted)\n")
+    const raw = section("drizzle/meta/names.json", ["+x"]) + section("drizzle/meta/sub/0001_snapshot.json", ["+y"]) + section("drizzle/meta/my 0001_snapshot.json", ["+z"])
+    expect(filterForReview(raw)).toBe(raw)
   })
 
   it("does not touch foo/drizzle/meta, non-json files in drizzle/meta, or similar names", () => {
     const raw = section("foo/drizzle/meta/x.json", ["+x"]) + section("drizzle/meta/readme.md", ["+y"]) + section("drizzledata/meta/x.json", ["+z"])
+    expect(filterForReview(raw)).toBe(raw)
+  })
+
+  it("does not replace a rename or a copy, whatever the paths", () => {
+    const rename = "diff --git a/drizzle/0001.sql b/drizzle/meta/0001_snapshot.json\nsimilarity index 90%\nrename from drizzle/0001.sql\nrename to drizzle/meta/0001_snapshot.json\n+x\n"
+    const copy = "diff --git a/lib/a.ts b/drizzle/meta/_journal.json\nsimilarity index 90%\ncopy from lib/a.ts\ncopy to drizzle/meta/_journal.json\n+x\n"
+    const snapToSql = "diff --git a/drizzle/meta/0001_snapshot.json b/drizzle/0001.sql\nsimilarity index 90%\nrename from drizzle/meta/0001_snapshot.json\nrename to drizzle/0001.sql\n+x\n"
+    const lockRename = "diff --git a/package-lock.json b/old/package-lock.json\nsimilarity index 90%\nrename from package-lock.json\nrename to old/package-lock.json\n+x\n"
+    const samePathRename = "diff --git a/drizzle/meta/0001_snapshot.json b/drizzle/meta/0001_snapshot.json\nrename from drizzle/meta/0001_snapshot.json\nrename to drizzle/meta/0001_snapshot.json\n+x\n"
+    for (const raw of [rename, copy, snapToSql, lockRename, samePathRename]) expect(filterForReview(raw)).toBe(raw)
+  })
+
+  it("is not fooled by a path with ' b/' inside", () => {
+    const raw = section("src/x b/drizzle/meta/0001_snapshot.json", ["+x"])
+    expect(filterForReview(raw)).toBe(raw)
+    const lock = section("src/x b/package-lock.json", ["+x"])
+    expect(filterForReview(lock)).toContain("(lockfile src/x b/package-lock.json changed")
+  })
+
+  it("keeps an ambiguous header as it is", () => {
+    const raw = 'diff --git "a/drizzle/meta/0001_snapshot.json" "b/drizzle/meta/0001_snapshot.json"\n+x\n'
     expect(filterForReview(raw)).toBe(raw)
   })
 

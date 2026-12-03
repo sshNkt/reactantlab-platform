@@ -113,6 +113,18 @@ describe("the size limit of the diff for the AI", () => {
     expect(f.calls.approve).toEqual([{ commitId: HEAD, body: null }])
   })
 
+  it("with a Drizzle snapshot: the filtered diff above 60 KB is still too_large, and a huge snapshot alone is cut", async () => {
+    const snap = (bytes: number) => `diff --git a/drizzle/meta/0001_snapshot.json b/drizzle/meta/0001_snapshot.json\n+${"s".repeat(bytes)}\n`
+    const big = await setup(bigAdd(MAX_REVIEW_DIFF_BYTES + 1) + snap(1000))
+    await runReview(big.id, big.f.deps)
+    expect(big.f.ai).not.toHaveBeenCalled()
+    expect(big.m.rows.get(big.id)).toMatchObject({ ai_outcome: "too_large", comment: null, status: "done" })
+    const small = await setup(diffFixture("01-good") + snap(150_000))
+    await runReview(small.id, small.f.deps)
+    expect(small.f.ai).toHaveBeenCalledTimes(1)
+    expect(small.f.ai.mock.calls[0][0].messages[0].content).toContain("(drizzle snapshot drizzle/meta/0001_snapshot.json changed,")
+  })
+
   it("is checked after the lock files are cut: a huge lock file does not make the review too large", async () => {
     const { m, id, f } = await setup(diffFixture("01-good") + bigLock(150_000))
     await runReview(id, f.deps)

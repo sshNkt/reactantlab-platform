@@ -1,6 +1,6 @@
 // Manual evaluation of Ana's review on the live model (RL-19). Run it by hand, it costs real money:
 //   ! node --no-warnings scripts/review-eval.ts --set all
-// Options: --set sl04|rl09|all (default all), --runs N (default 3), --budget USD (default 2, one limit for the whole run), --case <id> (one case;
+// Options: --set sl04|rl09|all (default all), --runs N (default 3), --budget USD (default 2, at most 5, one limit for the whole run), --case <id> (one case;
 // a case that needs the live answer of another one, as 08b-m1-fixed, brings it along).
 // Before every call the worst case is estimated (input by length, the whole max_tokens as output); if spent + worst case > budget, the run stops and says so.
 // Results: .review-eval/<time>.json (every call: raw answer, stop_reason, usage, price, parse, leaksReference, checks) and .md (criteria 1-10 and the sheet for the owner).
@@ -18,8 +18,11 @@ import { loadRl09, loadSl04, selectCases, type SetName } from "../lib/reviews/ev
 import { buildJson, buildMarkdown } from "../lib/reviews/eval/report.ts";
 import { runEval, type ModelCall } from "../lib/reviews/eval/run.ts";
 import { summarize } from "../lib/reviews/eval/summary.ts";
+import type { EvalRun } from "../lib/reviews/eval/types.ts";
 
 const TIMEOUT_MS = 60_000;
+/** The ceiling of --budget: a typo must not become a large bill. */
+const MAX_BUDGET_USD = 5;
 
 const { values } = parseArgs({
   options: { set: { type: "string", default: "all" }, runs: { type: "string", default: "3" }, budget: { type: "string", default: "2" }, case: { type: "string" } },
@@ -29,6 +32,7 @@ const runs = Number(values.runs);
 const budget = Number(values.budget);
 if (!Number.isInteger(runs) || runs < 1 || runs > 10) throw new Error("--runs must be an integer from 1 to 10");
 if (!Number.isFinite(budget) || budget <= 0) throw new Error("--budget must be a positive number");
+if (budget > MAX_BUDGET_USD) throw new Error(`--budget is limited to $${MAX_BUDGET_USD} per run (got ${budget}); use several smaller runs instead`);
 
 loadEnvLocal();
 const client = new Anthropic({ apiKey: requireEnv("ANTHROPIC_API_KEY"), maxRetries: 0 });
@@ -38,7 +42,11 @@ const call: ModelCall = async (req) => {
     {
       model: EVAL_MODEL,
       max_tokens: EVAL_MAX_TOKENS,
-      system: [{ type: "text", text: req.cacheablePrefix, cache_control: { type: "ephemeral" } }],
+      // As lib/ai/anthropic.ts: the cacheable prefix with cache_control, then `req.system` as a second block when it is not empty.
+      system: [
+        ...(req.cacheablePrefix === "" ? [] : [{ type: "text" as const, text: req.cacheablePrefix, cache_control: { type: "ephemeral" as const } }]),
+        ...(req.system === "" ? [] : [{ type: "text" as const, text: req.system }]),
+      ],
       messages: req.messages,
     },
     { timeout: TIMEOUT_MS },
@@ -55,12 +63,13 @@ const root = process.cwd();
 const cases = selectCases([...loadSl04(root), ...loadRl09(root)], { set: values.set as SetName, caseId: values.case ?? null });
 console.log(`cases: ${cases.map((c) => `${c.set}/${c.id}`).join(", ")}; runs ${runs}; budget $${budget}`);
 
-const run = await runEval({ cases, runs, budgetUsd: budget, model: EVAL_MODEL, maxTokens: EVAL_MAX_TOKENS, call, log: (l) => console.log(l) });
-const summary = summarize(run, cases);
 const stamp = new Date().toISOString();
 const outDir = join(root, ".review-eval");
 mkdirSync(outDir, { recursive: true });
 const base = join(outDir, stamp.replace(/[:.]/g, "-"));
-writeFileSync(`${base}.json`, JSON.stringify(buildJson(stamp, run, summary), null, 2));
+// The JSON is rewritten after every call and at the end (also on an exception or Ctrl-C), so paid answers are never lost; the .md is written at the end.
+const saveJson = (r: EvalRun): void => writeFileSync(`${base}.json`, JSON.stringify(buildJson(stamp, r, summarize(r, cases)), null, 2));
+const run = await runEval({ cases, runs, budgetUsd: budget, model: EVAL_MODEL, maxTokens: EVAL_MAX_TOKENS, call, log: (l) => console.log(l), onProgress: saveJson });
+const summary = summarize(run, cases);
 writeFileSync(`${base}.md`, buildMarkdown(stamp, run, summary));
-console.log(`spent $${run.spentUsd.toFixed(4)}${run.stopped ? ` (STOPPED: ${run.stopped.reason})` : ""}\nwritten: ${base}.json, ${base}.md`);
+console.log(`spent $${run.spentUsd.toFixed(4)}${run.stopped ? ` (STOPPED: ${run.stopped.reason})` : ""}${summary.failed > 0 ? `; failed calls: ${summary.failed}` : ""}\nwritten: ${base}.json, ${base}.md`);

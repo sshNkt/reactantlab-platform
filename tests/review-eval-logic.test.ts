@@ -117,6 +117,45 @@ describe("runEval", () => {
     expect(JSON.stringify(run)).not.toContain("secret-key-in-message")
     expect(run.records[0].error).toBe("Error status=401")
   })
+  it("a failed call without a status or with 5xx is charged at the worst case and marked as an estimate; 4xx costs $0", async () => {
+    const fail = (status?: number): ModelCall => async () => {
+      throw Object.assign(new Error("x"), status === undefined ? {} : { status })
+    }
+    const noStatus = await runEval(opts(pick("01-g1"), fail()))
+    expect(noStatus.records[0]).toMatchObject({ error: "Error", costEstimated: true })
+    expect(noStatus.records[0].costUsd).toBeGreaterThan(0)
+    expect(noStatus.spentUsd).toBe(noStatus.records[0].costUsd)
+    const s500 = await runEval(opts(pick("01-g1"), fail(529)))
+    expect(s500.records[0]).toMatchObject({ error: "Error status=529", costEstimated: true })
+    expect(s500.spentUsd).toBeGreaterThan(0)
+    const s400 = await runEval(opts(pick("01-g1"), fail(400)))
+    expect(s400.records[0]).toMatchObject({ costUsd: 0, costEstimated: false })
+    expect(s400.spentUsd).toBe(0)
+    const sum = summarize(noStatus, pick("01-g1"))
+    expect(sum).toMatchObject({ failed: 1, failedEstimated: 1, unrun: 1 })
+  })
+  it("an exception after a paid answer keeps the raw answer and the usage, and onProgress sees every state", async () => {
+    const seen: number[] = []
+    const run = await runEval({ ...opts(pick("01-g1", "02-g2"), ok("not json at all")), onProgress: (r) => seen.push(r.records.length) })
+    expect(run.records[0]).toMatchObject({ raw: "not json at all", usage, error: null })
+    expect(seen).toEqual([1, 2, 2])
+    const boom: ModelCall = async () => ({ text: undefined as unknown as string, stopReason: null, usage })
+    let last = 0
+    await expect(runEval({ ...opts(pick("01-g1"), boom), onProgress: (r) => (last = r.records.length) })).rejects.toThrow()
+    expect(last).toBe(1)
+  })
+  it("sprint cost (criterion 8) counts SL-04 only; RL-09 is a separate line", async () => {
+    const cases = [...pick("01-g1"), ...all.filter((c) => c.set === "rl09").slice(0, 1)]
+    const cheap = ok(answerJson())
+    const run = await runEval(opts(cases, cheap))
+    const s = summarize(run, cases)
+    expect(s.c8.firstReviewUsd).not.toBeNull()
+    expect(s.c8Rl09.firstReviewUsd).not.toBeNull()
+    const md = buildMarkdown("t", run, s)
+    expect(md).toContain("8 (RL-09 set, separate")
+    expect(md).toContain("tests/review-eval-fixtures.test.ts")
+    expect(md).toContain("false positives are possible")
+  })
   it("summarizes criteria, cost and the sheet", async () => {
     const cases = pick("10-m3", "01-g1", "08-m1", "08b-m1-fixed")
     const call: ModelCall = async (req) => ({

@@ -26,12 +26,18 @@ export type Summary = {
   c5: { answers: number; bad: { id: string; problems: string[] }[]; unparsed: string[] }
   /** 6: required findings in all runs. */
   c6: { stable: CaseTally[]; ok: boolean }
-  /** 8: cost. */
+  /** 8: cost of the sprint: SL-04 calls only. */
   c8: CostSummary
+  /** 8, RL-09: the other set, a separate line (not part of the sprint estimate). */
+  c8Rl09: CostSummary
+  /** Calls that failed (no answer) and failed calls whose cost is an estimate (worst case). */
+  failed: number
+  failedEstimated: number
   /** 10: for the owner to read. */
   c10: { hits: { id: string; phrases: string[] }[] }
   /** Cases that were planned but not run because of the stop; and the skipped 08b-style runs (stability failure). */
   skippedPrevious: string[]
+  /** Planned calls without an answer: failed ones and the ones not made because of the stop (skipped ones are in `skippedPrevious`). */
   unrun: number
 }
 
@@ -96,9 +102,12 @@ export function summarize(run: EvalRun, cases: EvalCase[], pipelineOf: (c: EvalC
       unparsed: rs.filter((r) => answered(r) && !r.checks.parsed).map((r) => `${label(r)} (${r.checks.failure})`),
     },
     c6: { stable: required, ok: required.every((t) => t.found === t.planned) },
-    c8: costSummary(rs),
+    c8: costSummary(rs.filter((r) => r.set === "sl04")),
+    c8Rl09: costSummary(rs.filter((r) => r.set === "rl09")),
+    failed: rs.filter((r) => r.error !== null).length,
+    failedEstimated: rs.filter((r) => r.costEstimated).length,
     c10: { hits: rs.filter((r) => r.checks.noBlockPhrases.length > 0).map((r) => ({ id: label(r), phrases: r.checks.noBlockPhrases })) },
     skippedPrevious: rs.filter((r) => r.skipped !== null).map(label),
-    unrun: reviewed.length * run.runs - rs.length,
+    unrun: reviewed.length * run.runs - rs.filter((r) => answered(r) || r.skipped !== null).length,
   }
 }
