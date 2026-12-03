@@ -7,6 +7,7 @@ import { planReview } from "@/lib/reviews/on-grade"
 import { RUBRIC_KEYS, type TicketContent } from "@/lib/reviews/rubrics"
 import { decideBlock } from "@/lib/tickets/blocks"
 import type { PullFiles } from "@/lib/tickets/github"
+import { notesFromSql } from "./fixtures/review-eval/notes-reader.mjs"
 
 // SL-04: the fixtures of the AI review evaluation set (tests/fixtures/review-eval). No network: only files.
 const dir = join(process.cwd(), "tests", "fixtures", "review-eval")
@@ -192,51 +193,70 @@ describe("review-eval fixtures: the migration row reader is strict", () => {
   })
 })
 
-// Later migrations may replace review_notes: `update public.tickets ... set review_notes = v.review_notes from (values ('SLOT-1', '<text>'), ...)`.
+// Later migrations may replace review_notes (reader: fixtures/review-eval/notes-reader.mjs, shared with export.mjs).
 // The latest migration (by file name) that sets the notes of a ticket wins; no file name is hard-coded.
-function notesUpdates(sql: string): Map<string, string> {
-  const out = new Map<string, string>()
-  if (!/set review_notes = v\.review_notes/.test(sql)) return out
-  const valuesAt = sql.indexOf("from (values")
-  const endAt = sql.indexOf(") as v(code, review_notes)")
-  if (valuesAt < 0 || endAt < 0) throw new Error("review_notes update: values block not found")
-  const body = sql.slice(valuesAt + "from (values".length, endAt)
-  for (let i = 0; i < body.length; i++) {
-    if (/\s|,/.test(body[i])) continue
-    const m = /^\(\s*'(SLOT-\d+)'\s*,\s*(?=')/.exec(body.slice(i))
-    if (!m) throw new Error(`review_notes update: unexpected text at offset ${i}`)
-    const [text, j] = literal(body, i + m[0].length)
-    let k = j
-    while (/\s/.test(body[k] ?? "")) k++
-    if (body[k] !== ")") throw new Error(`review_notes update: ${m[1]}: expected ) after the text`)
-    out.set(m[1], text)
-    i = k
-  }
-  return out
-}
 function currentNotes(): Map<string, string> {
   const migrations = join(process.cwd(), "supabase", "migrations")
   const files = readdirSync(migrations).filter((f) => f.endsWith(".sql")).sort()
   const notes = new Map<string, string>()
   for (const f of files) {
     const sql = readFileSync(join(migrations, f), "utf8")
-    if (/insert into public\.tickets \([^)]*review_notes/.test(sql)) for (const [code, row] of ticketRows(sql)) notes.set(code, row[12])
-    for (const [code, text] of notesUpdates(sql)) notes.set(code, text)
+    for (const [code, text] of notesFromSql(sql, ticketRows)) notes.set(code, text)
   }
   return notes
 }
 
 describe("review-eval fixtures: the notes update reader", () => {
-  const sql = (v: string) => `update public.tickets as t set review_notes = v.review_notes\nfrom (values\n${v}\n) as v(code, review_notes)\nwhere t.code = v.code;`
+  const upd = (v: string) => `update public.tickets as t set review_notes = v.review_notes\nfrom (values\n${v}\n) as v(code, review_notes)\nwhere t.code = v.code;`
+  const notesOf = (sql: string) => notesFromSql(sql, ticketRows)
   it("reads texts with escaped quotes and several rows", () => {
-    const got = notesUpdates(sql(`  ('SLOT-1', 'a ''b'' c'),\n  ('SLOT-2', 'd')`))
+    const got = notesOf(upd(`  ('SLOT-1', 'a ''b'' c'),\n  ('SLOT-2', 'd')`))
     expect([...got]).toEqual([["SLOT-1", "a 'b' c"], ["SLOT-2", "d"]])
   })
-  it("ignores a migration without the update", () => {
-    expect(notesUpdates("select 1;").size).toBe(0)
+  it("reads every values block of a file", () => {
+    const got = notesOf(`${upd(`('SLOT-1', 'a')`)}\n${upd(`('SLOT-2', 'b'),\n('SLOT-3', 'c')`)}`)
+    expect([...got.keys()]).toEqual(["SLOT-1", "SLOT-2", "SLOT-3"])
+  })
+  it("ignores a migration without the update, and review_notes in comments and literals", () => {
+    expect(notesOf("select 1;").size).toBe(0)
+    expect(notesOf("-- update public.tickets set review_notes = 'x';\n/* update tickets set review_notes = 1 */ select 'update tickets set review_notes';").size).toBe(0)
+    expect(notesOf("alter table public.tickets add column review_notes text;").size).toBe(0)
   })
   it("throws on an unexpected shape", () => {
-    expect(() => notesUpdates(sql(`  ('SLOT-1', null)`))).toThrow(/unexpected text/)
+    expect(() => notesOf(upd(`  ('SLOT-1', null)`))).toThrow(/unexpected text/)
+  })
+  it("throws when ) does not follow the text, or the block is not closed", () => {
+    expect(() => notesOf(upd(`('SLOT-1', 'a' 'b')`))).toThrow(/expected \) after the text/)
+    expect(() => notesOf("update public.tickets set review_notes = v.review_notes from (values ('SLOT-1', 'a'),")).toThrow(/no "\) as v/)
+  })
+  it("throws on an unknown form of writing review_notes", () => {
+    expect(() => notesOf("update public.tickets set review_notes = 'x' where code = 'SLOT-1';")).toThrow(/unknown form/)
+    expect(() => notesOf("update public.tickets as t set review_notes = w.review_notes from (values ('SLOT-1', 'a')) as w(code, review_notes);")).toThrow(/unknown form/)
+    expect(() => notesOf("insert into public.tickets (code) values ('a') on conflict (code) do update set review_notes = excluded.review_notes;")).toThrow(/unknown form/)
+    expect(() => notesOf("update only public.tickets set review_notes = 'x' where code = 'SLOT-1';")).toThrow(/unknown form/)
+    expect(() => notesOf(`update "public"."tickets" set review_notes = 'x';`)).toThrow(/unknown form/)
+    expect(() => notesOf("merge into public.tickets t using s on t.code = s.code when matched then update set review_notes = s.n;")).toThrow(/unknown form/)
+    expect(() => notesOf("update\n  public.tickets\n  set review_notes\n = 'x';")).toThrow(/unknown form/)
+  })
+})
+
+describe("review-eval fixtures: notes reader, insert form and tail", () => {
+  const ins = (tail: string) => `insert into public.tickets (a, review_notes)\nvalues\n  ('x')\n${tail}`
+  const ok = "on conflict (code) do update set title = excluded.title, review_notes = excluded.review_notes;"
+  const rows = (): Map<string, string[]> => new Map([["SLOT-9", Array.from({ length: 13 }, (_, k) => `n${k}`)]])
+  it("takes an insert with on conflict ... review_notes = excluded.review_notes", () => {
+    expect([...notesFromSql(ins(ok), rows)]).toEqual([["SLOT-9", "n12"]])
+  })
+  it("throws on do nothing, a conflict update without review_notes, and two inserts", () => {
+    expect(() => notesFromSql(ins("on conflict (code) do nothing;"), rows)).toThrow(/unknown form/)
+    expect(() => notesFromSql(ins("on conflict (code) do update set title = excluded.title;"), rows)).toThrow(/unknown form/)
+    expect(() => notesFromSql(`${ins(ok)}\n${ins(ok)}`, rows)).toThrow(/more than one insert/)
+  })
+  it("throws when the update tail is not exactly where <alias>.code = v.code", () => {
+    const base = (tail: string) => `update public.tickets as t set review_notes = v.review_notes from (values ('SLOT-1', 'a')) as v(code, review_notes)${tail}`
+    expect(notesFromSql(base(" WHERE t.code = v.code;"), rows).size).toBe(1)
+    expect(() => notesFromSql(base(";"), rows)).toThrow(/where t\.code = v\.code/)
+    expect(() => notesFromSql(base(" where t.code = v.code or true;"), rows)).toThrow(/where t\.code/)
   })
 })
 
