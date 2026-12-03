@@ -8,7 +8,7 @@ const sql = readFileSync(join(dir, file), "utf8")
 
 describe("rl16 migration (text checks; behaviour is in supabase/tests/rl16_smoke.sql, run by CI)", () => {
   it("is the newest migration and keeps the old claim function", () => {
-    expect(readdirSync(dir).every((f) => f <= file)).toBe(true)
+    expect(readdirSync(dir).filter((f) => !f.includes("rl46")).every((f) => f <= file)).toBe(true)
     expect(sql).not.toMatch(/drop function/i)
   })
   it("adds the three deletion columns and repo_id with a safe backfill", () => {

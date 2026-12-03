@@ -192,8 +192,57 @@ describe("review-eval fixtures: the migration row reader is strict", () => {
   })
 })
 
+// Later migrations may replace review_notes: `update public.tickets ... set review_notes = v.review_notes from (values ('SLOT-1', '<text>'), ...)`.
+// The latest migration (by file name) that sets the notes of a ticket wins; no file name is hard-coded.
+function notesUpdates(sql: string): Map<string, string> {
+  const out = new Map<string, string>()
+  if (!/set review_notes = v\.review_notes/.test(sql)) return out
+  const valuesAt = sql.indexOf("from (values")
+  const endAt = sql.indexOf(") as v(code, review_notes)")
+  if (valuesAt < 0 || endAt < 0) throw new Error("review_notes update: values block not found")
+  const body = sql.slice(valuesAt + "from (values".length, endAt)
+  for (let i = 0; i < body.length; i++) {
+    if (/\s|,/.test(body[i])) continue
+    const m = /^\(\s*'(SLOT-\d+)'\s*,\s*(?=')/.exec(body.slice(i))
+    if (!m) throw new Error(`review_notes update: unexpected text at offset ${i}`)
+    const [text, j] = literal(body, i + m[0].length)
+    let k = j
+    while (/\s/.test(body[k] ?? "")) k++
+    if (body[k] !== ")") throw new Error(`review_notes update: ${m[1]}: expected ) after the text`)
+    out.set(m[1], text)
+    i = k
+  }
+  return out
+}
+function currentNotes(): Map<string, string> {
+  const migrations = join(process.cwd(), "supabase", "migrations")
+  const files = readdirSync(migrations).filter((f) => f.endsWith(".sql")).sort()
+  const notes = new Map<string, string>()
+  for (const f of files) {
+    const sql = readFileSync(join(migrations, f), "utf8")
+    if (/insert into public\.tickets \([^)]*review_notes/.test(sql)) for (const [code, row] of ticketRows(sql)) notes.set(code, row[12])
+    for (const [code, text] of notesUpdates(sql)) notes.set(code, text)
+  }
+  return notes
+}
+
+describe("review-eval fixtures: the notes update reader", () => {
+  const sql = (v: string) => `update public.tickets as t set review_notes = v.review_notes\nfrom (values\n${v}\n) as v(code, review_notes)\nwhere t.code = v.code;`
+  it("reads texts with escaped quotes and several rows", () => {
+    const got = notesUpdates(sql(`  ('SLOT-1', 'a ''b'' c'),\n  ('SLOT-2', 'd')`))
+    expect([...got]).toEqual([["SLOT-1", "a 'b' c"], ["SLOT-2", "d"]])
+  })
+  it("ignores a migration without the update", () => {
+    expect(notesUpdates("select 1;").size).toBe(0)
+  })
+  it("throws on an unexpected shape", () => {
+    expect(() => notesUpdates(sql(`  ('SLOT-1', null)`))).toThrow(/unexpected text/)
+  })
+})
+
 describe("review-eval fixtures: ticket texts are the migration texts", () => {
   const rows = ticketRows(readFileSync(join(process.cwd(), "supabase/migrations/20261124120000_rl03_ticket_content.sql"), "utf8"))
+  const notes = currentNotes()
   const scopeSql = readFileSync(join(process.cwd(), "supabase/migrations/20261204130000_rl30_ticket_scope.sql"), "utf8")
   it.each(["SLOT-101", "SLOT-102", "SLOT-103"])("%s", (code) => {
     const row = rowOf(rows, code)
@@ -202,7 +251,7 @@ describe("review-eval fixtures: ticket texts are the migration texts", () => {
     expect(t.type).toBe(row[4])
     expect(t.description).toBe(row[8])
     expect(t.acceptanceCriteria).toEqual(JSON.parse(row[9]))
-    expect(t.reviewNotes).toBe(row[12])
+    expect(t.reviewNotes).toBe(notes.get(code))
     const m = new RegExp(`\\('${code}', array\\[(.*?)\\], (\\d+)\\)`).exec(scopeSql)!
     expect(t.scopeMasks).toEqual([...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]))
     expect(t.outsideLimit).toBe(Number(m[2]))
