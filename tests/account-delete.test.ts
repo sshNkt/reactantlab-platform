@@ -330,3 +330,14 @@ describe("deleteAccount", () => {
     expect(b.collaborators).toHaveLength(1)
   })
 })
+
+describe("resolveTemplateIds", () => {
+  it("N7: a template that is not found is skipped with one info line that names nothing", async () => {
+    const { resolveTemplateIds } = await import("@/lib/account/repo-access")
+    const gh = fakeGithub([repoOf(TEMPLATE, 1)])
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    expect(await resolveTemplateIds(gh.gh as never, ORG, [TEMPLATE, "missing-template"])).toEqual([1])
+    expect(info.mock.calls).toEqual([["[account] template not found"]])
+    info.mockRestore()
+  })
+})

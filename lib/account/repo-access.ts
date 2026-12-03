@@ -43,6 +43,7 @@ export async function resolveTemplateIds(gh: Gh, org: string, names: readonly st
   for (const name of names) {
     const repo = await getRepo(gh, org, name)
     if (repo) ids.push(Number(repo.id))
+    else console.info("[account] template not found")
   }
   return ids
 }
