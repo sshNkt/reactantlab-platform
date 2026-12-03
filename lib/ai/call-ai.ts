@@ -156,6 +156,10 @@ async function reserveOrDeny(p: CallAiParams, model: ModelId, deps: AiDeps): Pro
     ticketLimit: TICKET_LIMITS[p.purpose],
     staleMinutes: STALE_RESERVATION_MINUTES,
   })
+  if (r.status === "user_gone") {
+    console.info("[ai] user gone, skipped")
+    return { kind: "skipped", reason: "user_gone" }
+  }
   if (r.status === "reserved") return { id: r.id, before: r.monthSpendUsd, purpose: p.purpose, estimatedCostUsd }
   if (r.reason === "ticket_limit") return { kind: "limit", reason: p.purpose === "review" ? "review_limit" : "chat_limit" }
   return { kind: "budget", scope: r.reason === "user_budget" ? "user" : "global" }

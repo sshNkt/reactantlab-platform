@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
-import { createClient } from "@/lib/supabase/server"
+import { getLiveSessionUserId } from "@/lib/account/gate"
 import { createSupabaseMemoryStore } from "@/lib/memory/store"
 import { ensureWorkOnNext } from "@/lib/retro/work-on-next"
 import { createSupabaseStandupWriter } from "@/lib/standup/store"
@@ -15,13 +15,8 @@ import { startNextSprint } from "@/lib/retro/start-sprint"
 
 export type RetroActionState = { status: "idle" } | { status: "error" } | { status: "done" }
 
-async function sessionUserId(): Promise<string | null> {
-  const supabase = await createClient()
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-  return user?.id ?? null
-}
+/** RL-16: the signed-in user, only if the account is not being deleted. */
+const sessionUserId = getLiveSessionUserId
 
 /**
  * Retro form: Send (`intent=send`) or Skip (`intent=skip`). The user comes from the session; the run id from the form is checked

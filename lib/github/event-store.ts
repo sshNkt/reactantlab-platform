@@ -6,20 +6,21 @@ import type { EventStore } from "./events"
 export function createSupabaseEventStore(db = createAdminClient()): EventStore {
   return {
     async claimEvent(e, leaseSeconds) {
-      const { data, error } = await db.rpc("claim_github_event", {
+      const { data, error } = await db.rpc("claim_github_event_v2", {
         p_delivery_id: e.delivery_id,
         p_event: e.event,
         p_action: e.action,
         p_repo: e.repo,
+        p_repo_id: e.repo_id,
         p_payload: e.payload,
         p_lease_seconds: leaseSeconds,
       })
-      if (error) throw new DbError("claim_github_event", error.message, error.code)
+      if (error) throw new DbError("claim_github_event_v2", error.message, error.code)
       const r = data as { status?: unknown; token?: unknown } | null
       if (r?.status === "claimed" && typeof r.token === "string") return { status: "claimed", token: r.token }
       if (r?.status === "processed") return { status: "processed" }
       if (r?.status === "in_progress") return { status: "in_progress" }
-      throw new Error("claim_github_event: unexpected result")
+      throw new Error("claim_github_event_v2: unexpected result")
     },
     async releaseClaim(deliveryId, token) {
       const { error } = await db.from("github_events").update({ claimed_at: null, claim_token: null }).eq("delivery_id", deliveryId).eq("claim_token", token).is("processed_at", null)
@@ -33,6 +34,17 @@ export function createSupabaseEventStore(db = createAdminClient()): EventStore {
         .eq("claim_token", token)
         .select("id")
       if (error) throw new DbError("github_events update", error.message, error.code)
+      return (data?.length ?? 0) > 0
+    },
+    async hasLiveRunForRepo(repoId) {
+      // https://supabase.com/docs/reference/javascript/using-filters (filter on an embedded table with !inner)
+      const { data, error } = await db
+        .from("sprint_runs")
+        .select("id, users!inner(deletion_started_at)")
+        .eq("repo_id", repoId)
+        .is("users.deletion_started_at", null)
+        .limit(1)
+      if (error) throw new DbError("sprint_runs select", error.message, error.code)
       return (data?.length ?? 0) > 0
     },
     async findRunsByRepoId(repoId) {

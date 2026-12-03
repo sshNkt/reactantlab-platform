@@ -23,6 +23,7 @@ function setup() {
   const { rows, methods } = claimRows()
   const eventStore: EventStore = {
     ...methods,
+    hasLiveRunForRepo: async (id) => id === REPO_ID,
     findRunsByRepoId: async (id) => (id === REPO_ID ? [{ id: "sr1", user_id: "u1" }] : []),
     getGithubId: async () => 42,
     markInviteAccepted: async () => undefined,

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const getUser = vi.fn()
 const deleteNote = vi.fn()
-vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ auth: { getUser } }) }))
+vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ auth: { getUser }, from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { deletion_started_at: null }, error: null }) }) }) }) }) }))
 vi.mock("@/lib/memory/store", () => ({ deleteNote: (...a: unknown[]) => deleteNote(...a) }))
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }))
 

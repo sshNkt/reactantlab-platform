@@ -3,7 +3,7 @@ import { POLL_INTERVAL_MS, POLL_MAX_MS, RECONCILE_EVERY_MS, nextReconcileAnchor,
 
 const getUser = vi.hoisted(() => vi.fn())
 const reconcileForScreen = vi.hoisted(() => vi.fn())
-vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ auth: { getUser } }) }))
+vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ auth: { getUser }, from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { deletion_started_at: null }, error: null }) }) }) }) }) }))
 vi.mock("@/lib/dashboard/load-sprint", () => ({ reconcileForScreen }))
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: vi.fn() }))
 vi.mock("@/lib/github/server", () => ({ getInstallationClient: vi.fn(), getOrg: vi.fn() }))

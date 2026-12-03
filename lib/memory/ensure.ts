@@ -1,3 +1,4 @@
+import { logUnlessUserGone } from "@/lib/account/user-gone-server"
 import { logError } from "@/lib/tickets/errors"
 import { deriveNotes } from "./rules"
 import { MAX_ACTIVE_NOTES, type DesiredNote, type MemoryHistory, type StoredNote } from "./types"
@@ -64,6 +65,7 @@ export async function ensureMemorySafe(store: MemoryStore | undefined, input: { 
   try {
     await ensureMemory(store, input)
   } catch (error) {
+    if (await logUnlessUserGone(error, input.userId, "memory")) return
     logError("ensure memory failed", error, "memory")
   }
 }

@@ -1,3 +1,4 @@
+import { logUnlessUserGone } from "@/lib/account/user-gone-server"
 import { ensureMemorySafe } from "@/lib/memory/ensure"
 import { deriveStatus } from "@/lib/grading/derive-status"
 import { decideBlock, type BlockDecision } from "./blocks"
@@ -268,7 +269,7 @@ export async function processGradeRun(deps: TicketDeps, loop: Loop, initial: Tic
   try {
     await deps.reviews?.onGradeCounted({ ticket, userId: loop.run.user_id, result })
   } catch (error) {
-    logError("review hook failed", error)
+    if (!(await logUnlessUserGone(error, loop.run.user_id, "review"))) logError("review hook failed", error)
   }
   // RL-30: the fact of the block is kept apart from the review record (a new grade run overwrites that one). RL-11: a blocked run is a note
   // of Ana, recomputed from these facts. Neither throws.
@@ -292,7 +293,7 @@ export async function processGradeRun(deps: TicketDeps, loop: Loop, initial: Tic
     try {
       await deps.onRedRun(ticket.id, loop.run.user_id)
     } catch (error) {
-      logError("red run hook failed", error)
+      if (!(await logUnlessUserGone(error, loop.run.user_id, "chat"))) logError("red run hook failed", error)
     }
   }
   return "counted"

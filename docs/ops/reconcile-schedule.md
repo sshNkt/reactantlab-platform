@@ -15,6 +15,10 @@ Why not Vercel Cron: the sweep runs every 5 minutes, which is more often than th
 | 401 | missing or wrong header |
 | 503 | `CRON_SECRET` is not set on the server; nothing ran |
 
+Before the sweep the route finishes unfinished account deletions (RL-16): users whose deletion was confirmed more than 10 minutes ago, at most 5 per call and 30 s,
+then blanks the payloads of `github_events` that no live run needs. While GitHub is paused (RL-25) only deletions without a repository and the blanking run.
+Until this schedule is enabled (RL-20) nothing finishes them by itself: the owner can call the route by hand.
+
 One sweep takes at most 50 active sprint runs (never reconciled first, then the least recently reconciled) within a 45 s budget.
 Each run is reconciled by its id through the same `reconcile` as the screens, so the 60 s throttle per run still applies.
 The answer is immediate because pg_net cuts a request after `timeout_milliseconds` (default 2000), while a sweep can take up to 45 s.

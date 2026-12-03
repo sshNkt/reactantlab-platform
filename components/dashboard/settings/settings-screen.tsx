@@ -9,6 +9,7 @@ import type { RunView } from "@/lib/projects/start-project"
 import { PageTitle } from "@/components/dashboard/shared/page-title"
 import { START_OVER_ID } from "@/lib/dashboard/start-over-id"
 import { UserAvatar } from "@/components/dashboard/shared/user-avatar"
+import { DeleteAccount } from "./delete-account"
 import { InviteBadge } from "./invite-badge"
 
 const { settings } = dashboardCopy
@@ -103,20 +104,7 @@ export function SettingsScreen({ session, run, repoUrl, ticketInWork }: Props) {
 
       <Section id="delete-title" title={settings.deleteAccount}>
         <p className="text-body-sm text-ink-muted">{settings.deleteExplainer}</p>
-        <label className="flex flex-col gap-1">
-          <span className="text-body-sm text-ink">{settings.deleteConfirm}</span>
-          <input
-            type="text"
-            disabled
-            className="h-8 w-full rounded-sm border border-border-control bg-surface-raised px-3 font-mono text-mono-sm text-ink disabled:opacity-50"
-          />
-        </label>
-        <div className="flex flex-col gap-2">
-          <Button type="button" variant="secondary" disabled>
-            {settings.deleteAccount}
-          </Button>
-          <p className="text-body-sm text-ink-muted">{settings.deleteUnavailable}</p>
-        </div>
+        <DeleteAccount login={session.login} />
       </Section>
 
       <form action={signOut}>

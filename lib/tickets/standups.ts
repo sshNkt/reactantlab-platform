@@ -1,3 +1,4 @@
+import { logUnlessRunGone } from "@/lib/account/user-gone-server"
 import { ensureStandups } from "@/lib/standup/ensure"
 import type { TicketDeps } from "./deps"
 import { logError } from "./errors"
@@ -8,6 +9,7 @@ export async function ensureStandupsSafe(deps: Pick<TicketDeps, "standups">, spr
   try {
     await ensureStandups(deps.standups, sprintRunId)
   } catch (error) {
+    if (await logUnlessRunGone(error, sprintRunId, "standups")) return
     logError("ensure standups failed", error)
   }
 }

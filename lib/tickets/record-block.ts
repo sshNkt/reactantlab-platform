@@ -1,3 +1,4 @@
+import { logUnlessUserGone } from "@/lib/account/user-gone-server"
 import { logError } from "./errors"
 import type { TicketStore } from "./store"
 import type { TestsResult, TicketRun } from "./types"
@@ -12,6 +13,7 @@ export async function recordBlockSafe(store: Pick<TicketStore, "recordBlock">, t
   try {
     await store.recordBlock({ user_id: userId, ticket_run_id: ticket.id, head_sha: result.head_sha, pr_number: result.pr_number, reason: result.block_reason, paths: result.block_detail?.paths ?? [] })
   } catch (error) {
+    if (await logUnlessUserGone(error, userId, "block")) return
     logError("block record failed", error, "tickets")
   }
 }

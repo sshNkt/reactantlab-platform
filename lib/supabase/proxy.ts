@@ -3,9 +3,11 @@ import { NextResponse, type NextRequest } from "next/server"
 import { getPublicEnv } from "./env"
 
 export const LOGIN_PATH = "/login"
+/** RL-16: the screen of an unfinished deletion (outside the dashboard shell, but needs the session like /app). */
+export const DELETING_PATH = "/deleting"
 
 export function isProtectedPath(pathname: string) {
-  return pathname === "/app" || pathname.startsWith("/app/")
+  return pathname === "/app" || pathname.startsWith("/app/") || pathname === DELETING_PATH
 }
 
 export function isSessionPath(pathname: string) {
@@ -41,7 +43,17 @@ export async function updateSession(request: NextRequest) {
   // getUser() validates the token with the Auth server; getSession() would trust the cookie.
   const {
     data: { user },
+    error,
   } = await supabase.auth.getUser()
+
+  // RL-16: the user of the cookie no longer exists (the account was deleted, for example by the cron while the browser was away). The Auth
+  // server answers 403 `user_not_found` and auth-js keeps the cookies, so every visit would work with a stale session. Clear them here: the
+  // proxy is where cookies can be written (setAll above puts the cleared cookies on the response and on the request the page sees).
+  // auth-js signOut with the current token calls POST /logout?scope=local; 401/403/404 are ignored and the session is removed. On a network
+  // error it returns an error and keeps the cookies: harmless, the next request tries again. https://supabase.com/docs/reference/javascript/auth-signout
+  if (!user && error && (error as { code?: string }).code === "user_not_found") {
+    await supabase.auth.signOut({ scope: "local" })
+  }
 
   if (!user && isProtectedPath(request.nextUrl.pathname)) {
     const redirect = NextResponse.redirect(new URL(LOGIN_PATH, request.url))

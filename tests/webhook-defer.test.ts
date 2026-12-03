@@ -19,7 +19,7 @@ const request = (id: string, event: string) => {
 /** Ticket deps whose store fails or waits as told; the handler reads `findActiveSprintRun` first. */
 function setup(findRun: () => Promise<null>) {
   const { rows, methods } = claimRows()
-  const store: EventStore = { ...methods, findRunsByRepoId: async () => [], getGithubId: async () => 1, markInviteAccepted: async () => undefined }
+  const store: EventStore = { ...methods, hasLiveRunForRepo: async () => true, findRunsByRepoId: async () => [], getGithubId: async () => 1, markInviteAccepted: async () => undefined }
   const tickets = (): TicketDeps => ({ store: { findActiveSprintRun: findRun } as never, gh: {} as never })
   const deferred: Array<() => Promise<void>> = []
   const defer = (task: () => Promise<void>) => void deferred.push(task)

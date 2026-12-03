@@ -1,5 +1,5 @@
 import { connection } from "next/server"
-import { createClient } from "@/lib/supabase/server"
+import { getLiveSessionUserId } from "@/lib/account/gate"
 import { handleTicketStatus } from "@/lib/dashboard/ticket-status-handler"
 import { createTicketStatusStore } from "@/lib/dashboard/ticket-status-store"
 
@@ -10,14 +10,8 @@ export async function GET(request: Request): Promise<Response> {
   // Request time first: the store reads env (SUPABASE_SECRET_KEY), which must not happen during prerender at build.
   await connection()
   return handleTicketStatus(request, {
-    getUserId: async () => {
-      // connection() was awaited above, before anything reads the clock (supabase-js checks token expiry with Date.now()).
-      const supabase = await createClient()
-      const {
-        data: { user },
-      } = await supabase.auth.getUser()
-      return user?.id ?? null
-    },
+    // RL-16: a user with the deletion mark gets 401 like an anonymous one.
+    getUserId: () => getLiveSessionUserId(),
     store: createTicketStatusStore(),
   })
 }

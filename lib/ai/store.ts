@@ -1,6 +1,7 @@
 import "server-only"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { DbError } from "@/lib/tickets/errors"
+import { isUserGone } from "@/lib/account/user-gone"
 import type { AiPurpose } from "./config"
 
 export interface ReserveInput {
@@ -22,6 +23,8 @@ export type DenyReason = "ticket_limit" | "user_budget" | "global_budget"
 export type ReserveResult =
   | { status: "reserved"; id: string; monthSpendUsd: number }
   | { status: "denied"; reason: DenyReason; monthSpendUsd: number }
+  /** RL-16: the user was deleted (or is being deleted) before the reservation: nothing is reserved, nothing is an error. */
+  | { status: "user_gone" }
 
 export interface FinishInput {
   id: string
@@ -71,7 +74,11 @@ export function createSupabaseAiStore(db = createAdminClient(), log: { error(lin
         p_ticket_limit: i.ticketLimit,
         p_stale_minutes: i.staleMinutes,
       })
-      if (error) throw new DbError("reserve_ai_call", error.message, error.code)
+      if (error) {
+        // 23503: the user row the reservation points at is gone. Only if the user really is gone it is "user gone"; otherwise the error stays.
+        if (error.code === "23503" && (await isUserGone(db, i.userId))) return { status: "user_gone" }
+        throw new DbError("reserve_ai_call", error.message, error.code)
+      }
       return parseReserve(data)
     },
     async finish(i) {

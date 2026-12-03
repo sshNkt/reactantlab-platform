@@ -1,7 +1,7 @@
 "use server"
 
 import { revalidatePath } from "next/cache"
-import { createClient } from "@/lib/supabase/server"
+import { getLiveSessionUserId } from "@/lib/account/gate"
 import { deleteNote } from "@/lib/memory/store"
 import { errorLine } from "@/lib/tickets/errors"
 import { isUuid } from "@/lib/uuid"
@@ -14,13 +14,10 @@ import { isUuid } from "@/lib/uuid"
  */
 export async function deleteMemoryNoteAction(id: unknown): Promise<{ ok: boolean }> {
   if (!isUuid(id)) return { ok: false }
-  const supabase = await createClient()
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-  if (!user) return { ok: false }
+  const userId = await getLiveSessionUserId()
+  if (!userId) return { ok: false }
   try {
-    await deleteNote(user.id, id)
+    await deleteNote(userId, id)
   } catch (error) {
     console.error(errorLine("delete memory note failed", error, "memory"))
     return { ok: false }

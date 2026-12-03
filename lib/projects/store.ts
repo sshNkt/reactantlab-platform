@@ -46,11 +46,11 @@ export function createSupabaseStartStore(db = createAdminClient()): StartStore {
     async getUser(userId) {
       const { data, error } = await db
         .from("users")
-        .select("github_login, access_status")
+        .select("github_login, access_status, github_id, deletion_started_at")
         .eq("id", userId)
         .maybeSingle()
       if (error) throw new DbError("users select", error.message, error.code)
-      return data
+      return data ? { ...data, github_id: Number(data.github_id) } : null
     },
     async getSprint() {
       const { data, error } = await db

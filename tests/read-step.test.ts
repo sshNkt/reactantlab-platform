@@ -36,7 +36,7 @@ function query(table: "tickets" | "ticket_runs") {
 }
 
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from: (t: "tickets" | "ticket_runs") => query(t) }) }))
-vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ auth: { getUser: async () => ({ data: { user: db.user } }) } }) }))
+vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ auth: { getUser: async () => ({ data: { user: db.user } }) }, from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { deletion_started_at: null }, error: null }) }) }) }) }) }))
 // The other actions of the file pull in GitHub and project setup; they are not under test.
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }))
 vi.mock("@/lib/github/server", () => ({ getInstallationClient: vi.fn(), getOrg: vi.fn() }))

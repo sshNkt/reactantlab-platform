@@ -1,6 +1,7 @@
 "use server"
 
-import { createClient } from "@/lib/supabase/server"
+import { logUnlessUserGone } from "@/lib/account/user-gone-server"
+import { getLiveSessionUserId } from "@/lib/account/gate"
 import { chatEnabled } from "@/lib/chat/enabled"
 import { defaultSendDeps, sendChatMessage } from "@/lib/chat/send"
 import { createSupabaseChatStore } from "@/lib/chat/store"
@@ -18,13 +19,10 @@ export type SendChatState =
  * Server Actions: https://nextjs.org/docs/app/getting-started/mutating-data
  */
 export async function sendKaiMessageAction(ticketRunId: string, text: string): Promise<SendChatState> {
-  const supabase = await createClient()
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-  if (!user) return { status: "error" }
+  const userId = await getLiveSessionUserId()
+  if (!userId) return { status: "error" }
   try {
-    const result = await sendChatMessage(defaultSendDeps(createSupabaseChatStore(), () => chatEnabled()), { userId: user.id, ticketRunId, text })
+    const result = await sendChatMessage(defaultSendDeps(createSupabaseChatStore(), () => chatEnabled()), { userId, ticketRunId, text })
     switch (result.status) {
       case "ok":
       case "limit":
@@ -40,7 +38,7 @@ export async function sendKaiMessageAction(ticketRunId: string, text: string): P
         return { status: "error" }
     }
   } catch (error) {
-    console.error(errorLine("chat action failed", error, "chat"))
+    if (!(await logUnlessUserGone(error, userId, "chat"))) console.error(errorLine("chat action failed", error, "chat"))
     return { status: "error" }
   }
 }
