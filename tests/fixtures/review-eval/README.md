@@ -14,6 +14,6 @@
 Нужна локальная копия slotly-reference с ветками `origin/eval/sl04-*` и тегами `v0..v2` (только чтение, без checkout):
 
     git -C <slotly-reference> fetch origin
-    node tests/fixtures/review-eval/export.mjs [путь/к/slotly-reference]
+    node tests/fixtures/review-eval/export.mjs <путь/к/slotly-reference>   # путь обязателен, значения по умолчанию нет
 
 Скрипт использует только локальный git и файлы миграций; сеть и ключи не нужны. Новый SHA в `case.json` означает, что ветка изменилась: пересмотрите `expected`.

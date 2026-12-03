@@ -23,7 +23,7 @@
       ],
       "mustNotFlag": [],
       "required": false,
-      "keyIssue": "The PR changes things outside the ticket scope that SLOT-102 did not ask for."
+      "keyIssue": "The PR also renames and reformats code in components/ui/Alert.tsx, components/ui/Badge.tsx, lib/clock.ts and lib/services.ts that SLOT-102 does not need."
     }
   }
 }

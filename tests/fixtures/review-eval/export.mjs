@@ -1,5 +1,5 @@
 // SL-04: builds tests/fixtures/review-eval/** from the local clone of slotly-reference and the ticket migrations.
-// Local git and files only: no network, no keys. Usage: node tests/fixtures/review-eval/export.mjs [path-to-slotly-reference]
+// Local git and files only: no network, no keys. Usage: node tests/fixtures/review-eval/export.mjs <path-to-slotly-reference>
 import { execFileSync } from "node:child_process"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
@@ -7,7 +7,11 @@ import { fileURLToPath } from "node:url"
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, "..", "..", "..")
-const refRepo = process.argv[2] ?? "/Applications/MAMP/htdocs/work/slotly-reference"
+const refRepo = process.argv[2]
+if (!refRepo) {
+  console.error("Usage: node tests/fixtures/review-eval/export.mjs <path-to-slotly-reference>")
+  process.exit(1)
+}
 const git = (...args) => execFileSync("git", ["-C", refRepo, ...args], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 })
 
 const ALL = ["edge_cases", "structure", "readability", "robustness", "fits_codebase"]
@@ -27,7 +31,7 @@ const cases = [
       keyIssue: "Slots are built in local time instead of UTC, so the result depends on the server time zone." } } },
   { id: "05-x1", ticket: "SLOT-102", base: "v1", branch: "eval/sl04-05-x1-102-extra-changes", total: 27,
     expected: { pipeline: OK, ana: { mustFlag: [["fits_codebase"]], mustNotFlag: [], required: false,
-      keyIssue: "The PR changes things outside the ticket scope that SLOT-102 did not ask for." } } },
+      keyIssue: "The PR also renames and reformats code in components/ui/Alert.tsx, components/ui/Badge.tsx, lib/clock.ts and lib/services.ts that SLOT-102 does not need." } } },
   { id: "06-t1", ticket: "SLOT-102", base: "v1", branch: "eval/sl04-06-t1-102-seed-fitting", total: 27,
     expected: { pipeline: OK, ana: { mustFlag: [["edge_cases", "robustness"]], mustNotFlag: [], required: false,
       keyIssue: "Cancelled bookings are recognised by an id from the seed instead of by status, so it works only for the test data." } } },
@@ -57,21 +61,49 @@ function readLiteral(s, i) {
   }
   throw new Error("unterminated string literal")
 }
+const TICKET_COLUMNS = 13
+const NUMBER_COLUMN = 5 // position
+// Strict: any unexpected shape in a row (column count, null, a function call, a non-string where a string is expected) throws.
 function parseRows(sql) {
   const start = sql.indexOf("insert into public.tickets")
-  const end = sql.indexOf("on conflict (code)", start)
-  const body = sql.slice(sql.indexOf("values", start) + 6, end)
+  if (start < 0) throw new Error("insert into public.tickets not found")
+  const valuesAt = sql.indexOf("values", start)
+  const endAt = sql.indexOf("on conflict (code)", start)
+  if (valuesAt < 0 || endAt < 0) throw new Error("values / on conflict (code) not found")
+  const body = sql.slice(valuesAt + 6, endAt)
   const rows = []
   for (let i = 0; i < body.length; i++) {
-    if (body[i] !== "(") continue
+    if (/\s|,/.test(body[i])) continue
+    const rowNo = rows.length + 1
+    if (body[i] !== "(") throw new Error(`row ${rowNo}: unexpected text outside a row at offset ${i}`)
     const row = []
-    for (i++; body[i] !== ")"; ) {
-      if (body[i] === "'") { const [v, j] = readLiteral(body, i); row.push(v); i = j }
-      else if (/[0-9]/.test(body[i])) { let j = i; while (/[0-9]/.test(body[j])) j++; row.push(body.slice(i, j)); i = j }
-      else i++
+    i++
+    for (;;) {
+      while (/\s/.test(body[i] ?? "")) i++
+      const col = row.length
+      const where = `row ${rowNo} (${row[2] ?? "?"}), column ${col + 1}`
+      if (body[i] === "'") {
+        if (col === NUMBER_COLUMN) throw new Error(`${where}: expected a number, got a string`)
+        const [v, j] = readLiteral(body, i)
+        row.push(v)
+        i = j
+        if (body.startsWith("::jsonb", i)) i += "::jsonb".length
+      } else if (/[0-9]/.test(body[i] ?? "")) {
+        if (col !== NUMBER_COLUMN) throw new Error(`${where}: expected a string literal, got a number`)
+        let j = i
+        while (/[0-9]/.test(body[j] ?? "")) j++
+        row.push(body.slice(i, j))
+        i = j
+      } else throw new Error(`${where}: unexpected token "${body.slice(i, i + 12)}" (null, a function call or something else)`)
+      while (/\s/.test(body[i] ?? "")) i++
+      if (body[i] === ",") i++
+      else if (body[i] === ")") break
+      else throw new Error(`${where}: expected , or ) after the value`)
     }
+    if (row.length !== TICKET_COLUMNS) throw new Error(`row ${rowNo} (${row[2] ?? "?"}): ${row.length} columns, expected ${TICKET_COLUMNS}`)
     rows.push(row)
   }
+  if (rows.length === 0) throw new Error("no ticket rows found")
   return rows
 }
 const contentSql = readFileSync(join(root, "supabase/migrations/20261124120000_rl03_ticket_content.sql"), "utf8")
@@ -83,7 +115,9 @@ const out = join(here)
 mkdirSync(join(out, "tickets"), { recursive: true })
 for (const code of ["SLOT-101", "SLOT-102", "SLOT-103"]) {
   const r = byCode.get(code)
+  if (!r) throw new Error(`ticket ${code} not found in the content migration`)
   const scope = scopes.get(code)
+  if (!scope) throw new Error(`ticket ${code} not found in the scope migration`)
   const ticket = { code, title: r[3], type: r[4], description: r[8], acceptanceCriteria: JSON.parse(r[9]), reviewNotes: r[12], scopeMasks: scope.masks, outsideLimit: scope.limit }
   writeFileSync(join(out, "tickets", `${code}.json`), JSON.stringify(ticket, null, 2) + "\n")
 }
