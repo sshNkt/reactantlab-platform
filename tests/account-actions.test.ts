@@ -50,14 +50,16 @@ describe("deleteAccountAction", () => {
     expect(st.redirected).toBe("/login?deleted=1")
     expect(deleteAccount).toHaveBeenCalledWith("u1", { confirmLogin: "octo" }, expect.anything())
   })
-  it.each([
-    ["mismatch", { status: "mismatch" }],
-    ["pending", { status: "error" }],
-    ["failed", { status: "error" }],
-  ])("%s is shown in the dialog", async (name, expected) => {
+  it("mismatch is shown in the dialog", async () => {
+    const { deleteAccountAction } = await import("@/app/app/settings/actions")
+    st.result = { status: "mismatch" }
+    expect(await deleteAccountAction({ status: "idle" }, form("octo"))).toEqual({ status: "mismatch" })
+  })
+  it.each(["pending", "failed"])("%s: the mark stands, so the user goes to /deleting", async (name) => {
     const { deleteAccountAction } = await import("@/app/app/settings/actions")
     st.result = { status: name }
-    expect(await deleteAccountAction({ status: "idle" }, form("octo"))).toEqual(expected)
+    await expect(deleteAccountAction({ status: "idle" }, form("octo"))).rejects.toThrow("NEXT_REDIRECT")
+    expect(st.redirected).toBe("/deleting")
   })
 })
 

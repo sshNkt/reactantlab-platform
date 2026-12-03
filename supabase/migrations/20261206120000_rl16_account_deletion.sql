@@ -67,8 +67,31 @@ begin
 end;
 $$;
 
--- Lease of the deletion: one worker at a time. True = this caller holds the lease now.
-create function public.users_claim_deletion(p_user_id uuid, p_lease_seconds integer) returns boolean
+-- Lease of the deletion: one worker at a time. Returns the value of deletion_claimed_at this caller set (its token), or null when
+-- another worker holds the lease.
+create function public.users_claim_deletion(p_user_id uuid, p_lease_seconds integer) returns timestamptz
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  v_at timestamptz;
+begin
+  update public.users
+  set deletion_claimed_at = now()
+  where id = p_user_id
+    and deletion_started_at is not null
+    and (deletion_claimed_at is null or deletion_claimed_at < now() - make_interval(secs => p_lease_seconds))
+  returning deletion_claimed_at into v_at;
+  return v_at;
+end;
+$$;
+
+-- Frees the lease after a failed or waiting attempt, but with a delay: the lease ends 60 seconds from now (not at once), so a double
+-- click on "Try again" does not start a second pass. Only the owner of the lease (the value returned by users_claim_deletion) may release
+-- it; a worker whose lease was taken over changes nothing. The value stays an old timestamp, so the user moves to the back of the cron
+-- queue (ordered by deletion_claimed_at). Returns true if the lease was released.
+create function public.users_release_deletion(p_user_id uuid, p_claimed_at timestamptz, p_lease_seconds integer) returns boolean
 language plpgsql
 security invoker
 set search_path = ''
@@ -77,26 +100,10 @@ declare
   v_id uuid;
 begin
   update public.users
-  set deletion_claimed_at = now()
-  where id = p_user_id
-    and deletion_started_at is not null
-    and (deletion_claimed_at is null or deletion_claimed_at < now() - make_interval(secs => p_lease_seconds))
+  set deletion_claimed_at = now() - make_interval(secs => greatest(p_lease_seconds - 60, 0))
+  where id = p_user_id and deletion_started_at is not null and deletion_claimed_at = p_claimed_at
   returning id into v_id;
   return v_id is not null;
-end;
-$$;
-
--- Frees the lease after a failed attempt (so "Try again" works at once); the value stays an old timestamp, so the user moves to the
--- back of the cron queue (ordered by deletion_claimed_at).
-create function public.users_release_deletion(p_user_id uuid, p_lease_seconds integer) returns void
-language plpgsql
-security invoker
-set search_path = ''
-as $$
-begin
-  update public.users
-  set deletion_claimed_at = now() - make_interval(secs => p_lease_seconds + 1)
-  where id = p_user_id and deletion_started_at is not null;
 end;
 $$;
 
@@ -139,9 +146,9 @@ $$;
 
 revoke all on function public.claim_github_event_v2(text, text, text, text, bigint, jsonb, integer) from public, anon, authenticated;
 revoke all on function public.users_claim_deletion(uuid, integer) from public, anon, authenticated;
-revoke all on function public.users_release_deletion(uuid, integer) from public, anon, authenticated;
+revoke all on function public.users_release_deletion(uuid, timestamptz, integer) from public, anon, authenticated;
 revoke all on function public.github_events_redact_orphans(integer) from public, anon, authenticated;
 grant execute on function public.claim_github_event_v2(text, text, text, text, bigint, jsonb, integer) to service_role;
 grant execute on function public.users_claim_deletion(uuid, integer) to service_role;
-grant execute on function public.users_release_deletion(uuid, integer) to service_role;
+grant execute on function public.users_release_deletion(uuid, timestamptz, integer) to service_role;
 grant execute on function public.github_events_redact_orphans(integer) to service_role;

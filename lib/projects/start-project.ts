@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto"
-import { revokeAndArchive } from "@/lib/account/repo-access"
+import { resolveTemplateIds, revokeAndArchive } from "@/lib/account/repo-access"
 import { logError } from "@/lib/tickets/errors"
 import {
   generateFromTemplate,
@@ -200,7 +200,8 @@ export async function startProject(userId: string, deps: StartDeps): Promise<Sta
         return
       }
       try {
-        await revokeAndArchive({ gh, org, templateRepos: [sprint.templateRepo] }, { repo: run.repo as string, repoId }, user.github_id)
+        const templateIds = await resolveTemplateIds(gh, org, [sprint.templateRepo])
+        await revokeAndArchive({ gh, org, templateRepos: [sprint.templateRepo], templateIds }, { repo: run.repo as string, repoId }, user.github_id)
         console.info("[projects] start project: user gone, repository archived")
       } catch (error) {
         logError("start project compensation failed", error, "projects")

@@ -7,7 +7,7 @@ const NAME = `${ORG}/slotly-octo-cat`
 
 function world(opts: { repos?: ReturnType<typeof repoOf>[]; runs?: ReturnType<typeof run>[]; user?: ReturnType<typeof userOf> | null } = {}) {
   const repos = opts.repos ?? [repoOf("slotly-octo-cat", 100, { invitations: [{ id: 7, userId: 42 }], collaborators: [{ id: 42, login: "octo-cat-renamed" }] })]
-  const gh = fakeGithub(repos)
+  const gh = fakeGithub([repoOf(TEMPLATE, 1), ...repos])
   const st = fakeDeletionStore({ user: opts.user, runs: opts.runs ?? [run(NAME, 100)] })
   return { gh, ...st, deps: (over = {}) => deleteDeps(st.store, gh.gh, over) }
 }
@@ -17,7 +17,7 @@ describe("deleteAccount", () => {
     const w = world({ repos: [repoOf("slotly-octo-cat", 100, { invitations: [{ id: 7, userId: 42 }, { id: 8, userId: 99 }], collaborators: [{ id: 42, login: "renamed" }, { id: 5, login: "other" }] })] })
     const signOut = vi.fn(async () => undefined)
     expect(await deleteAccount("u1", { confirmLogin: "  octo-CAT " }, w.deps({ signOut }))).toEqual({ status: "deleted" })
-    const repo = w.gh.repos[0]
+    const repo = w.gh.repos[1]
     expect(repo.archived).toBe(true)
     expect(repo.invitations).toEqual([{ id: 8, userId: 99 }])
     expect(repo.collaborators).toEqual([{ id: 5, login: "other" }])
@@ -58,8 +58,8 @@ describe("deleteAccount", () => {
     expect(await deleteAccount("u1", { confirmLogin: "octo-cat" }, w.deps())).toEqual({ status: "deleted" })
     const patches = w.gh.request.mock.calls.filter((c) => c[0] === "PATCH /repos/{owner}/{repo}").map((c) => (c[1] as { archived: boolean }).archived)
     expect(patches.slice(0, 2)).toEqual([false, true])
-    expect(w.gh.repos[0].archived).toBe(true)
-    expect(w.gh.repos[0].collaborators).toEqual([])
+    expect(w.gh.repos[1].archived).toBe(true)
+    expect(w.gh.repos[1].collaborators).toEqual([])
   })
 
   it("an archived repository without access is left alone", async () => {
@@ -78,6 +78,7 @@ describe("deleteAccount", () => {
     expect(repos[0].archived).toBe(false)
     expect(repos[0].collaborators).toEqual([])
     failArchive = false
+    st.state.expireLease()
     expect(await deleteAccount("u1", {}, deps())).toEqual({ status: "deleted" })
     expect(repos[0].archived).toBe(true)
   })
@@ -116,7 +117,7 @@ describe("deleteAccount", () => {
     const pause = { isPaused: async () => true, remainingSeconds: async () => 10, remember: vi.fn(async () => undefined) }
     expect(await deleteAccount("u1", { confirmLogin: "octo-cat" }, w.deps({ pause }))).toEqual({ status: "failed" })
     expect(w.gh.request).not.toHaveBeenCalled()
-    expect(w.state.leaseHeld).toBe(false)
+    expect(w.state.releases).toEqual(["token-1"]) // the lease is released with its own token (the delay is in the database)
   })
 
   it("a user without repositories never creates a GitHub client or reads the pause", async () => {
@@ -132,7 +133,7 @@ describe("deleteAccount", () => {
   it("a run with repo_id null: found by name and checked by template; 404 is skipped", async () => {
     const found = world({ runs: [run(NAME, null)] })
     expect(await deleteAccount("u1", { confirmLogin: "octo-cat" }, found.deps())).toEqual({ status: "deleted" })
-    expect(found.gh.repos[0].archived).toBe(true)
+    expect(found.gh.repos[1].archived).toBe(true)
     const missing = world({ repos: [], runs: [run(NAME, null)] })
     expect(await deleteAccount("u1", { confirmLogin: "octo-cat" }, missing.deps())).toEqual({ status: "deleted" })
   })
@@ -142,15 +143,18 @@ describe("deleteAccount", () => {
     expect(await deleteAccount("u1", { confirmLogin: "octo-cat" }, w.deps())).toEqual({ status: "pending" })
     expect(w.state.authDeleted).toBe(false)
     expect(w.state.user?.deletion_started_at).not.toBeNull()
-    // once the start is old (or finished) the repeat completes
+    expect(w.gh.request).not.toHaveBeenCalled() // GitHub is not touched while a start may still run
+    // an immediate "Try again" is refused by the lease (it ends about 60 s after the release): still no GitHub
+    expect(await deleteAccount("u1", {}, w.deps())).toEqual({ status: "pending" })
+    expect(w.gh.request).not.toHaveBeenCalled()
+    // once the start is old (or finished) and the lease is over, the repeat completes
+    w.state.expireLease()
     w.state.runs = [run(NAME, null, OLD)]
     expect(await deleteAccount("u1", {}, w.deps())).toEqual({ status: "deleted" })
   })
 
   it.each([
     ["the id differs", repoOf("slotly-octo-cat", 999), "id_mismatch"],
-    ["it is not from our template", repoOf("slotly-octo-cat", 100, { template: "someone/else" }), "not_from_template"],
-    ["it has no template at all", repoOf("slotly-octo-cat", 100, { template: null }), "not_from_template"],
   ])("%s: the deletion stops once for the owner, nothing is touched, the cron does not retry", async (_n, repo, reason) => {
     const w = world({ repos: [repo] })
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
@@ -165,17 +169,84 @@ describe("deleteAccount", () => {
   })
 
   it("a foreign owner and the template itself are skipped, not stopped", async () => {
-    const w = world({ repos: [repoOf(TEMPLATE, 1)], runs: [run(`${ORG}/${TEMPLATE}`, null), run("other-org/slotly-x", null)] })
+    const w = world({ repos: [], runs: [run(`${ORG}/${TEMPLATE}`, null), run("other-org/slotly-x", null)] })
     expect(await deleteAccount("u1", { confirmLogin: "octo-cat" }, w.deps())).toEqual({ status: "deleted" })
     expect(w.gh.repos[0].archived).toBe(false)
-    expect(w.gh.request).not.toHaveBeenCalled()
+    expect(w.gh.request.mock.calls.some((c) => c[0] === "PATCH /repos/{owner}/{repo}")).toBe(false)
+  })
+
+  it("the template is recognised by its GitHub id, not by name or by template_repository", async () => {
+    // a copy of the template's id under another name (a renamed template): never touched
+    const w = world({ repos: [repoOf("renamed-template", 1)], runs: [run(`${ORG}/renamed-template`, null)] })
+    expect(await deleteAccount("u1", { confirmLogin: "octo-cat" }, w.deps())).toEqual({ status: "deleted" })
+    expect(w.gh.repos[1].archived).toBe(false)
+  })
+
+  it("template_repository is not relied on: a repository without that link is archived (known repo id)", async () => {
+    const repo = repoOf("slotly-octo-cat", 100, { template: null, collaborators: [{ id: 42, login: "o" }] })
+    const w = world({ repos: [repo] })
+    expect(await deleteAccount("u1", { confirmLogin: "octo-cat" }, w.deps())).toEqual({ status: "deleted" })
+    expect(repo.archived).toBe(true)
+    expect(repo.collaborators).toEqual([])
+  })
+
+  it("S1: a failure after our unarchive puts the archive back before giving up", async () => {
+    const repos = [repoOf("slotly-octo-cat", 100, { archived: true, collaborators: [{ id: 42, login: "octo" }] })]
+    const gh = fakeGithub(repos, { failOn: (route) => (route.startsWith("DELETE /repos/{owner}/{repo}/collaborators") ? Object.assign(new Error("x"), { status: 500 }) : null) })
+    const st = fakeDeletionStore({ runs: [run(NAME, 100)] })
+    expect(await deleteAccount("u1", { confirmLogin: "octo-cat" }, deleteDeps(st.store, gh.gh))).toEqual({ status: "failed" })
+    expect(repos[0].archived).toBe(true)
+  })
+
+  it("S1: the tail after deleteUser has no budget guards and brings an unarchive to the end", async () => {
+    const repos = [repoOf("slotly-octo-cat", 100)]
+    const st = fakeDeletionStore({ runs: [run(NAME, 100)] })
+    const gh = fakeGithub(repos)
+    // an invitation raced in after the main pass, on an archived repository: the tail must unarchive although the budget is gone
+    const original = st.store.deleteAuthUser
+    st.store.deleteAuthUser = async (id) => {
+      repos[0].invitations.push({ id: 55, userId: 42 })
+      return original(id)
+    }
+    const deps = deleteDeps(st.store, gh.gh, { canUnarchive: () => false, hasTime: () => true })
+    let calls = 0
+    deps.hasTime = () => ++calls <= 1 // the budget is gone after the first repository check
+    expect(await deleteAccount("u1", { confirmLogin: "octo-cat" }, deps)).toEqual({ status: "deleted" })
+    expect(repos[0].invitations).toEqual([])
+    expect(repos[0].archived).toBe(true)
+  })
+
+  it("S1/N3: a rate limit in the tail is remembered", async () => {
+    const repos = [repoOf("slotly-octo-cat", 100)]
+    const st = fakeDeletionStore({ runs: [run(NAME, 100)] })
+    let tail = false
+    const gh = fakeGithub(repos, { failOn: (route) => (tail && route === "GET /repos/{owner}/{repo}" ? Object.assign(new Error("x"), { status: 429, response: { headers: { "retry-after": "30" } } }) : null) })
+    const original = st.store.deleteAuthUser
+    st.store.deleteAuthUser = async (id) => {
+      tail = true
+      return original(id)
+    }
+    const pause = { isPaused: async () => false, remainingSeconds: async () => null, remember: vi.fn(async () => undefined) }
+    expect(await deleteAccount("u1", { confirmLogin: "octo-cat" }, deleteDeps(st.store, gh.gh, { pause }))).toEqual({ status: "deleted" })
+    expect(pause.remember).toHaveBeenCalled()
+  })
+
+  it("S3: after a failure the repeat right away does not go to GitHub (the lease ends later); after it, it does", async () => {
+    const w = world()
+    w.state.failOnce.add("deleteAuthUser")
+    expect(await deleteAccount("u1", { confirmLogin: "octo-cat" }, w.deps())).toEqual({ status: "failed" })
+    const before = w.gh.request.mock.calls.length
+    expect(await deleteAccount("u1", {}, w.deps())).toEqual({ status: "pending" })
+    expect(w.gh.request.mock.calls.length).toBe(before)
+    w.state.expireLease()
+    expect(await deleteAccount("u1", {}, w.deps())).toEqual({ status: "deleted" })
   })
 
   it("two runs of one repository are handled once", async () => {
     const w = world({ runs: [run(NAME, 100), run(NAME.toUpperCase().replace(ORG.toUpperCase(), ORG), 100)] })
     await deleteAccount("u1", { confirmLogin: "octo-cat" }, w.deps())
     const reads = w.gh.request.mock.calls.filter((c) => c[0] === "GET /repos/{owner}/{repo}")
-    expect(reads.length).toBe(2) // step 3 and the tail pass, one repository each
+    expect(reads.length).toBe(3) // the template id, then step 3 and the tail pass, one read each for the repository
   })
 
   it("after the auth user is deleted the result stays deleted when the tail fails", async () => {
@@ -183,7 +254,8 @@ describe("deleteAccount", () => {
     w.state.failOnce.add("redactEvents") // first redact (step 4) would fail -> failed before step 5
     expect(await deleteAccount("u1", { confirmLogin: "octo-cat" }, w.deps())).toEqual({ status: "failed" })
     expect(w.state.authDeleted).toBe(false)
-    expect(w.state.leaseHeld).toBe(false)
+    expect(w.state.releases).toHaveLength(1)
+    w.state.expireLease()
     // repeat: step 4 passes; make the tail redact fail
     const original = w.store.redactEvents
     let calls = 0
@@ -200,6 +272,7 @@ describe("deleteAccount", () => {
     const w = world()
     w.state.failOnce.add("deleteAuthUser")
     expect(await deleteAccount("u1", { confirmLogin: "octo-cat" }, w.deps())).toEqual({ status: "failed" })
+    w.state.expireLease()
     expect(await deleteAccount("u1", {}, w.deps())).toEqual({ status: "deleted" })
   })
 
@@ -235,8 +308,8 @@ describe("deleteAccount", () => {
 
   it("the cron budget guard: no unarchive when the time is nearly out", async () => {
     const w = world({ repos: [repoOf("slotly-octo-cat", 100, { archived: true, collaborators: [{ id: 42, login: "o" }] })] })
-    expect(await deleteAccount("u1", { confirmLogin: "octo-cat" }, w.deps({ canUnarchive: () => false }))).toEqual({ status: "failed" })
-    expect(w.gh.repos[0].archived).toBe(true)
+    expect(await deleteAccount("u1", { confirmLogin: "octo-cat" }, w.deps({ canUnarchive: () => false }))).toEqual({ status: "pending" }) // out of time is a wait, not a failure
+    expect(w.gh.repos[1].archived).toBe(true)
   })
 
   it("never logs login, email or repository name", async () => {

@@ -92,6 +92,11 @@ export function fakeDeletionStore(init: { user?: DeletionUser | null; runs?: Del
     authNotFound: false,
     rowDeleted: false,
     needsOwnerLogged: 0,
+    releases: [] as string[],
+    /** Simulates the 60 s after a release. */
+    expireLease() {
+      state.leaseHeld = false
+    },
     failOnce: new Set<string>(),
   }
   const maybeFail = (name: string) => {
@@ -103,12 +108,13 @@ export function fakeDeletionStore(init: { user?: DeletionUser | null; runs?: Del
       if (state.user && state.user.deletion_started_at === null) state.user = { ...state.user, deletion_started_at: "2026-12-03T10:00:00Z" }
     },
     claim: async () => {
-      if (state.leaseHeld) return false
+      if (state.leaseHeld) return null
       state.leaseHeld = true
-      return true
+      return "token-1"
     },
-    release: async () => {
-      state.leaseHeld = false
+    // The real release ends the lease about 60 s later, not at once: the lease stays held here until a test calls `expireLease()`.
+    release: async (_id, token) => {
+      state.releases.push(token)
     },
     markNeedsOwner: async () => {
       if (state.user?.deletion_needs_owner_at) return false

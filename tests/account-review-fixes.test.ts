@@ -185,7 +185,7 @@ describe("deletion polish", () => {
       now: () => clock.t,
       deleteDeps: (canUnarchive, hasTime) => deleteDeps(st.store, gh.gh, { canUnarchive, hasTime }),
     })
-    expect(counts.failed).toBe(1)
+    expect(counts).toMatchObject({ pending: 1, failed: 0 }) // out of time is a wait (N1)
     expect(repos[0].archived).toBe(true)
     expect(repos[1].archived).toBe(false)
     vi.restoreAllMocks()

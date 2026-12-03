@@ -1,7 +1,7 @@
 import type { InstallationClient } from "@/lib/github/client"
 import type { RatePause } from "@/lib/github/rate-pause"
 import { codeText, toRateLimit } from "@/lib/tickets/errors"
-import { BudgetExhaustedError, revokeAndArchive, type RepoOutcome, type RepoTarget } from "./repo-access"
+import { BudgetExhaustedError, resolveTemplateIds, revokeAndArchive, type RepoOutcome, type RepoTarget } from "./repo-access"
 
 /** Lease of the deletion (seconds): longer than one action / cron pass, short enough for "Try again". */
 export const DELETION_LEASE_SECONDS = 180
@@ -22,9 +22,10 @@ export type DeletionStore = {
   getUser(userId: string): Promise<DeletionUser | null>
   /** Sets `deletion_started_at` if it is not set. */
   markStarted(userId: string): Promise<void>
-  /** Atomic lease; false = another worker holds it. */
-  claim(userId: string, leaseSeconds: number): Promise<boolean>
-  release(userId: string, leaseSeconds: number): Promise<void>
+  /** Atomic lease; returns the token (the stored `deletion_claimed_at`) of this caller, null = another worker holds it. */
+  claim(userId: string, leaseSeconds: number): Promise<string | null>
+  /** Frees the lease with a delay (it ends about 60 s later, not at once), only for the owner of `token`. */
+  release(userId: string, token: string, leaseSeconds: number): Promise<void>
   /** Sets `deletion_needs_owner_at` if it is not set; true when this call set it. */
   markNeedsOwner(userId: string): Promise<boolean>
   listRuns(userId: string): Promise<DeletionRun[]>
@@ -75,13 +76,18 @@ function targetsOf(runs: DeletionRun[]): RepoTarget[] {
 }
 
 type Pass = { ids: number[]; mismatch: string | null }
+type Templates = { names: string[]; ids: number[] }
 
-/** Step 3 over all repositories. A mismatch stops the pass (the owner decides); any other error is thrown. */
-async function passOverRepos(deps: DeleteDeps, targets: RepoTarget[], githubId: number, templates: string[], gh: InstallationClient): Promise<Pass> {
+/** Step 3 over all repositories. A mismatch stops the pass (the owner decides); any other error is thrown. `finish`: no budget checks (the tail). */
+async function passOverRepos(deps: DeleteDeps, targets: RepoTarget[], githubId: number, templates: Templates, gh: InstallationClient, finish = false): Promise<Pass> {
   const ids: number[] = []
   for (const target of targets) {
-    if (deps.hasTime && !deps.hasTime()) throw new BudgetExhaustedError()
-    const outcome: RepoOutcome = await revokeAndArchive({ gh, org: deps.org, templateRepos: templates, canUnarchive: deps.canUnarchive }, target, githubId)
+    if (!finish && deps.hasTime && !deps.hasTime()) throw new BudgetExhaustedError()
+    const outcome: RepoOutcome = await revokeAndArchive(
+      { gh, org: deps.org, templateRepos: templates.names, templateIds: templates.ids, canUnarchive: finish ? undefined : deps.canUnarchive },
+      target,
+      githubId,
+    )
     if (outcome.status === "done") ids.push(outcome.id)
     else if (outcome.status === "mismatch") return { ids: [...ids, outcome.id], mismatch: outcome.code }
     else log(`repo skipped reason=${outcome.code}`)
@@ -113,49 +119,51 @@ export async function deleteAccount(userId: string, input: { confirmLogin?: stri
   if (user.deletion_needs_owner_at !== null) return { status: "pending" }
 
   await store.markStarted(userId)
-  if (!(await store.claim(userId, DELETION_LEASE_SECONDS))) {
+  const token = await store.claim(userId, DELETION_LEASE_SECONDS)
+  if (token === null) {
     log("deletion busy")
     return { status: "pending" }
   }
+  /** After a failure or a wait the lease ends about 60 s later (a double click does not start a second pass). */
+  const release = () => store.release(userId, token, DELETION_LEASE_SECONDS).catch(() => undefined)
 
   let step = "runs"
-  let hasPendingStart = false
   try {
     const runs = await store.listRuns(userId)
     const targets = targetsOf(runs)
-    hasPendingStart = runs.some((r) => r.repo_id === null && now.getTime() - Date.parse(r.created_at) < YOUNG_RUN_MS)
+    // A start of this user may still create or invite: nothing is done (not even on GitHub) until it has finished or is old enough to be
+    // dead; the start compensates itself when it sees the mark.
+    if (runs.some((r) => r.repo_id === null && now.getTime() - Date.parse(r.created_at) < YOUNG_RUN_MS)) {
+      log("deletion waits: start running")
+      await release()
+      return { status: "pending" }
+    }
     const knownIds = runs.map((r) => r.repo_id).filter((v): v is number => v !== null)
     let gh: InstallationClient | null = null
-    let templates: string[] = []
+    let templates: Templates = { names: [], ids: [] }
 
     if (targets.length > 0) {
       step = "github"
       if (await deps.pause?.isPaused()) {
         log("deletion waits: github paused")
-        await store.release(userId, DELETION_LEASE_SECONDS)
+        await release()
         return { status: "failed" }
       }
       gh = await deps.getGh()
-      templates = await store.templateRepos()
+      const names = await store.templateRepos()
+      templates = { names, ids: await resolveTemplateIds(gh, deps.org, names) }
       const pass = await passOverRepos(deps, targets, user.github_id, templates, gh)
       knownIds.push(...pass.ids)
       if (pass.mismatch !== null) {
         // The deletion stops here and does not repeat by itself: one line for the owner.
         if (await store.markNeedsOwner(userId)) console.warn(`[account] deletion needs owner reason=${pass.mismatch}`)
-        await store.release(userId, DELETION_LEASE_SECONDS)
+        await release()
         return { status: "pending" }
       }
     }
 
     step = "events"
     await store.redactEvents(knownIds)
-
-    if (hasPendingStart) {
-      // A start of this user may still create or invite: the auth user stays until it has finished (or is old enough to be dead).
-      log("deletion waits: start running")
-      await store.release(userId, DELETION_LEASE_SECONDS)
-      return { status: "pending" }
-    }
 
     step = "auth"
     const removed = await store.deleteAuthUser(userId)
@@ -164,24 +172,33 @@ export async function deleteAccount(userId: string, input: { confirmLogin?: stri
     await finishTail(deps, targets, user.github_id, gh, templates, knownIds)
     return { status: "deleted" }
   } catch (error) {
+    if (error instanceof BudgetExhaustedError) {
+      // The cron ran out of time: not a failure, the next sweep goes on.
+      log(`deletion waits: budget at=${step}`)
+      await release()
+      return { status: "pending" }
+    }
     const limit = toRateLimit(error)
     if (limit) await deps.pause?.remember(limit)
     console.error(`[account] deletion failed at=${step} ${codeText(error)}`)
-    await store.release(userId, DELETION_LEASE_SECONDS).catch(() => undefined)
+    await release()
     return { status: "failed" }
   }
 }
 
 /** Steps 6-7 after the auth user is gone: never throws (the cron cannot find the user any more). */
-async function finishTail(deps: DeleteDeps, targets: RepoTarget[], githubId: number, ghIn: InstallationClient | null, templates: string[], knownIds: number[]) {
+async function finishTail(deps: DeleteDeps, targets: RepoTarget[], githubId: number, ghIn: InstallationClient | null, templates: Templates, knownIds: number[]) {
   const ids = [...knownIds]
   try {
     if (targets.length > 0) {
       const gh = ghIn ?? (await deps.getGh())
-      const pass = await passOverRepos(deps, targets, githubId, templates, gh)
+      // Without the budget guards: once the auth user is gone nobody can come back for this, so it is brought to the end.
+      const pass = await passOverRepos(deps, targets, githubId, templates, gh, true)
       ids.push(...pass.ids)
     }
   } catch (error) {
+    const limit = toRateLimit(error)
+    if (limit) await deps.pause?.remember(limit).catch(() => undefined)
     console.error(`[account] tail failed at=repos ${codeText(error)}`)
   }
   try {

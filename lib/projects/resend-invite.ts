@@ -1,4 +1,4 @@
-import { revokeAndArchive } from "@/lib/account/repo-access"
+import { resolveTemplateIds, revokeAndArchive } from "@/lib/account/repo-access"
 import { logError } from "@/lib/tickets/errors"
 import { inviteCollaborator, type InstallationClient } from "@/lib/github/server"
 import { isUserLive, inviteStatusFromResponse, splitRepo, toRunView, type RunView, type StartStore } from "./start-project"
@@ -16,7 +16,8 @@ async function compensate(deps: ResendDeps, user: { github_id?: number }, repo: 
   const sprint = await deps.store.getSprint()
   if (!sprint || !deps.org || typeof user.github_id !== "number") return
   try {
-    await revokeAndArchive({ gh, org: deps.org, templateRepos: [sprint.templateRepo] }, { repo, repoId }, user.github_id)
+    const templateIds = await resolveTemplateIds(gh, deps.org, [sprint.templateRepo])
+    await revokeAndArchive({ gh, org: deps.org, templateRepos: [sprint.templateRepo], templateIds }, { repo, repoId }, user.github_id)
   } catch (error) {
     logError("resend invite compensation failed", error, "projects")
   }

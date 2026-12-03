@@ -21,14 +21,16 @@ export async function deleteAccountAction(_prev: DeleteAccountState, formData: F
     data: { user },
   } = await supabase.auth.getUser()
   if (!user) redirect("/login")
-  let status: "deleted" | "mismatch" | "error"
+  let status: "deleted" | "mismatch" | "pending" | "failed" | "error"
   try {
     const result = await deleteAccount(user.id, { confirmLogin: typed }, createDeleteDeps({ withSession: true }))
-    status = result.status === "deleted" ? "deleted" : result.status === "mismatch" ? "mismatch" : "error"
+    status = result.status
   } catch (error) {
     console.error(errorLine("delete account setup failed", error, "app"))
     status = "error"
   }
   if (status === "deleted") redirect("/login?deleted=1")
-  return { status }
+  // The mark stands from here on (set after the login matched): the only screen is the unfinished-deletion one.
+  if (status === "pending" || status === "failed") redirect("/deleting")
+  return { status: status === "mismatch" ? "mismatch" : "error" }
 }

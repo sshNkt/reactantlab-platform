@@ -32,10 +32,10 @@ export function createSupabaseDeletionStore(db = createAdminClient()): DeletionS
     async claim(userId, leaseSeconds) {
       const { data, error } = await db.rpc("users_claim_deletion", { p_user_id: userId, p_lease_seconds: leaseSeconds })
       if (error) throw new DbError("users_claim_deletion", error.message, error.code)
-      return data === true
+      return typeof data === "string" ? data : null
     },
-    async release(userId, leaseSeconds) {
-      const { error } = await db.rpc("users_release_deletion", { p_user_id: userId, p_lease_seconds: leaseSeconds })
+    async release(userId, token, leaseSeconds) {
+      const { error } = await db.rpc("users_release_deletion", { p_user_id: userId, p_claimed_at: token, p_lease_seconds: leaseSeconds })
       if (error) throw new DbError("users_release_deletion", error.message, error.code)
     },
     async markNeedsOwner(userId) {

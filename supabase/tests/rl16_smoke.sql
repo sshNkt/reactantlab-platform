@@ -11,13 +11,14 @@ declare
   v_out jsonb;
   v_ok boolean;
   v_n integer;
+  v_token timestamptz;
   f text;
 begin
   -- 1. nobody but service_role may run the new functions
   foreach f in array array[
     'public.claim_github_event_v2(text, text, text, text, bigint, jsonb, integer)',
     'public.users_claim_deletion(uuid, integer)',
-    'public.users_release_deletion(uuid, integer)',
+    'public.users_release_deletion(uuid, timestamptz, integer)',
     'public.github_events_redact_orphans(integer)'
   ] loop
     if has_function_privilege('anon', f, 'execute') or has_function_privilege('authenticated', f, 'execute') then raise exception 'smoke 1: % is open to a client role', f; end if;
@@ -34,12 +35,19 @@ begin
   -- 3. lease of the deletion: needs the mark, one holder, released lease is free again
   insert into auth.users (id) values (c_live), (c_gone);
   insert into public.users (id, github_id, github_login) values (c_live, 9000000161, 'rl16-live'), (c_gone, 9000000162, 'rl16-gone');
-  if public.users_claim_deletion(c_gone, 180) then raise exception 'smoke 3: claimed without the mark'; end if;
+  if public.users_claim_deletion(c_gone, 180) is not null then raise exception 'smoke 3: claimed without the mark'; end if;
   update public.users set deletion_started_at = now() where id = c_gone;
-  if not public.users_claim_deletion(c_gone, 180) then raise exception 'smoke 3: first claim refused'; end if;
-  if public.users_claim_deletion(c_gone, 180) then raise exception 'smoke 3: second claim granted'; end if;
-  perform public.users_release_deletion(c_gone, 180);
-  if not public.users_claim_deletion(c_gone, 180) then raise exception 'smoke 3: claim after release refused'; end if;
+  v_token := public.users_claim_deletion(c_gone, 180);
+  if v_token is null then raise exception 'smoke 3: first claim refused'; end if;
+  if public.users_claim_deletion(c_gone, 180) is not null then raise exception 'smoke 3: second claim granted'; end if;
+  -- a release with a foreign token changes nothing
+  if public.users_release_deletion(c_gone, v_token - interval '1 second', 180) then raise exception 'smoke 3: foreign token released'; end if;
+  if public.users_claim_deletion(c_gone, 180) is not null then raise exception 'smoke 3: claim after a foreign release'; end if;
+  -- the owner releases, but only 60 s later the lease is over: an immediate claim still fails
+  if not public.users_release_deletion(c_gone, v_token, 180) then raise exception 'smoke 3: own release refused'; end if;
+  if public.users_claim_deletion(c_gone, 180) is not null then raise exception 'smoke 3: claim right after release granted'; end if;
+  update public.users set deletion_claimed_at = now() - interval '181 seconds' where id = c_gone;
+  if public.users_claim_deletion(c_gone, 180) is null then raise exception 'smoke 3: claim after the lease refused'; end if;
 
   -- 4. redact_orphans: a live repository keeps its payload, a marked user's, an unknown one and a repo_id-less one are blanked
   select id into v_sprint from public.sprints order by position limit 1;

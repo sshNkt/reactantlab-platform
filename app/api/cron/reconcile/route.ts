@@ -2,6 +2,7 @@
 import { after } from "next/server"
 import { runDeletionSweep } from "@/lib/account/server"
 import { handleCron } from "@/lib/tickets/cron"
+import { hasTimeForReviewDrain } from "@/lib/tickets/cron-budget"
 import { reconcileAll } from "@/lib/tickets/reconcile-all"
 import { getInstallationClient } from "@/lib/github/server"
 import { serverRatePause } from "@/lib/github/rate-pause-store"
@@ -13,13 +14,15 @@ import { createKaiDeps } from "@/lib/tickets/kai-deps"
 import { createSupabaseTicketStore } from "@/lib/tickets/supabase-store"
 
 // The answer is 202 at once; the sweep runs in `after`, inside this limit too: https://nextjs.org/docs/app/api-reference/functions/after#duration
-// The deletion sweep of RL-16 (DELETION_SWEEP_BUDGET_MS = 30 s, up to 5 users) comes first, then the sweep budget (SWEEP_BUDGET_MS = 45 s), then one
-// pending review (RL-09: a Sonnet call of up to 62 s plus GitHub calls); 30 + 45 + 62 s plus GitHub calls stays below this limit:
+// The deletion sweep of RL-16 (DELETION_SWEEP_BUDGET_MS = 30 s, up to 5 users) comes first, then the sweep budget (SWEEP_BUDGET_MS = 45 s), then the review
+// drain (RL-09: a Sonnet call of up to 62 s plus GitHub calls per review). 30 + 45 + 62 s would not fit with the GitHub calls, so the drain starts only
+// if at least REVIEW_DRAIN_MIN_LEFT_MS (75 s) of this limit is left, measured from the start of the request; otherwise the reviews wait for the next sweep:
 // https://nextjs.org/docs/app/api-reference/file-conventions/route-segment-config/maxDuration
 export const maxDuration = 150
 
 export async function POST(request: Request): Promise<Response> {
   const pause = serverRatePause()
+  const startedAt = Date.now()
   return handleCron(request, {
     isPaused: () => pause.isPaused(),
     // RL-16: while paused, deletions that need no GitHub and the blanking of orphan payloads still run.
@@ -42,7 +45,8 @@ export async function POST(request: Request): Promise<Response> {
         reviews: createReviewRecorder(),
         pause,
       })
-      await drainPendingReviews(createReviewWorkerDeps(async () => client, pause))
+      if (hasTimeForReviewDrain(startedAt, Date.now(), maxDuration)) await drainPendingReviews(createReviewWorkerDeps(async () => client, pause))
+      else console.info("[cron] review drain skipped: not enough time left, the next sweep takes the reviews")
       return counts
     },
   })

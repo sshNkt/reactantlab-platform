@@ -13,13 +13,15 @@ export type RepoOutcome =
   /** Not ours to touch (other owner, the template itself) or not there (404). */
   | { status: "skipped"; code: "not_found" | "foreign_owner" | "is_template" | "bad_name" }
   /** The repository exists but is not what the run says. The deletion stops for the owner to look at. */
-  | { status: "mismatch"; code: "id_mismatch" | "not_from_template"; id: number }
+  | { status: "mismatch"; code: "id_mismatch"; id: number }
 
 export type RepoAccessDeps = {
   gh: Gh
   org: string
   /** `projects.template_repo` values (names without the owner). */
   templateRepos: readonly string[]
+  /** GitHub ids of those template repositories (`resolveTemplateIds`, once per deletion). A repository with such an id is never touched. */
+  templateIds: readonly number[]
   /** Called before an unarchive (the cron stops starting one when the time budget is nearly gone). */
   canUnarchive?: () => boolean
 }
@@ -30,6 +32,19 @@ export class BudgetExhaustedError extends Error {
     super("budget exhausted")
     this.name = "BudgetExhaustedError"
   }
+}
+
+/**
+ * GitHub ids of the template repositories (read once per deletion; a template that is not found is skipped).
+ * https://docs.github.com/en/rest/repos/repos#get-a-repository
+ */
+export async function resolveTemplateIds(gh: Gh, org: string, names: readonly string[]): Promise<number[]> {
+  const ids: number[] = []
+  for (const name of names) {
+    const repo = await getRepo(gh, org, name)
+    if (repo) ids.push(Number(repo.id))
+  }
+  return ids
 }
 
 const statusOf = (e: unknown): number | undefined => {
@@ -84,7 +99,8 @@ async function setArchived(gh: Gh, owner: string, repo: string, archived: boolea
 /**
  * RL-16 step 3 (also the compensation of a start that finished after the user was deleted): verifies that the repository is the user's
  * learning repository, takes the user's invitation and collaborator access away, archives it. Every part is idempotent.
- *  - checks: owner is GITHUB_ORG, the name is not a template, made from one of our templates, and (id known) the id equals the stored one;
+ *  - checks: owner is GITHUB_ORG, the name and the GitHub id are not those of a template, and (id known) the id equals the stored one
+ *    (`template_repository` is not relied on: a repository that was made from a template can lose that link);
  *  - not archived: invitations -> collaborators -> archive;
  *  - archived: if the user still has access (read works on archived repositories): unarchive -> remove -> archive; else nothing is changed.
  * A failure between unarchive and archive throws; a repeat sees an unarchived repository and takes the normal path.
@@ -105,11 +121,12 @@ export async function revokeAndArchive(deps: RepoAccessDeps, target: RepoTarget,
   if (String(repo.owner?.login ?? "").toLowerCase() !== org.toLowerCase()) return { status: "skipped", code: "foreign_owner" }
   if (templates.includes(String(repo.name).toLowerCase())) return { status: "skipped", code: "is_template" }
   const id = Number(repo.id)
-  const from = repo.template_repository?.full_name?.toLowerCase()
-  if (!from || !templates.some((t) => from === `${org}/${t}`.toLowerCase())) return { status: "mismatch", code: "not_from_template", id }
+  if (deps.templateIds.includes(id)) return { status: "skipped", code: "is_template" }
   if (target.repoId !== null && id !== target.repoId) return { status: "mismatch", code: "id_mismatch", id }
 
   const MAX_PASSES = 3
+  /** True while the repository is unarchived by this call: any error before the archive puts it back. */
+  let unarchivedByUs = false
   for (let pass = 0; pass < MAX_PASSES; pass++) {
     try {
       if (repo.archived) {
@@ -117,6 +134,7 @@ export async function revokeAndArchive(deps: RepoAccessDeps, target: RepoTarget,
         if (access.invitationIds.length === 0 && access.logins.length === 0) return { status: "done", id }
         if (deps.canUnarchive && !deps.canUnarchive()) throw new BudgetExhaustedError()
         await setArchived(gh, owner, name, false)
+        unarchivedByUs = true
       }
       const access = await findAccess(gh, owner, name, githubId)
       for (const invitationId of access.invitationIds) {
@@ -126,8 +144,14 @@ export async function revokeAndArchive(deps: RepoAccessDeps, target: RepoTarget,
         await deleteCollaborator(gh, owner, name, login)
       }
       await setArchived(gh, owner, name, true)
+      unarchivedByUs = false
       return { status: "done", id }
     } catch (e) {
+      if (unarchivedByUs) {
+        // We opened it: close it again before anything else (best effort; a failure here is left for the repeat, which sees it unarchived).
+        unarchivedByUs = false
+        await setArchived(gh, owner, name, true).catch(() => undefined)
+      }
       if (!isArchivedForbidden(e) || pass === MAX_PASSES - 1) throw e
       const again = await read()
       if (!again) return { status: "skipped", code: "not_found" }
