@@ -163,6 +163,10 @@ export class FakeSupabase {
   constructor(tables: Tables, private readonly rpcs: Record<string, RpcHandler> = {}) {
     this.tables = tables
   }
+  /** RL-51: a test adds the handler of one more rpc (a minimal model of a SQL function; the fake itself still runs no SQL). */
+  onRpc(name: string, handler: RpcHandler): void {
+    this.rpcs[name] = handler
+  }
   /** What the code under test gets as `db` (pass it with `as never`). */
   get client() {
     return { from: (table: string) => new Query(this, table), rpc: (name: string, args: Record<string, unknown> = {}) => this.rpc(name, args) }

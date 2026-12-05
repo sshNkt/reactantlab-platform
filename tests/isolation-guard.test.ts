@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest"
  *            tests/isolation-reads.test.ts or tests/isolation-actions.test.ts;
  *   id-only  filtered only by an id that comes from the user's own rows (a ticket run id, a sprint run id): the isolation holds at the ENTRY
  *            POINT that hands the id over, listed in ID_ONLY below, covered through those entries; RL-50 added the user filter to the reads and
- *            writes that have the user id at hand, what is left is listed here (and in USER_COVER as "not covered, RL-50");
+ *            writes that have the user id at hand, what is left is listed here (RL-51 runs them with two users, RL-52 adds the filter and the owner check in SQL);
  *   session  read by the client of the SESSION (row level security): tests/isolation-session.test.ts and supabase/tests/rl39_isolation_smoke.sql;
  *   content  the tables of the course (tickets, sprints, projects, personas): the same for everybody;
  *   system   webhooks, cron, the review worker, the AI journal, the rate pause: no id from a student's request.
@@ -111,11 +111,10 @@ const COUNTS: Record<string, number> = {
  *   how         the code that hands the id over (for the reader);
  *   tables      the places of the function: `from:<table>` / `rpc:<name>` in its file (the guard compares their number per place with COUNTS);
  *   entry       the name of that entry point as the test file spells it: the test file must contain `fn` or `entry`, a bare file is not enough;
- *   notCovered  "not covered, RL-50": no case here exercises this function (the reason is the text); it is not claimed to be covered.
+ *   notCovered  "not covered, RL-52": the SQL function is not proved with two users (the reason is the text); it is not claimed to be covered. RL-51 covers its callers.
  */
 export type IdOnly = { file: string; fn: string; tables: string[]; entry: string; how: string; test: string; notCovered?: undefined } | { file: string; fn: string; tables: string[]; entry: string; how: string; test?: undefined; notCovered: string }
-const ID_FN = "not covered, RL-50: reads or writes by an id taken from the run row; the store is shared with the webhook, the cron and the reconcile (about 25 call sites and the in-memory ticket world); no case here calls it with two users"
-const SQL_FN = "not covered, RL-50: a SQL function called with a ticket run id; a user filter is possible only inside the SQL (a migration, a separate task); the fake does not run SQL and the smoke tests do not call it with two users"
+const SQL_FN = "not covered, RL-52: a SQL function called with a ticket run id (or sprint run id); a check of the owner is possible only inside the SQL (a migration, RL-52); the fake does not run SQL and the smoke tests do not call it with two users. RL-51 runs the callers with two users on the real store and checks the ids and arguments handed to a minimal model of the function (tests/stubs/ticket-rpc-models.ts), which does not prove the SQL"
 export const ID_ONLY: IdOnly[] = [
   { file: "lib/tickets/supabase-store.ts", fn: "getSprintRun", tables: ["from:sprint_runs"], entry: "loadSprintView", how: "findRun of loadSprintView (ids selected by user_id)", test: "tests/isolation-reads.test.ts" },
   { file: "lib/tickets/supabase-store.ts", fn: "listTicketRuns", tables: ["from:ticket_runs"], entry: "loadSprintView", how: "loadSprintView (the id of the user's run)", test: "tests/isolation-reads.test.ts" },
@@ -126,15 +125,15 @@ export const ID_ONLY: IdOnly[] = [
   { file: "lib/tickets/supabase-store.ts", fn: "mergeTicket", tables: ["rpc:ticket_merge"], entry: "handleTicketEvent, reconcile", how: "the webhook (handleTicketEvent, the run is found by the repository id of the signed event) and reconcile (screens, cron): the id comes from the run row", notCovered: SQL_FN },
   { file: "lib/tickets/supabase-store.ts", fn: "applyMergedRun", tables: ["rpc:ticket_apply_merged_run"], entry: "handleTicketEvent, reconcile", how: "the webhook (handleTicketEvent, the run is found by the repository id of the signed event) and reconcile (screens, cron): the id comes from the run row", notCovered: SQL_FN },
   { file: "lib/tickets/supabase-store.ts", fn: "settleSprint", tables: ["rpc:sprint_settle"], entry: "handleTicketEvent, reconcile", how: "the webhook (handleTicketEvent, the run is found by the repository id of the signed event) and reconcile (screens, cron): the id comes from the run row", notCovered: SQL_FN },
-  { file: "lib/tickets/supabase-store.ts", fn: "insertTicketRuns", tables: ["from:ticket_runs"], entry: "handleTicketEvent, reconcile", how: "the webhook (handleTicketEvent, the run is found by the repository id of the signed event) and reconcile (screens, cron): the id comes from the run row", notCovered: ID_FN },
-  { file: "lib/tickets/supabase-store.ts", fn: "recordBranch", tables: ["from:ticket_runs"], entry: "handleTicketEvent, reconcile", how: "the webhook (handleTicketEvent, the run is found by the repository id of the signed event) and reconcile (screens, cron): the id comes from the run row", notCovered: ID_FN },
-  { file: "lib/tickets/supabase-store.ts", fn: "setBranch", tables: ["from:ticket_runs"], entry: "handleTicketEvent, reconcile", how: "the webhook (handleTicketEvent, the run is found by the repository id of the signed event) and reconcile (screens, cron): the id comes from the run row", notCovered: ID_FN },
-  { file: "lib/tickets/supabase-store.ts", fn: "isBranchObservationStale", tables: ["from:ticket_runs"], entry: "handleTicketEvent, reconcile", how: "the webhook (handleTicketEvent, the run is found by the repository id of the signed event) and reconcile (screens, cron): the id comes from the run row", notCovered: ID_FN },
-  { file: "lib/tickets/supabase-store.ts", fn: "recordPush", tables: ["from:ticket_runs"], entry: "handleTicketEvent, reconcile", how: "the webhook (handleTicketEvent, the run is found by the repository id of the signed event) and reconcile (screens, cron): the id comes from the run row", notCovered: ID_FN },
-  { file: "lib/tickets/supabase-store.ts", fn: "markInProgress", tables: ["from:ticket_runs"], entry: "handleTicketEvent, reconcile", how: "the webhook (handleTicketEvent, the run is found by the repository id of the signed event) and reconcile (screens, cron): the id comes from the run row", notCovered: ID_FN },
-  { file: "lib/tickets/supabase-store.ts", fn: "listUnpassedMerges", tables: ["from:ticket_runs"], entry: "handleTicketEvent, reconcile", how: "the webhook (handleTicketEvent, the run is found by the repository id of the signed event) and reconcile (screens, cron): the id comes from the run row", notCovered: ID_FN },
-  { file: "lib/tickets/supabase-store.ts", fn: "listUnpassedPrNumbers", tables: ["from:activity"], entry: "handleTicketEvent, reconcile", how: "the webhook (handleTicketEvent, the run is found by the repository id of the signed event) and reconcile (screens, cron): the id comes from the run row", notCovered: ID_FN },
-  { file: "lib/tickets/supabase-store.ts", fn: "addActivity", tables: ["from:activity"], entry: "handleTicketEvent, reconcile", how: "the webhook (handleTicketEvent, the run is found by the repository id of the signed event) and reconcile (screens, cron): the id comes from the run row", notCovered: ID_FN },
+  { file: "lib/tickets/supabase-store.ts", fn: "insertTicketRuns", tables: ["from:ticket_runs"], entry: "handleTicketEvent", how: "the webhook (handleTicketEvent, the run is found by the repository id of the signed event) and reconcile (screens, cron): the id comes from the run row; RL-51 runs it with two users on the real store", test: "tests/isolation-webhook.test.ts" },
+  { file: "lib/tickets/supabase-store.ts", fn: "recordBranch", tables: ["from:ticket_runs"], entry: "handleTicketEvent", how: "the webhook (handleTicketEvent, the run is found by the repository id of the signed event) and reconcile (screens, cron): the id comes from the run row; RL-51 runs it with two users on the real store", test: "tests/isolation-webhook.test.ts" },
+  { file: "lib/tickets/supabase-store.ts", fn: "setBranch", tables: ["from:ticket_runs"], entry: "handleTicketEvent", how: "the webhook (handleTicketEvent, the run is found by the repository id of the signed event) and reconcile (screens, cron): the id comes from the run row; RL-51 runs it with two users on the real store", test: "tests/isolation-webhook.test.ts" },
+  { file: "lib/tickets/supabase-store.ts", fn: "isBranchObservationStale", tables: ["from:ticket_runs"], entry: "handleTicketEvent", how: "the webhook (handleTicketEvent, the run is found by the repository id of the signed event) and reconcile (screens, cron): the id comes from the run row; RL-51 runs it with two users on the real store", test: "tests/isolation-webhook.test.ts" },
+  { file: "lib/tickets/supabase-store.ts", fn: "recordPush", tables: ["from:ticket_runs"], entry: "handleTicketEvent", how: "the webhook (handleTicketEvent, the run is found by the repository id of the signed event) and reconcile (screens, cron): the id comes from the run row; RL-51 runs it with two users on the real store", test: "tests/isolation-webhook.test.ts" },
+  { file: "lib/tickets/supabase-store.ts", fn: "markInProgress", tables: ["from:ticket_runs"], entry: "handleTicketEvent", how: "the webhook (handleTicketEvent, the run is found by the repository id of the signed event) and reconcile (screens, cron): the id comes from the run row; RL-51 runs it with two users on the real store", test: "tests/isolation-webhook.test.ts" },
+  { file: "lib/tickets/supabase-store.ts", fn: "listUnpassedMerges", tables: ["from:ticket_runs"], entry: "handleTicketEvent", how: "the webhook (handleTicketEvent, the run is found by the repository id of the signed event) and reconcile (screens, cron): the id comes from the run row; RL-51 runs it with two users on the real store", test: "tests/isolation-webhook-grade.test.ts" },
+  { file: "lib/tickets/supabase-store.ts", fn: "listUnpassedPrNumbers", tables: ["from:activity"], entry: "reconcile", how: "the webhook (handleTicketEvent, the run is found by the repository id of the signed event) and reconcile (screens, cron): the id comes from the run row; RL-51 runs it with two users on the real store", test: "tests/isolation-reconcile.test.ts" },
+  { file: "lib/tickets/supabase-store.ts", fn: "addActivity", tables: ["from:activity"], entry: "handleTicketEvent", how: "the webhook (handleTicketEvent, the run is found by the repository id of the signed event) and reconcile (screens, cron): the id comes from the run row; RL-51 runs it with two users on the real store", test: "tests/isolation-webhook.test.ts" },
   { file: "lib/standup/store.ts", fn: "addActivity", tables: ["from:activity"], entry: "ensureStandupsForRun", how: "ensureStandups for the same run", test: "tests/isolation-writers.test.ts" },
   { file: "lib/standup/store.ts", fn: "listPending", tables: ["from:ticket_runs", "from:standups", "from:activity", "from:users"], entry: "ensureStandupsForRun", how: "ensureStandupsForRun(view.run.id) with the id of loadSprintView", test: "tests/isolation-writers.test.ts" },
   { file: "lib/standup/store.ts", fn: "insert", tables: ["from:standups"], entry: "ensureStandupsForRun", how: "ensureStandups for the same run", test: "tests/isolation-writers.test.ts" },
@@ -174,9 +173,9 @@ const USER_COVER: Cover[] = [
   { place: "lib/reviews/supabase-store.ts|from:reviews", fn: "findPaidError", case: "review store: findPaidError (ticket run id of the other user as hostile input)" },
   { place: "lib/reviews/supabase-store.ts|from:reviews", fn: "findPreviousAnalysis", case: "review store: findPreviousAnalysis (ticket run id of the other user as hostile input)" },
   { place: "lib/reviews/supabase-store.ts|from:reviews", fn: "findForHead", case: "review store: findForHead (ticket run id of the other user as hostile input)" },
-  { place: "lib/reviews/supabase-store.ts|from:reviews", fn: "update", why: "not covered, RL-50: the review worker writes the row it claimed, guarded by id + lease_token + status (the token is held only by the claimer); the interface is shared by the worker, give-up and their tests" },
-  { place: "lib/reviews/supabase-store.ts|from:reviews", fn: "setLeaseUntil", why: "not covered, RL-50: the same guard as update (id + lease_token + status), called only by the worker that holds the lease" },
-  { place: "lib/reviews/supabase-store.ts|from:reviews", fn: "listPendingIds", why: "not covered, RL-50: a scan of all pending reviews of all users by the cron (system, no id from a request); it takes no id, only a limit" },
+  { place: "lib/reviews/supabase-store.ts|from:reviews", fn: "update", why: "not covered, system: the review worker writes the row it claimed, guarded by id + lease_token + status (the token is held only by the claimer); the interface is shared by the worker, give-up and their tests" },
+  { place: "lib/reviews/supabase-store.ts|from:reviews", fn: "setLeaseUntil", why: "not covered, system: the same guard as update (id + lease_token + status), called only by the worker that holds the lease" },
+  { place: "lib/reviews/supabase-store.ts|from:reviews", fn: "listPendingIds", why: "not covered, system: a scan of all pending reviews of all users by the cron (system, no id from a request); it takes no id, only a limit" },
   { place: "lib/reviews/supabase-store.ts|from:ticket_runs", fn: "loadTicket", case: "review store: loadTicket (ticket run id of the other user as hostile input)" },
   { place: "lib/reviews/supabase-store.ts|from:ticket_runs", fn: "loadTicketContent", case: "review store: loadTicketContent (ticket run id of the other user as hostile input)" },
   { place: "lib/dashboard/load-sprint.ts|from:sprint_runs", fn: "findRun", case: "loadSprintView (active sprint)" },
@@ -279,7 +278,7 @@ describe("the inventory of database access (RL-39)", () => {
       const text = readFileSync(e.file, "utf8")
       expect(text.includes(`${e.fn}(`), `${e.file} has no ${e.fn}: remove or rename the exception`).toBe(true)
       if (e.notCovered !== undefined) {
-        expect(e.notCovered.startsWith("not covered, RL-50"), `${e.fn}: notCovered must say so`).toBe(true)
+        expect(e.notCovered.startsWith("not covered, RL-52"), `${e.fn}: notCovered must say so`).toBe(true)
         continue
       }
       const tested = readFileSync(e.test, "utf8")
@@ -329,6 +328,8 @@ describe("the inventory of database access (RL-39)", () => {
       expect(INVENTORY[c.place], `${c.place} is not a \`user\` place`).toBe("user")
       expect(readFileSync(c.place.split("|")[0], "utf8").includes(c.fn), `${c.place}: no function ${c.fn}`).toBe(true)
       expect((c.case === undefined) !== (c.why === undefined), `${c.place} ${c.fn}: either a case or a reason`).toBe(true)
+      // A label "not covered" is allowed here only as "not covered, system: <reason>" (no task to wait for, a stated reason).
+      if (c.why?.startsWith("not covered")) expect(/^not covered, system: \S.{19,}/.test(c.why), `${c.place} ${c.fn}: "not covered" needs the prefix "system:" and a reason`).toBe(true)
       if (c.case === undefined) continue
       const text = block(c.case)
       expect(text, `${c.place} ${c.fn}: no case named "${c.case}"`).not.toBeNull()

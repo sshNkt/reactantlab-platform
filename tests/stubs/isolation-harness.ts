@@ -28,6 +28,8 @@ export type Case = {
   rpc?: string
   /** A write: the table whose rows of the acting side must change (positive control) while the rows of the other side stay as they were. */
   writes?: string
+  /** RL-51: extra positive controls / expectations on the world after the run (the rows of the acting side that must have changed, and so on); returns violations. */
+  check?: (w: World, side: Side) => string[]
 }
 
 const other = (side: Side): Side => (side === "a" ? "b" : "a")
@@ -62,10 +64,14 @@ export async function violations(c: Case, side: Side, canary: boolean): Promise<
   if (scalar && !isDeepStrictEqual(JSON.parse(text), JSON.parse(JSON.stringify(scalar[side] ?? null)))) out.push(`value ${text}, expected ${JSON.stringify(scalar[side])}`)
   if (!isDeepStrictEqual(w.rowsOf(foreign), before)) out.push("rows of the other user changed")
   for (const call of w.rpcCalls) if (typeof call.args.p_user_id === "string" && call.args.p_user_id !== user) out.push(`rpc ${call.name} for another user`)
+  // RL-51: an rpc that takes the id of a row (a ticket run, a sprint run) must never be given an id of the other user's rows.
+  const foreignIds = new Set(Object.values(w.rowsOf(foreign)).flatMap((rows) => rows.map((r) => r.id)))
+  for (const call of w.rpcCalls) for (const [key, value] of Object.entries(call.args)) if (typeof value === "string" && foreignIds.has(value)) out.push(`rpc ${call.name} got an id of the other user in ${key}`)
   if (c.rpc && !w.rpcCalls.some((call) => call.name === c.rpc && call.args.p_user_id === user)) out.push(`positive control: rpc ${c.rpc} was not called for the acting user`)
   // Positive control of a write: the acting side's own rows did change.
   if (c.writes && isDeepStrictEqual(w.rowsOf(side)[c.writes], own[c.writes])) out.push(`positive control: no row of ${c.writes} changed for the acting user`)
   // Positive control of a read: the acting user's own data is in the result.
   if (!c.writes && !c.rpc && !scalar && !c.refuses && !w.markersOf(side).some((m) => text.includes(m))) out.push("positive control: no data of the acting user in the result")
+  out.push(...(c.check?.(w, side) ?? []))
   return out
 }
