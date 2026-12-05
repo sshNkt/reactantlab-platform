@@ -13,8 +13,8 @@ import type { ReviewDeps, ReviewRow, ReviewTicket } from "@/lib/reviews/types"
 /**
  * RL-39 (S6b): the review worker. A and B have a review with the SAME diff hash. The worker looks for a review to reuse, a paid error and the
  * previous analysis by `ticket_run_id` (the ticket run of the review it works on), so the text of A is never reused for B, and Ana's prompt
- * holds only the user's own memory. The reads by `ticket_run_id` are id-only: the isolation is the id of the review row the worker was given
- * (listed in tests/isolation-guard.test.ts). A control below puts A's review INTO B's ticket run and shows that the test then sees the reuse.
+ * holds only the user's own memory. The reads by `ticket_run_id` also filter by the user of the review row (RL-50), so a row of A inside B's ticket run is never reused for B;
+ * the last control below shows it, and the cases of tests/isolation-guarded-ids.test.ts put the canary on every one of these reads.
  */
 const DIFF = "diff --git a/lib/services.ts b/lib/services.ts\n+ filter\n"
 const HASH = sha256Hex(DIFF)
@@ -58,39 +58,46 @@ describe("review worker: same diff hash for A and B", () => {
   it("the store reads only the rows of the ticket run it is asked about: nothing of A comes back for B's ticket runs", async () => {
     const { w, deps } = setup()
     for (const tr of w.B.tr) {
-      const reusable = await deps.store.findReusable(tr, HASH, "none")
+      const reusable = await deps.store.findReusable(w.B.user, tr, HASH, "none")
       expect(JSON.stringify(reusable)).not.toContain("Alpha")
-      expect(await deps.store.findPaidError(tr, HASH, "none")).toBe(false)
-      expect(JSON.stringify(await deps.store.findPreviousAnalysis(tr, "none"))).not.toContain("Alpha")
+      expect(await deps.store.findPaidError(w.B.user, tr, HASH, "none")).toBe(false)
+      expect(JSON.stringify(await deps.store.findPreviousAnalysis(w.B.user, tr, "none"))).not.toContain("Alpha")
     }
     // B's own finished review at the first ticket is what is found there (positive control)
-    expect((await deps.store.findReusable(w.B.tr[0], HASH, "none"))?.comment).toBe("BravoReviewComment")
+    expect((await deps.store.findReusable(w.B.user, w.B.tr[0], HASH, "none"))?.comment).toBe("BravoReviewComment")
     // B's third ticket run has no review: nothing, although A's reviews carry the same hash
-    expect(await deps.store.findReusable(w.B.tr[2], HASH, "none")).toBeNull()
+    expect(await deps.store.findReusable(w.B.user, w.B.tr[2], HASH, "none")).toBeNull()
   })
 
   it("loadTicket and loadTicketContent answer from the ticket run they are given: B's repo and B's code, nothing of A", async () => {
     const { w, deps } = setup()
-    const ticket = await deps.store.loadTicket(w.B.tr[1])
+    const ticket = await deps.store.loadTicket(w.B.user, w.B.tr[1])
     expect(ticket).toMatchObject({ userId: w.B.user, sprintRunId: w.B.run, code: "SLOT-102" })
     expect(JSON.stringify(ticket)).toContain("org/slotly-bravo")
     for (const m of w.markersOf("a")) expect(JSON.stringify(ticket)).not.toContain(m)
-    const content = await deps.store.loadTicketContent(w.B.tr[1])
+    const content = await deps.store.loadTicketContent(w.B.user, w.B.tr[1])
     expect(content?.code).toBe("SLOT-102")
     expect(content?.reviewNotes).toBe("InternalReviewerNotes")
     // an id that is nobody's answers nothing, not somebody else's run
-    expect(await deps.store.loadTicket("bbbbbbbb-0000-4000-8000-ffffffffffff")).toBeNull()
+    expect(await deps.store.loadTicket(w.B.user, "bbbbbbbb-0000-4000-8000-ffffffffffff")).toBeNull()
   })
 
-  it("CONTROL: a review of A that sits in B's ticket run WOULD be reused (the test can see a leak)", async () => {
+  it("RL-50: a review of A that sits in B's ticket run is NOT reused for B (the user filter), while the same review owned by B IS (positive control)", async () => {
     const { w, deps, calls, pending, ticket } = setup()
     const stray = w.fake.tables.reviews.find((r) => r.id === w.A.review)
     expect(stray).toBeDefined()
     if (stray) stray.ticket_run_id = w.B.tr[1]
-    const decision = await decideAi(deps, pending("b"), ticket("b"), { kind: "ok", text: DIFF })
+    const refused = await decideAi(deps, pending("b"), ticket("b"), { kind: "ok", text: DIFF })
+    expect(calls).toHaveLength(1)
+    expect(refused.patch.ai_outcome).toBe("ok")
+    expect(refused.comment).toBe("FreshComment")
+    // the same row, now B's own: the reuse is found (the test can see a reuse, so the refusal above means something)
+    if (stray) stray.user_id = w.B.user
+    calls.length = 0
+    const reused = await decideAi(deps, pending("b"), ticket("b"), { kind: "ok", text: DIFF })
     expect(calls).toHaveLength(0)
-    expect(decision.patch.ai_outcome).toBe("reused")
-    expect(decision.comment).toBe("AlphaReviewComment")
+    expect(reused.patch.ai_outcome).toBe("reused")
+    expect(reused.comment).toBe("AlphaReviewComment")
   })
 
   it("the memory in Ana's prompt is the user's own", async () => {

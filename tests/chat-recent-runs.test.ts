@@ -20,7 +20,7 @@ describe("recentTestRuns", () => {
       { kind: "tests_result", params: { passed: 3, total: 3 } },
       { kind: "tests_result", params: { nonsense: true } },
     ])
-    const runs = await createSupabaseChatStore(db).recentTestRuns("tr", 2)
+    const runs = await createSupabaseChatStore(db).recentTestRuns("u1", "tr", 2)
     expect(calls).toContainEqual(["in", ["kind", ["tests_result", "tests_blocked"]]])
     expect(calls).toContainEqual(["limit", [2]])
     expect(runs).toEqual([

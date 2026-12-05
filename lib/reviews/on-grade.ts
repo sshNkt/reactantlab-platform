@@ -82,7 +82,7 @@ export function createReviewHooks({ store, schedule }: ReviewHookOptions): Revie
       // Stuck pending rows with the same grade pair are not touched here: only the cron drain picks them up (DRAIN_LIMIT per pass); the sweep does not reschedule them.
       // A cheap select first: the RPC runs only when there is no record for this head or its grade pair is older than the result.
       try {
-        const have = await store.findForHead(ticket.id, ticket.tests_result.head_sha)
+        const have = await store.findForHead(ticket.user_id, ticket.id, ticket.tests_result.head_sha)
         if (have && !isOlderGrade(have, ticket.tests_result.run)) return
       } catch (error) {
         if (!(await logUnlessUserGone(error, ticket.user_id, "review"))) logError("review lookup failed", error, "reviews")

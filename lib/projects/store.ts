@@ -77,11 +77,12 @@ export function createSupabaseStartStore(db = createAdminClient()): StartStore {
       const existing = await findRun(row.user_id, row.sprint_id)
       return existing ? { run: existing } : { conflict: true }
     },
-    async completeRun(runId, data) {
+    async completeRun(userId, runId, data) {
       const { data: row, error } = await db
         .from("sprint_runs")
         .update({ repo_id: data.repo_id, invite_status: data.invite_status, invited_at: data.invited_at })
         .eq("id", runId)
+        .eq("user_id", userId)
         .select(RUN_COLUMNS)
         .single()
       if (error) throw new DbError("sprint_runs update", error.message, error.code)

@@ -48,7 +48,7 @@ const runRow = (over: Row = {}): Row => ({
   tickets: { code: "SLOT-101", position: 1, type: "bugfix", branch_name: "slot-101" }, ...over,
 })
 const reviewRow = (over: Row = {}): Row => ({
-  id: "r1", ticket_run_id: "t1", head_sha: HEAD, grade_run_id: 900, grade_run_attempt: 1, status: "pending", verdict: "approve", block_reason: null, ai_outcome: null,
+  id: "r1", user_id: USER, ticket_run_id: "t1", head_sha: HEAD, grade_run_id: 900, grade_run_attempt: 1, status: "pending", verdict: "approve", block_reason: null, ai_outcome: null,
   comment: null, rubric_scores: {}, github_review_id: null, close_reason: null, updated_at: "2027-01-12T10:00:00Z", reused_from: null, ...over,
 })
 
@@ -57,7 +57,7 @@ async function both(run: Row, reviews: Row[]) {
   const db = stubDb({ sprint_runs: [sprintRun], ticket_runs: [run], reviews })
   const [tr] = await createSupabaseTicketStore(db).listTicketRuns("sr1")
   const ticket = { ...tr, tests_result: asTestsResult(tr.tests_result) } as TicketItem
-  const review = ticket.status !== "locked" && ticket.pr_number !== null ? await loadReviewScreen(createSupabaseReviewStore(db), ticket) : undefined
+  const review = ticket.status !== "locked" && ticket.pr_number !== null ? await loadReviewScreen(createSupabaseReviewStore(db), USER, ticket) : undefined
   const page = ticketStatusOf(ticket, review?.state ?? { kind: "none" }, review?.recorded ?? true)
   const res = await handleTicketStatus(new Request("https://x.test/api/ticket-status?ticket=SLOT-101"), { getUserId: async () => USER, store: createTicketStatusStore(db) })
   return { page, endpoint: await res.json(), status: res.status }

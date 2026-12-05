@@ -44,7 +44,7 @@ async function ticketScreen(db: never, user: string, code: string | null) {
   const ticket = view?.tickets.find((t) => t.code === code) ?? (view ? currentTicket(view.tickets) : null)
   if (!view || !ticket) return null
   const store = createSupabaseReviewStore(db)
-  return { ticket, chat: await loadChatView(createSupabaseChatStore(db), ticket.id), review: await loadReviewScreen(store, ticket), current: await currentReview(store, ticket) }
+  return { ticket, chat: await loadChatView(createSupabaseChatStore(db), user, ticket.id), review: await loadReviewScreen(store, user, ticket), current: await currentReview(store, user, ticket) }
 }
 
 export const READ_CASES: Case[] = [

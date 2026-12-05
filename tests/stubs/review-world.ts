@@ -85,9 +85,9 @@ export function memoryReviewStore(clock: { now: number } = { now: Date.parse("20
       const key = `review_approved:${ticket.id}:${headSha}`
       if (!activities.has(key)) activities.set(key, { kind: "review_approved", ticket: ticket.code, ticketRunId: ticket.id })
     },
-    async listEarlierAnalyses(ticketRunId, excludeIds, limit) {
+    async listEarlierAnalyses(userId, ticketRunId, excludeIds, limit) {
       return [...rows.values()]
-        .filter((x) => x.ticket_run_id === ticketRunId && !excludeIds.includes(x.id) && x.status === "done" && x.verdict === "approve" && x.ai_outcome === "ok" && x.comment !== null)
+        .filter((x) => x.user_id === userId && x.ticket_run_id === ticketRunId && !excludeIds.includes(x.id) && x.status === "done" && x.verdict === "approve" && x.ai_outcome === "ok" && x.comment !== null)
         .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))
         .slice(0, limit)
         .map((x) => ({ id: x.id, updatedAt: x.updated_at, rubricScores: x.rubric_scores }))
@@ -98,23 +98,24 @@ export function memoryReviewStore(clock: { now: number } = { now: Date.parse("20
       r.lease_until = until.toISOString()
       return true
     },
-    async findReusable(ticketRunId, diffHash, excludeId) {
-      const r = [...rows.values()].find((x) => x.ticket_run_id === ticketRunId && x.diff_hash === diffHash && x.id !== excludeId && (x.ai_outcome === "ok" || x.ai_outcome === "reused") && x.comment !== null)
+    async findReusable(userId, ticketRunId, diffHash, excludeId) {
+      const r = [...rows.values()].find((x) => x.user_id === userId && x.ticket_run_id === ticketRunId && x.diff_hash === diffHash && x.id !== excludeId && (x.ai_outcome === "ok" || x.ai_outcome === "reused") && x.comment !== null)
       return r ? copy(r) : null
     },
-    async findPaidError(ticketRunId, diffHash, excludeId) {
-      return [...rows.values()].some((x) => x.ticket_run_id === ticketRunId && x.diff_hash === diffHash && x.id !== excludeId && x.ai_outcome === "error" && x.ai_call_id !== null)
+    async findPaidError(userId, ticketRunId, diffHash, excludeId) {
+      return [...rows.values()].some((x) => x.user_id === userId && x.ticket_run_id === ticketRunId && x.diff_hash === diffHash && x.id !== excludeId && x.ai_outcome === "error" && x.ai_call_id !== null)
     },
-    async loadTicket(id) {
+    async loadTicket(userId, id) {
       const t = tickets.get(id)
-      return t ? { ...t } : null
+      return t && t.userId === userId ? { ...t } : null
     },
-    async loadTicketContent(id) {
+    async loadTicketContent(userId, id) {
+      if (tickets.get(id)?.userId !== userId) return null
       return contents.has(id) ? (contents.get(id) ?? null) : baseContent
     },
-    async findPreviousAnalysis(ticketRunId, excludeId): Promise<PreviousReview | null> {
+    async findPreviousAnalysis(userId, ticketRunId, excludeId): Promise<PreviousReview | null> {
       const done = [...rows.values()]
-        .filter((x) => x.ticket_run_id === ticketRunId && x.id !== excludeId && x.status === "done" && (x.ai_outcome === "ok" || x.ai_outcome === "reused"))
+        .filter((x) => x.user_id === userId && x.ticket_run_id === ticketRunId && x.id !== excludeId && x.status === "done" && (x.ai_outcome === "ok" || x.ai_outcome === "reused"))
         .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))
       for (const r of done) {
         const p = previousFromScores(r.rubric_scores)
@@ -125,9 +126,9 @@ export function memoryReviewStore(clock: { now: number } = { now: Date.parse("20
     async listPendingIds(limit) {
       return [...rows.values()].filter((r) => r.status === "pending" && (r.lease_until === null || Date.parse(r.lease_until) < clock.now)).slice(0, limit).map((r) => r.id)
     },
-    async findForHead(ticketRunId, headSha) {
+    async findForHead(userId, ticketRunId, headSha) {
       const r = find(ticketRunId, headSha)
-      if (!r) return null
+      if (!r || r.user_id !== userId) return null
       const view: ReviewViewRow = {
         id: r.id, head_sha: r.head_sha, grade_run_id: r.grade_run_id, grade_run_attempt: r.grade_run_attempt, status: r.status, verdict: r.verdict,
         block_reason: r.block_reason, ai_outcome: r.ai_outcome, comment: r.comment, rubric_scores: r.rubric_scores, github_review_id: r.github_review_id, close_reason: r.close_reason, updated_at: r.updated_at, reused_from: r.reused_from,

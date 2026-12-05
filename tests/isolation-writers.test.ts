@@ -23,12 +23,11 @@ import { logUnlessRunGone } from "@/lib/account/user-gone-server"
 import { DbError } from "@/lib/tickets/errors"
 
 /**
- * RL-39: the functions that write by a run id which comes from the user's own rows (the "id-only" places that have no user filter yet; RL-50 adds
- * it). Each is called as A and as B through the entry that hands the id over, with the other user's rows deep-compared before and after. The
+ * RL-39: the functions that write by a run id which comes from the user's own rows (the "id-only" places; RL-50 added the user filter to completeRun and the chat reads). Each is called as A and as B through the entry that hands the id over, with the other user's rows deep-compared before and after. The
  * canary cannot redden them (there is no user filter to switch off): the proof is the journal of the fake (every row matched is the acting user's)
  * and the comparison of the rows of the other user.
  */
-const NO_FILTER = "id-only: no user filter in the query (RL-50); the id is the acting user's own"
+const NO_FILTER = "the id is the acting user's own, the answer does not depend on the user filter; the hostile twin of the case is in tests/isolation-guarded-ids.test.ts or below"
 
 const WRITER_CASES: Case[] = [
   {
@@ -60,7 +59,17 @@ const WRITER_CASES: Case[] = [
     writes: "sprint_runs",
     noCanary: NO_FILTER,
     prep: (w) => w.fake.tables.sprint_runs.forEach((r) => ((r.repo_id = null), (r.invite_status = "pending"))),
-    run: (db, _u, w, side) => createSupabaseStartStore(db as never).completeRun((side === "b" ? w.B : w.A).run ?? "", { repo_id: 555, invite_status: "accepted", invited_at: "2027-01-13T00:00:00.000Z" }),
+    run: (db, u, w, side) => createSupabaseStartStore(db as never).completeRun(u, (side === "b" ? w.B : w.A).run ?? "", { repo_id: 555, invite_status: "accepted", invited_at: "2027-01-13T00:00:00.000Z" }),
+  },
+  {
+    name: "completeRun (run of the other user as hostile input)",
+    refuses: true,
+    prep: (w) => w.fake.tables.sprint_runs.forEach((r) => ((r.repo_id = null), (r.invite_status = "pending"))),
+    run: async (db, u, w, side) =>
+      createSupabaseStartStore(db as never)
+        .completeRun(u, (side === "b" ? w.A : w.B).run ?? "", { repo_id: 555, invite_status: "accepted", invited_at: "2027-01-13T00:00:00.000Z" })
+        .then(() => "changed", () => "refused"),
+    scalar: { a: "refused", b: "refused" },
   },
   {
     // B has no run: startProject reserves one (reserveRun) and completes it (completeRun); A has a finished setup and gets her own run back.
@@ -81,6 +90,10 @@ describe("writes by a run id of the user's own rows", () => {
   it.each(WRITER_CASES.map((c) => [c.name, c] as const))("%s: only the own rows, nothing of the other user", async (_name, c) => {
     expect(await violations(c, "b", false)).toEqual([])
     expect(await violations(c, "a", false)).toEqual([])
+  })
+
+  it.each(WRITER_CASES.filter((c) => c.noCanary === undefined).map((c) => [c.name, c] as const))("%s: CANARY - with the user filters off the assertions fail", async (_name, c) => {
+    expect((await violations(c, "b", true)).filter((v) => !v.startsWith("positive control") && !v.startsWith("threw:")).length).toBeGreaterThan(0)
   })
 
   it("ensureStandupsForRun as B: one standup and one feed line, both B's; A still has none", async () => {

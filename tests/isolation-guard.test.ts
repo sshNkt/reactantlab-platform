@@ -8,7 +8,8 @@ import { describe, expect, it } from "vitest"
  *   user     filtered by the user (or the user id is an argument of the call): covered by a case with two users and a CANARY in
  *            tests/isolation-reads.test.ts or tests/isolation-actions.test.ts;
  *   id-only  filtered only by an id that comes from the user's own rows (a ticket run id, a sprint run id): the isolation holds at the ENTRY
- *            POINT that hands the id over, listed in ID_ONLY below, covered through those entries; RL-50 will add the user filter;
+ *            POINT that hands the id over, listed in ID_ONLY below, covered through those entries; RL-50 added the user filter to the reads and
+ *            writes that have the user id at hand, what is left is listed here (and in USER_COVER as "not covered, RL-50");
  *   session  read by the client of the SESSION (row level security): tests/isolation-session.test.ts and supabase/tests/rl39_isolation_smoke.sql;
  *   content  the tables of the course (tickets, sprints, projects, personas): the same for everybody;
  *   system   webhooks, cron, the review worker, the AI journal, the rate pause: no id from a student's request.
@@ -33,9 +34,9 @@ const INVENTORY: Record<string, Klass> = {
   "lib/auth/sync-profile.ts|from:users": "system",
   "lib/chat/store.ts|from:ticket_runs": "user",
   "lib/chat/store.ts|from:personas": "content",
-  "lib/chat/store.ts|from:chat_messages": "id-only",
-  "lib/chat/store.ts|from:ai_calls": "id-only",
-  "lib/chat/store.ts|from:activity": "id-only",
+  "lib/chat/store.ts|from:chat_messages": "user",
+  "lib/chat/store.ts|from:ai_calls": "user",
+  "lib/chat/store.ts|from:activity": "user",
   "lib/dashboard/load-sprint.ts|from:sprint_runs": "user",
   "lib/dashboard/load-sprint.ts|from:tickets": "content",
   "lib/dashboard/load-sprint.ts|from:sprints": "content",
@@ -43,7 +44,7 @@ const INVENTORY: Record<string, Klass> = {
   "lib/dashboard/load-sprint.ts|from:activity": "user",
   "lib/dashboard/session.ts|from:users": "session",
   "lib/dashboard/ticket-status-store.ts|from:ticket_runs": "user",
-  "lib/dashboard/ticket-status-store.ts|from:reviews": "id-only",
+  "lib/dashboard/ticket-status-store.ts|from:reviews": "user",
   "lib/github/event-store.ts|rpc:claim_github_event_v2": "system",
   "lib/github/event-store.ts|from:github_events": "system",
   "lib/github/event-store.ts|from:sprint_runs": "system",
@@ -73,9 +74,9 @@ const INVENTORY: Record<string, Klass> = {
   "lib/retro/store.ts|rpc:start_next_sprint": "user",
   "lib/reviews/supabase-store.ts|rpc:review_upsert_for_grade": "system",
   "lib/reviews/supabase-store.ts|rpc:claim_review": "system",
-  "lib/reviews/supabase-store.ts|from:reviews": "id-only",
+  "lib/reviews/supabase-store.ts|from:reviews": "user",
   "lib/reviews/supabase-store.ts|from:activity": "system",
-  "lib/reviews/supabase-store.ts|from:ticket_runs": "id-only",
+  "lib/reviews/supabase-store.ts|from:ticket_runs": "user",
   "lib/standup/store.ts|from:ticket_runs": "id-only",
   "lib/standup/store.ts|from:standups": "user",
   "lib/standup/store.ts|from:activity": "id-only",
@@ -105,55 +106,36 @@ const COUNTS: Record<string, number> = {
 
 /**
  * THE ID-ONLY EXCEPTIONS, in one place. Each reads or writes by an id (a ticket run, a sprint run, a review) without a filter by user:
- * the isolation holds because the ONLY callers get the id from the user's own rows or check it first. RL-50 adds the user filter and
- * shortens this list.
+ * the isolation holds because the ONLY callers get the id from the user's own rows or check it first. RL-50 added the user filter wherever the
+ * caller has the user id (the list is shorter); what is left is shared with the webhook, the cron or the standup writer, or is a SQL function.
  *   how         the code that hands the id over (for the reader);
  *   tables      the places of the function: `from:<table>` / `rpc:<name>` in its file (the guard compares their number per place with COUNTS);
  *   entry       the name of that entry point as the test file spells it: the test file must contain `fn` or `entry`, a bare file is not enough;
  *   notCovered  "not covered, RL-50": no case here exercises this function (the reason is the text); it is not claimed to be covered.
  */
 export type IdOnly = { file: string; fn: string; tables: string[]; entry: string; how: string; test: string; notCovered?: undefined } | { file: string; fn: string; tables: string[]; entry: string; how: string; test?: undefined; notCovered: string }
-const ID_FN = "not covered, RL-50: reads or writes by an id taken from the run row; no case here calls it with two users"
-const SQL_FN = "not covered, RL-50: a SQL function called with a ticket run id; the fake does not run SQL and the smoke tests do not call it with two users"
+const ID_FN = "not covered, RL-50: reads or writes by an id taken from the run row; the store is shared with the webhook, the cron and the reconcile (about 25 call sites and the in-memory ticket world); no case here calls it with two users"
+const SQL_FN = "not covered, RL-50: a SQL function called with a ticket run id; a user filter is possible only inside the SQL (a migration, a separate task); the fake does not run SQL and the smoke tests do not call it with two users"
 export const ID_ONLY: IdOnly[] = [
-  { file: "lib/chat/store.ts", fn: "listHistory", tables: ["from:chat_messages"], entry: "loadChatView", how: "the Ticket page (id from loadSprintView) and sendChatMessage (after getTicket(userId, id))", test: "tests/isolation-reads.test.ts" },
-  { file: "lib/chat/store.ts", fn: "usedMessages", tables: ["from:ai_calls"], entry: "loadChatView", how: "same as listHistory", test: "tests/isolation-reads.test.ts" },
-  { file: "lib/chat/store.ts", fn: "hasChatInFlight", tables: ["from:ai_calls"], entry: "sendKaiMessageAction", how: "sendChatMessage after getTicket", test: "tests/isolation-actions.test.ts" },
-  { file: "lib/chat/store.ts", fn: "recentTestRuns", tables: ["from:activity"], entry: "offerHelpAfterSecondRed", how: "the hook after a counted red run of the user's own ticket run", test: "tests/isolation-writers.test.ts" },
-  { file: "lib/chat/store.ts", fn: "addKaiNote", tables: ["from:chat_messages"], entry: "offerHelpAfterSecondRed", how: "the same hook", test: "tests/isolation-writers.test.ts" },
-  { file: "lib/chat/store.ts", fn: "addExchange", tables: ["from:chat_messages"], entry: "sendKaiMessageAction", how: "sendChatMessage after getTicket (the user id is the session's)", test: "tests/isolation-actions.test.ts" },
-  { file: "lib/reviews/supabase-store.ts", fn: "findForHead", tables: ["from:reviews"], entry: "currentReview", how: "the ticket of loadSprintView", test: "tests/isolation-reads.test.ts" },
-  { file: "lib/reviews/supabase-store.ts", fn: "listEarlierAnalyses", tables: ["from:reviews"], entry: "loadReviewScreen", how: "the ticket of loadSprintView", test: "tests/isolation-reads.test.ts" },
-  { file: "lib/reviews/supabase-store.ts", fn: "findReusable", tables: ["from:reviews"], entry: "decideAi", how: "the review worker with the review row it claimed", test: "tests/isolation-review-worker.test.ts" },
-  { file: "lib/reviews/supabase-store.ts", fn: "findPaidError", tables: ["from:reviews"], entry: "decideAi", how: "the review worker", test: "tests/isolation-review-worker.test.ts" },
-  { file: "lib/reviews/supabase-store.ts", fn: "findPreviousAnalysis", tables: ["from:reviews"], entry: "decideAi", how: "the review worker", test: "tests/isolation-review-worker.test.ts" },
-  { file: "lib/reviews/supabase-store.ts", fn: "loadTicket", tables: ["from:ticket_runs"], entry: "loadTicket", how: "the review worker (the id of a pending review)", test: "tests/isolation-review-worker.test.ts" },
-  { file: "lib/reviews/supabase-store.ts", fn: "loadTicketContent", tables: ["from:ticket_runs"], entry: "loadTicketContent", how: "the review worker (content only, reviewer notes never reach a screen)", test: "tests/isolation-review-worker.test.ts" },
-  { file: "lib/dashboard/ticket-status-store.ts", fn: "reviewStateForHead", tables: ["from:reviews"], entry: "ticket-status", how: "handleTicketStatus after findTicketRun(userId, code)", test: "tests/isolation-actions.test.ts" },
   { file: "lib/tickets/supabase-store.ts", fn: "getSprintRun", tables: ["from:sprint_runs"], entry: "loadSprintView", how: "findRun of loadSprintView (ids selected by user_id)", test: "tests/isolation-reads.test.ts" },
   { file: "lib/tickets/supabase-store.ts", fn: "listTicketRuns", tables: ["from:ticket_runs"], entry: "loadSprintView", how: "loadSprintView (the id of the user's run)", test: "tests/isolation-reads.test.ts" },
-  { file: "lib/tickets/supabase-store.ts", fn: "recordBranchHead", tables: ["rpc:ticket_record_branch_head"], entry: "ticket_record_branch_head", how: "the webhook and the reconcile of the user's run", notCovered: SQL_FN },
-  { file: "lib/tickets/supabase-store.ts", fn: "linkPr", tables: ["rpc:ticket_link_pr"], entry: "ticket_link_pr", how: "the webhook and the reconcile of the user's run", notCovered: SQL_FN },
-  { file: "lib/tickets/supabase-store.ts", fn: "unlinkPr", tables: ["rpc:ticket_unlink_pr"], entry: "ticket_unlink_pr", how: "the webhook and the reconcile of the user's run", notCovered: SQL_FN },
-  { file: "lib/tickets/supabase-store.ts", fn: "applyTestRun", tables: ["rpc:ticket_apply_run"], entry: "ticket_apply_run", how: "the webhook and the reconcile of the user's run", notCovered: SQL_FN },
-  { file: "lib/tickets/supabase-store.ts", fn: "mergeTicket", tables: ["rpc:ticket_merge"], entry: "ticket_merge", how: "the webhook and the reconcile of the user's run", notCovered: SQL_FN },
-  { file: "lib/tickets/supabase-store.ts", fn: "applyMergedRun", tables: ["rpc:ticket_apply_merged_run"], entry: "ticket_apply_merged_run", how: "the webhook and the reconcile of the user's run", notCovered: SQL_FN },
-  { file: "lib/tickets/supabase-store.ts", fn: "settleSprint", tables: ["rpc:sprint_settle"], entry: "sprint_settle", how: "the webhook and the reconcile of the user's run", notCovered: SQL_FN },
-  { file: "lib/tickets/supabase-store.ts", fn: "insertTicketRuns", tables: ["from:ticket_runs"], entry: "insertTicketRuns", how: "the webhook and the reconcile of the user's run (the id comes from the run row)", notCovered: ID_FN },
-  { file: "lib/tickets/supabase-store.ts", fn: "recordBranch", tables: ["from:ticket_runs"], entry: "recordBranch", how: "the webhook and the reconcile of the user's run (the id comes from the run row)", notCovered: ID_FN },
-  { file: "lib/tickets/supabase-store.ts", fn: "setBranch", tables: ["from:ticket_runs"], entry: "setBranch", how: "the webhook and the reconcile of the user's run (the id comes from the run row)", notCovered: ID_FN },
-  { file: "lib/tickets/supabase-store.ts", fn: "isBranchObservationStale", tables: ["from:ticket_runs"], entry: "isBranchObservationStale", how: "the webhook and the reconcile of the user's run (the id comes from the run row)", notCovered: ID_FN },
-  { file: "lib/tickets/supabase-store.ts", fn: "recordPush", tables: ["from:ticket_runs"], entry: "recordPush", how: "the webhook and the reconcile of the user's run (the id comes from the run row)", notCovered: ID_FN },
-  { file: "lib/tickets/supabase-store.ts", fn: "markInProgress", tables: ["from:ticket_runs"], entry: "markInProgress", how: "the webhook and the reconcile of the user's run (the id comes from the run row)", notCovered: ID_FN },
-  { file: "lib/tickets/supabase-store.ts", fn: "listUnpassedMerges", tables: ["from:ticket_runs"], entry: "listUnpassedMerges", how: "the webhook and the reconcile of the user's run (the id comes from the run row)", notCovered: ID_FN },
-  { file: "lib/tickets/supabase-store.ts", fn: "listUnpassedPrNumbers", tables: ["from:activity"], entry: "listUnpassedPrNumbers", how: "the webhook and the reconcile of the user's run (the id comes from the run row)", notCovered: ID_FN },
-  { file: "lib/tickets/supabase-store.ts", fn: "addActivity", tables: ["from:activity"], entry: "addActivity", how: "the webhook and the reconcile of the user's run (the id comes from the run row)", notCovered: ID_FN },
-  { file: "lib/reviews/supabase-store.ts", fn: "update", tables: ["from:reviews"], entry: "update", how: "the review worker (the id of a review row it claimed)", notCovered: ID_FN },
-  { file: "lib/reviews/supabase-store.ts", fn: "setLeaseUntil", tables: ["from:reviews"], entry: "setLeaseUntil", how: "the review worker (the id of a review row it claimed)", notCovered: ID_FN },
-  { file: "lib/reviews/supabase-store.ts", fn: "listPendingIds", tables: ["from:reviews"], entry: "listPendingIds", how: "the review worker (the id of a review row it claimed)", notCovered: ID_FN },
+  { file: "lib/tickets/supabase-store.ts", fn: "recordBranchHead", tables: ["rpc:ticket_record_branch_head"], entry: "handleTicketEvent, reconcile", how: "the webhook (handleTicketEvent, the run is found by the repository id of the signed event) and reconcile (screens, cron): the id comes from the run row", notCovered: SQL_FN },
+  { file: "lib/tickets/supabase-store.ts", fn: "linkPr", tables: ["rpc:ticket_link_pr"], entry: "handleTicketEvent, reconcile", how: "the webhook (handleTicketEvent, the run is found by the repository id of the signed event) and reconcile (screens, cron): the id comes from the run row", notCovered: SQL_FN },
+  { file: "lib/tickets/supabase-store.ts", fn: "unlinkPr", tables: ["rpc:ticket_unlink_pr"], entry: "handleTicketEvent, reconcile", how: "the webhook (handleTicketEvent, the run is found by the repository id of the signed event) and reconcile (screens, cron): the id comes from the run row", notCovered: SQL_FN },
+  { file: "lib/tickets/supabase-store.ts", fn: "applyTestRun", tables: ["rpc:ticket_apply_run"], entry: "handleTicketEvent, reconcile", how: "the webhook (handleTicketEvent, the run is found by the repository id of the signed event) and reconcile (screens, cron): the id comes from the run row", notCovered: SQL_FN },
+  { file: "lib/tickets/supabase-store.ts", fn: "mergeTicket", tables: ["rpc:ticket_merge"], entry: "handleTicketEvent, reconcile", how: "the webhook (handleTicketEvent, the run is found by the repository id of the signed event) and reconcile (screens, cron): the id comes from the run row", notCovered: SQL_FN },
+  { file: "lib/tickets/supabase-store.ts", fn: "applyMergedRun", tables: ["rpc:ticket_apply_merged_run"], entry: "handleTicketEvent, reconcile", how: "the webhook (handleTicketEvent, the run is found by the repository id of the signed event) and reconcile (screens, cron): the id comes from the run row", notCovered: SQL_FN },
+  { file: "lib/tickets/supabase-store.ts", fn: "settleSprint", tables: ["rpc:sprint_settle"], entry: "handleTicketEvent, reconcile", how: "the webhook (handleTicketEvent, the run is found by the repository id of the signed event) and reconcile (screens, cron): the id comes from the run row", notCovered: SQL_FN },
+  { file: "lib/tickets/supabase-store.ts", fn: "insertTicketRuns", tables: ["from:ticket_runs"], entry: "handleTicketEvent, reconcile", how: "the webhook (handleTicketEvent, the run is found by the repository id of the signed event) and reconcile (screens, cron): the id comes from the run row", notCovered: ID_FN },
+  { file: "lib/tickets/supabase-store.ts", fn: "recordBranch", tables: ["from:ticket_runs"], entry: "handleTicketEvent, reconcile", how: "the webhook (handleTicketEvent, the run is found by the repository id of the signed event) and reconcile (screens, cron): the id comes from the run row", notCovered: ID_FN },
+  { file: "lib/tickets/supabase-store.ts", fn: "setBranch", tables: ["from:ticket_runs"], entry: "handleTicketEvent, reconcile", how: "the webhook (handleTicketEvent, the run is found by the repository id of the signed event) and reconcile (screens, cron): the id comes from the run row", notCovered: ID_FN },
+  { file: "lib/tickets/supabase-store.ts", fn: "isBranchObservationStale", tables: ["from:ticket_runs"], entry: "handleTicketEvent, reconcile", how: "the webhook (handleTicketEvent, the run is found by the repository id of the signed event) and reconcile (screens, cron): the id comes from the run row", notCovered: ID_FN },
+  { file: "lib/tickets/supabase-store.ts", fn: "recordPush", tables: ["from:ticket_runs"], entry: "handleTicketEvent, reconcile", how: "the webhook (handleTicketEvent, the run is found by the repository id of the signed event) and reconcile (screens, cron): the id comes from the run row", notCovered: ID_FN },
+  { file: "lib/tickets/supabase-store.ts", fn: "markInProgress", tables: ["from:ticket_runs"], entry: "handleTicketEvent, reconcile", how: "the webhook (handleTicketEvent, the run is found by the repository id of the signed event) and reconcile (screens, cron): the id comes from the run row", notCovered: ID_FN },
+  { file: "lib/tickets/supabase-store.ts", fn: "listUnpassedMerges", tables: ["from:ticket_runs"], entry: "handleTicketEvent, reconcile", how: "the webhook (handleTicketEvent, the run is found by the repository id of the signed event) and reconcile (screens, cron): the id comes from the run row", notCovered: ID_FN },
+  { file: "lib/tickets/supabase-store.ts", fn: "listUnpassedPrNumbers", tables: ["from:activity"], entry: "handleTicketEvent, reconcile", how: "the webhook (handleTicketEvent, the run is found by the repository id of the signed event) and reconcile (screens, cron): the id comes from the run row", notCovered: ID_FN },
+  { file: "lib/tickets/supabase-store.ts", fn: "addActivity", tables: ["from:activity"], entry: "handleTicketEvent, reconcile", how: "the webhook (handleTicketEvent, the run is found by the repository id of the signed event) and reconcile (screens, cron): the id comes from the run row", notCovered: ID_FN },
   { file: "lib/standup/store.ts", fn: "addActivity", tables: ["from:activity"], entry: "ensureStandupsForRun", how: "ensureStandups for the same run", test: "tests/isolation-writers.test.ts" },
-  { file: "lib/retro/store.ts", fn: "getRun", tables: ["from:sprint_runs"], entry: "retroFeedbackAction", how: "saveRetroFeedback compares run.user_id with the session user", test: "tests/isolation-actions.test.ts" },
-  { file: "lib/projects/store.ts", fn: "completeRun", tables: ["from:sprint_runs"], entry: "startProject", how: "startProject with the run it reserved for the session user", test: "tests/isolation-writers.test.ts" },
   { file: "lib/standup/store.ts", fn: "listPending", tables: ["from:ticket_runs", "from:standups", "from:activity", "from:users"], entry: "ensureStandupsForRun", how: "ensureStandupsForRun(view.run.id) with the id of loadSprintView", test: "tests/isolation-writers.test.ts" },
   { file: "lib/standup/store.ts", fn: "insert", tables: ["from:standups"], entry: "ensureStandupsForRun", how: "ensureStandups for the same run", test: "tests/isolation-writers.test.ts" },
   { file: "lib/retro/load.ts", fn: "loadRetro", tables: ["from:sprint_runs", "from:retro_feedback"], entry: "loadRetro", how: "loadSprintView of the session user (run.id)", test: "tests/isolation-reads.test.ts" },
@@ -166,7 +148,7 @@ export const ID_ONLY: IdOnly[] = [
  * switched against its CANARY. `why` instead of a case = no case, and the reason (not a student's request, or covered through another entry).
  */
 type Cover = { place: string; fn: string; entry?: string; case?: string; canary?: false; why?: string }
-const CASE_FILES = ["tests/isolation-reads.test.ts", "tests/isolation-actions.test.ts", "tests/isolation-writers.test.ts"]
+const CASE_FILES = ["tests/isolation-reads.test.ts", "tests/isolation-actions.test.ts", "tests/isolation-writers.test.ts", "tests/isolation-guarded-ids.test.ts"]
 const CRON = "cron: all users with a deletion mark; no student request and no user id from a request"
 const USER_COVER: Cover[] = [
   { place: "lib/account/store.ts|from:users", fn: "getUser", case: "account store: getUser" },
@@ -180,6 +162,23 @@ const USER_COVER: Cover[] = [
   { place: "lib/account/store.ts|from:sprint_runs", fn: "listPending", why: CRON },
   { place: "lib/account/user-gone.ts|from:users", fn: "isUserGone", case: "isUserGone (only B is marked: true only for B)" },
   { place: "lib/chat/store.ts|from:ticket_runs", fn: "getTicket", case: "chat store: getTicket (ticket run id of the other user as hostile input)" },
+  { place: "lib/chat/store.ts|from:chat_messages", fn: "listHistory", case: "chat store: listHistory (ticket run id of the other user as hostile input)" },
+  { place: "lib/chat/store.ts|from:chat_messages", fn: "addExchange", entry: "sendKaiMessageAction", case: "sendKaiMessageAction (own ticket run)", canary: false },
+  { place: "lib/chat/store.ts|from:chat_messages", fn: "addKaiNote", entry: "offerHelpAfterSecondRed", case: "offerHelpAfterSecondRed (two red runs of the own ticket run)", canary: false },
+  { place: "lib/chat/store.ts|from:ai_calls", fn: "usedMessages", case: "chat store: usedMessages (ticket run id of the other user as hostile input)" },
+  { place: "lib/chat/store.ts|from:ai_calls", fn: "hasChatInFlight", case: "chat store: hasChatInFlight (ticket run id of the other user as hostile input)" },
+  { place: "lib/chat/store.ts|from:activity", fn: "recentTestRuns", case: "chat store: recentTestRuns (ticket run id of the other user as hostile input)" },
+  { place: "lib/dashboard/ticket-status-store.ts|from:reviews", fn: "reviewStateForHead", case: "status endpoint store: reviewStateForHead (ticket run id of the other user as hostile input)" },
+  { place: "lib/reviews/supabase-store.ts|from:reviews", fn: "listEarlierAnalyses", case: "review store: listEarlierAnalyses (ticket run id of the other user as hostile input)" },
+  { place: "lib/reviews/supabase-store.ts|from:reviews", fn: "findReusable", case: "review store: findReusable (ticket run id of the other user as hostile input)" },
+  { place: "lib/reviews/supabase-store.ts|from:reviews", fn: "findPaidError", case: "review store: findPaidError (ticket run id of the other user as hostile input)" },
+  { place: "lib/reviews/supabase-store.ts|from:reviews", fn: "findPreviousAnalysis", case: "review store: findPreviousAnalysis (ticket run id of the other user as hostile input)" },
+  { place: "lib/reviews/supabase-store.ts|from:reviews", fn: "findForHead", case: "review store: findForHead (ticket run id of the other user as hostile input)" },
+  { place: "lib/reviews/supabase-store.ts|from:reviews", fn: "update", why: "not covered, RL-50: the review worker writes the row it claimed, guarded by id + lease_token + status (the token is held only by the claimer); the interface is shared by the worker, give-up and their tests" },
+  { place: "lib/reviews/supabase-store.ts|from:reviews", fn: "setLeaseUntil", why: "not covered, RL-50: the same guard as update (id + lease_token + status), called only by the worker that holds the lease" },
+  { place: "lib/reviews/supabase-store.ts|from:reviews", fn: "listPendingIds", why: "not covered, RL-50: a scan of all pending reviews of all users by the cron (system, no id from a request); it takes no id, only a limit" },
+  { place: "lib/reviews/supabase-store.ts|from:ticket_runs", fn: "loadTicket", case: "review store: loadTicket (ticket run id of the other user as hostile input)" },
+  { place: "lib/reviews/supabase-store.ts|from:ticket_runs", fn: "loadTicketContent", case: "review store: loadTicketContent (ticket run id of the other user as hostile input)" },
   { place: "lib/dashboard/load-sprint.ts|from:sprint_runs", fn: "findRun", case: "loadSprintView (active sprint)" },
   { place: "lib/dashboard/load-sprint.ts|from:memories", fn: "loadActivity", case: "loadActivity (feed with the notes of memory)" },
   { place: "lib/dashboard/load-sprint.ts|from:activity", fn: "loadActivity", case: "loadActivity (feed with the notes of memory)" },
@@ -194,7 +193,7 @@ const USER_COVER: Cover[] = [
   { place: "lib/memory/store.ts|rpc:upsert_memory", fn: "upsert", case: "memory store: upsert (rpc upsert_memory)", canary: false },
   { place: "lib/projects/store.ts|from:sprint_runs", fn: "findRun", case: "start store: findRun" },
   { place: "lib/projects/store.ts|from:sprint_runs", fn: "reserveRun", case: "startProject (reserveRun and completeRun for the acting user)", canary: false },
-  { place: "lib/projects/store.ts|from:sprint_runs", fn: "completeRun", case: "completeRun (the run reserved for the acting user)", canary: false },
+  { place: "lib/projects/store.ts|from:sprint_runs", fn: "completeRun", case: "completeRun (run of the other user as hostile input)" },
   { place: "lib/projects/store.ts|from:sprint_runs", fn: "setInviteStatus", case: "start store: setInviteStatus (repo id of the other user as hostile input)" },
   { place: "lib/projects/store.ts|from:sprint_runs", fn: "touchInviteChecked", case: "start store: touchInviteChecked (repo id of the other user)" },
   { place: "lib/projects/store.ts|from:users", fn: "getUser", case: "start store: getUser" },
@@ -203,7 +202,7 @@ const USER_COVER: Cover[] = [
   { place: "lib/retro/facts.ts|from:reviews", fn: "loadReviewRows", entry: "loadRetro", case: "screen Retro: loadRetro" },
   { place: "lib/retro/facts.ts|from:ticket_blocks", fn: "loadBlockedRuns", case: "retro facts: loadBlockedRuns" },
   { place: "lib/retro/store.ts|from:sprint_runs", fn: "lastFinishedRun", case: "retro store: lastFinishedRun" },
-  { place: "lib/retro/store.ts|from:sprint_runs", fn: "getRun", why: "id-only (listed in ID_ONLY)" },
+  { place: "lib/retro/store.ts|from:sprint_runs", fn: "getRun", entry: "retroFeedbackAction", case: "retroFeedbackAction (finished sprint run of the other user as hostile input)" },
   { place: "lib/retro/store.ts|from:retro_feedback", fn: "insertFeedback", entry: "retroFeedbackAction", case: "retroFeedbackAction (own finished sprint run)", canary: false },
   { place: "lib/retro/store.ts|rpc:start_next_sprint", fn: "startNext", case: "startNextSprintAction (no input: only the user of the session)" },
   { place: "lib/tickets/read.ts|from:ticket_runs", fn: "recordRead", case: "recordRead (code that both users have)" },
