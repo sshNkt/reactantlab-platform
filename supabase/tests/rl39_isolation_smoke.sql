@@ -1,12 +1,14 @@
 -- RL-39 smoke test of the data isolation between students against a real local database (CI job `migrations`, after all migrations).
 -- What it proves: the row level security policies and the privileges of the client roles (`anon`, `authenticated`), i.e. everything
 -- the browser can reach and what `loadRun` / the session / the gate rely on. What it does NOT prove: the filters of the queries that
--- the server makes with the secret key (service_role bypasses RLS) - those are covered by the stub tests (tests/isolation-*.test.ts).
+-- the server makes with the secret key (service_role bypasses RLS) - those are covered by the stub tests (tests/isolation-*.test.ts: two
+-- students in a fake that really filters, with a canary mode; tests/isolation-guard.test.ts lists every place that reads the database).
 -- One transaction, rolled back at the end; no keys, no external services.
 -- Run from the repository root (the catalog query file is read by a relative path, with `cat`):
 --   psql "$LOCAL_DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/rl39_isolation_smoke.sql
 -- The catalog checks live in supabase/queries/rl39_isolation_catalog.sql (the same file the owner runs on production); here they are
--- run three times: on the clean schema (must return nothing), and after planted violations (every check must fire).
+-- run three times: on the clean schema (must return nothing), and after planted violations (every check must fire, the policy checks each on
+-- its own table). Not planted: client_role_bypassrls (changing BYPASSRLS of a role needs a superuser, which the CI role may not be).
 begin;
 
 -- 1. Two students with a full set of rows; B and the shape of the `loadRun` query; writes and foreign tables from the client roles.
@@ -267,7 +269,14 @@ $$;
 grant select, insert on public.rl39_probe to authenticated;                      -- authenticated_unexpected_table
 grant select on public.rl39_probe to anon;                                       -- anon_privilege
 grant usage on sequence public.rl39_probe_id_seq to anon;                        -- sequence_privilege
-create policy rl39_probe_all on public.rl39_probe for all to public using (true); -- policy_unexpected
+create policy rl39_probe_all on public.rl39_probe for all to public using (true); -- policy_name
+alter policy standups_select_own on public.standups using ((select auth.uid()) is not null);  -- policy_qual (the old check by the substring auth.uid() would pass it)
+alter policy chat_messages_select_own on public.chat_messages to public;                      -- policy_roles
+drop policy ticket_blocks_select_own on public.ticket_blocks;
+create policy ticket_blocks_select_own on public.ticket_blocks for all to authenticated using ((select auth.uid()) = user_id);  -- policy_cmd
+drop policy users_select_own on public.users;
+create policy users_select_own on public.users as restrictive for select to authenticated using ((select auth.uid()) = id);     -- policy_permissive
+grant create on schema public to anon;                                           -- schema_public_create
 drop policy memories_select_own on public.memories;                              -- policy_missing
 revoke select on public.users from authenticated;                                -- authenticated_select_missing
 grant insert on public.chat_messages to authenticated;                           -- authenticated_not_select_only
@@ -288,10 +297,20 @@ declare
 begin
   select string_agg(c, ', ') into v_missing from unnest(array[
     'rls_off', 'view_not_invoker', 'matview_or_foreign_table', 'anon_privilege', 'authenticated_unexpected_table', 'authenticated_not_select_only',
-    'authenticated_select_missing', 'sequence_privilege', 'policy_unexpected', 'policy_missing', 'function_security_definer',
-    'function_execute_client', 'function_execute_public', 'schema_private_access', 'default_acl_client', 'default_acl_functions_public'
+    'authenticated_select_missing', 'sequence_privilege', 'policy_name', 'policy_cmd', 'policy_roles', 'policy_permissive', 'policy_qual',
+    'policy_missing', 'function_security_definer', 'function_execute_client', 'function_execute_public', 'schema_private_access',
+    'schema_public_create', 'default_acl_client', 'default_acl_functions_public'
   ]) c where not exists (select 1 from rl39_catalog_planted p where p.check_name = c);
   if v_missing is not null then raise exception 'smoke d: the catalog did not fire for: %', v_missing; end if;
+  -- each branch of the policy check fires on ITS table, and only the planted ones do
+  select string_agg(w, ', ') into v_missing from unnest(array[
+    'policy_qual|standups.standups_select_own', 'policy_roles|chat_messages.chat_messages_select_own', 'policy_cmd|ticket_blocks.ticket_blocks_select_own',
+    'policy_permissive|users.users_select_own', 'policy_missing|public.memories', 'policy_name|rl39_probe.rl39_probe_all'
+  ]) w where not exists (select 1 from rl39_catalog_planted p where p.check_name || '|' || p.object = w);
+  if v_missing is not null then raise exception 'smoke d: a policy check did not fire on its table: %', v_missing; end if;
+  if exists (select 1 from rl39_catalog_planted where check_name like 'policy\_%' and object !~ '^(standups|chat_messages|ticket_blocks|users|public.memories|rl39_probe)') then
+    raise exception 'smoke d: a policy check fired on a table that was not planted';
+  end if;
 end;
 $$;
 
