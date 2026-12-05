@@ -82,4 +82,24 @@ describe("safeDetail: repository names (RL-41)", () => {
       vi.unstubAllEnvs()
     }
   })
+
+  it("masks the organization in any case, with a .git suffix, and falls back to the sprint mask without GITHUB_ORG", () => {
+    vi.stubEnv("GITHUB_ORG", "ReactantLab-Dev")
+    try {
+      expect(safeDetail(new Error("x reactantlab-dev/anything y"))).toBe('name=Error message="x <repo> y"')
+      expect(safeDetail(new Error("x reactantlab-dev/anything.git y"))).toBe('name=Error message="x <repo> y"')
+      vi.stubEnv("GITHUB_ORG", "")
+      expect(safeDetail(new Error("x some-org/slotly-octo-cat y"))).toBe('name=Error message="x <repo> y"')
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it("cuts a very long text before the masks run (fast) and still masks tokens, URLs and JWTs", () => {
+    const started = Date.now()
+    safeDetail(new Error("a.".repeat(100_000)))
+    expect(Date.now() - started).toBeLessThan(500)
+    const out = safeDetail(new Error("https://x.test/a?t=1 ghs_abc123 eyJhbGciOi.eyJpc3MiOi.sig Bearer zzz"))
+    expect(out).toBe('name=Error message="<url> <redacted> <redacted> Bearer <redacted>"')
+  })
 })

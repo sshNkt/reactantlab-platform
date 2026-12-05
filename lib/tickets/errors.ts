@@ -144,6 +144,8 @@ const SPRINT_REPO = /\b[A-Za-z0-9_.-]+\/(?:slotly|p\d+)-[A-Za-z0-9_.-]+/gi
 /**
  * RL-41: a repository name holds a student's login. Masks `<org>/<repo>` for the configured organization (GITHUB_ORG, not a secret) and
  * any `owner/slotly-...` or `owner/p<n>-...`; other `a/b` text (paths, fractions) stays readable for debugging.
+ * Known limits: a bare repository name without an owner and a login on its own are not masked; the fallback mask knows only the prefixes
+ * of the learning repositories.
  */
 function maskRepoNames(text: string): string {
   const org = process.env.GITHUB_ORG?.trim()
@@ -152,6 +154,9 @@ function maskRepoNames(text: string): string {
   return withOrg.replace(SPRINT_REPO, "<repo>")
 }
 
+/** The message is cut to this length before any mask runs (the masks are regexes; a very long text must not make them slow). */
+const MAX_RAW_MESSAGE = 2000
+
 /**
  * A short description of an error for the log, safe to print: the class name and the message, with URLs (query strings and all), tokens,
  * `Bearer` values, JWTs and repository names (`org/repo`) cut out, at most 200 characters. Never headers, request bodies or the `request` object of octokit errors.
@@ -159,7 +164,7 @@ function maskRepoNames(text: string): string {
 export function safeDetail(e: unknown): string {
   if (e instanceof DbError) return `what="${e.what}"${e.code === null ? "" : ` code=${e.code}`}`
   const name = e instanceof Error ? e.name : typeof e
-  const raw = e instanceof Error ? e.message : ""
+  const raw = e instanceof Error ? e.message.slice(0, MAX_RAW_MESSAGE) : ""
   const cleaned = raw
     .replace(/https?:\/\/\S+/gi, "<url>")
     .replace(/\b(Bearer|token|Basic)\s+\S+/gi, "$1 <redacted>")

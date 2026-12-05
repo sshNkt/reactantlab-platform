@@ -2,10 +2,17 @@ import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 
-/** RL-41: a console call in the platform code never interpolates a repository name or a student's data. */
+/**
+ * RL-41: a console call in the platform code never interpolates a repository name or a student's data, and never prints a bare error
+ * (its message can hold a URL, a path with a login, a driver text). This scanner is a safety net, not a guarantee: it reads the text of
+ * direct `console.*` calls only, so a call through a wrapper (`deps.log.error(...)`) or a value built elsewhere is invisible to it.
+ */
 const ROOT = process.cwd()
 const SKIP = [join("lib", "reviews", "eval")]
-const FORBIDDEN = /\b(repo|login|github_id|email|full_name|github_login)\b/
+const NAMES = "repo|repoName|repo_name|login|githubLogin|github_login|userLogin|github_id|githubId|email|full_name|fullName|owner"
+const FORBIDDEN = new RegExp(`\\b(${NAMES})\\b`)
+/** A bare error value or its text: `e`, `err`, `error`, `cause`, `fooError`, `x.message`, `x.stack`. Wrapped in codeText/errorLine/safeDetail it is a call, not bare. */
+const BARE_ERROR = /^(?:e|err|error|cause|exception|\w*Error)$|\.(?:message|stack)$/
 
 function files(dir: string): string[] {
   return readdirSync(join(ROOT, dir), { withFileTypes: true }).flatMap((e) => {
@@ -32,12 +39,38 @@ function consoleCalls(source: string): string[] {
   return calls
 }
 
-/** Only the interpolated parts `${...}` and bare identifiers after the first string argument matter; plain words in text do not. */
+/** Splits the text of a call at top-level commas (strings and template literals are replaced first so their commas do not count). */
+function topLevelArgs(call: string): string[] {
+  const open = call.indexOf("(")
+  const inner = call.slice(open + 1, call.lastIndexOf(")"))
+  const args: string[] = []
+  let depth = 0
+  let cur = ""
+  for (const ch of inner) {
+    if ("([{".includes(ch)) depth++
+    if (")]}".includes(ch)) depth--
+    if (ch === "," && depth === 0) {
+      args.push(cur.trim())
+      cur = ""
+    } else cur += ch
+  }
+  if (cur.trim() !== "") args.push(cur.trim())
+  return args
+}
+
+/** What is wrong with a console call, if anything: forbidden names or bare errors in `${...}` and in arguments after the message. */
 function risky(call: string): string[] {
   const hits: string[] = []
-  for (const part of call.matchAll(/\$\{([^}]*)\}/g)) if (FORBIDDEN.test(part[1])) hits.push(part[0])
-  const rest = call.replace(/`[^`]*`|"[^"]*"|'[^']*'/g, (s) => (s.startsWith("`") ? "" : '""'))
-  if (/,\s*[\w.?]*\b(repo|login|github_id|email|full_name|github_login)\b/.test(rest) || /\+\s*[\w.]*\b(repo|login|github_id|email|full_name)\b/.test(rest)) hits.push("argument")
+  for (const part of call.matchAll(/\$\{([^}]*)\}/g)) {
+    if (FORBIDDEN.test(part[1])) hits.push(part[0])
+    if (BARE_ERROR.test(part[1].trim())) hits.push(part[0])
+  }
+  const stripped = call.replace(/`[^`]*`|"[^"]*"|'[^']*'/g, '""')
+  for (const arg of topLevelArgs(stripped)) {
+    if (arg === '""') continue
+    if (FORBIDDEN.test(arg)) hits.push(arg)
+    if (BARE_ERROR.test(arg)) hits.push(arg)
+  }
   return hits
 }
 
@@ -56,6 +89,24 @@ describe("console calls in lib and app", () => {
   it("the scanner recognizes a violation", () => {
     expect(risky("console.error(`x ${run.repo}`)")).not.toEqual([])
     expect(risky("console.error('x', user.github_login)")).not.toEqual([])
+    expect(risky("console.error(`x ${repoName}`)")).not.toEqual([])
+    expect(risky("console.error(`x ${pr.fullName}`)")).not.toEqual([])
+    expect(risky("console.error('x', githubLogin)")).not.toEqual([])
+    expect(risky("console.error(`x ${owner}`)")).not.toEqual([])
+    expect(risky("console.error(`x ${repo.full_name}`)")).not.toEqual([])
+    expect(risky("console.error('x', error)")).not.toEqual([])
+    expect(risky("console.error('x', e)")).not.toEqual([])
+    expect(risky("console.error('x', err.message)")).not.toEqual([])
+    expect(risky("console.error(`x ${error}`)")).not.toEqual([])
+    expect(risky("console.error(`x ${e.message}`)")).not.toEqual([])
+    expect(risky("console.error(`x ${dbError}`)")).not.toEqual([])
+  })
+
+  it("the scanner accepts safe calls", () => {
     expect(risky('console.error("repository name is bad")')).toEqual([])
+    expect(risky("console.error(`x ${codeText(error)}`)")).toEqual([])
+    expect(risky("console.error(`${errorLine('where', e)} ${safeDetail(e)}`)")).toEqual([])
+    expect(risky("console.error('x', codeText(e))")).toEqual([])
+    expect(risky("console.info(`pr #${pr.number} of ${ticket.code}`)")).toEqual([])
   })
 })
