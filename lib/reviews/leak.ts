@@ -17,17 +17,17 @@ const COMMAND = /^(npm|npx|git)\b/
 export const collapse = (text: string): string => text.replace(/\s+/g, " ").trim()
 /**
  * Comparison form, applied the same way to the notes fragments, Ana's text and the student's diff code: all whitespace removed (`eq(a, b)` and `eq(a,b)` are the same),
- * identifier quotes (`"` and backtick) removed, lower case, and table/object qualifiers (`bookings.status` -> `status`) dropped. Both sides are normalized alike,
- * so a real leak written in another case, with other quotes or without a qualifier is still caught, and student code that quotes or qualifies identifiers
- * (`WHERE "bookings"."status" = 'active'`) is not mistaken for a leak when Ana writes the same condition plainly (`WHERE status = 'active'`).
+ * identifier quotes (`"` and backtick) removed, lower case. One more thing is removed before the quotes: a quoted qualifier in front of a quoted identifier
+ * (`"bookings"."status"` -> `"status"`), because drizzle-kit writes `WHERE "bookings"."status" = 'active'` while Ana writes `WHERE status = 'active'`.
+ * Only `"ident".` and `` `ident`. `` before a quoted identifier are removed (the same on all three sides); unquoted qualifiers (`services.isActive`, `router.refresh()`) stay,
+ * so code is never shortened below what it says. Both sides are normalized alike, so a real leak in another case or with other quotes is still caught.
  * Single quotes (SQL string literals) stay. Lengths (MIN_FRAGMENT, WINDOW) are counted on this form.
  */
 const normalize = (text: string): string =>
   text
+    .replace(/(["`])[A-Za-z_][A-Za-z0-9_]*\1\.(?=["`][A-Za-z_])/g, "")
     .replace(/["`]/g, "")
     .toLowerCase()
-    // before whitespace is removed: `where bookings.status` must not read as the qualifier `wherebookings.`
-    .replace(/\b[a-z_][a-z0-9_$]*\.(?=[a-z_$])/g, "")
     .replace(/\s+/g, "")
 
 /** A fragment as compared: normalized, without leading dots (`.where(x)` and `where(x)` are the same). */
