@@ -34,7 +34,8 @@ export type DeletionSweepCounts = { checked: number; deleted: number; pending: n
  * RL-16: first thing of the cron. Finishes deletions that were confirmed (mark older than 10 minutes, lease free) in order of
  * `deletion_claimed_at`, at most DELETION_SWEEP_LIMIT users and DELETION_SWEEP_BUDGET_MS. One user failing does not stop the others.
  * While GitHub is paused only users without repositories are taken (their deletion needs no GitHub). Then the payloads of deliveries of
- * repositories without a live run are blanked (closes the window between the webhook lookup and the deletion).
+ * repositories without a live run are blanked (closes the window between the webhook lookup and the deletion), and (RL-41) the payload and
+ * repository name of every delivery older than PAYLOAD_RETENTION_DAYS are blanked (the row stays for dedupe).
  */
 export async function sweepDeletions(deps: DeletionSweepDeps): Promise<DeletionSweepCounts> {
   const now = deps.now ?? Date.now
