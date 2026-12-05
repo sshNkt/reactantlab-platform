@@ -1,6 +1,7 @@
 import { App } from "@octokit/app";
 import { Octokit } from "@octokit/rest";
 import { requireEnv } from "./env.ts";
+import { githubLog } from "./log.ts";
 import { readPrivateKey } from "./private-key.ts";
 
 /** Server-only. The private key comes from GITHUB_APP_PRIVATE_KEY (PEM), locally also from a file outside the project at GITHUB_APP_PRIVATE_KEY_PATH. */
@@ -9,7 +10,11 @@ export function createGitHubApp(): App {
   return new App({
     appId: requireEnv("GITHUB_APP_ID"),
     privateKey,
-    Octokit: Octokit.defaults({ userAgent: "reactantlab-platform" }),
+    // `request.log` is where @octokit/request writes deprecation warnings (it falls back to console otherwise). Defaults are merged
+    // shallowly, so this is the only request option; add fetch/timeouts here together with it.
+    Octokit: Octokit.defaults({ userAgent: "reactantlab-platform", request: { log: githubLog } }),
+    // RL-41: no request paths (they hold repository names with logins) in logs; installation clients inherit it.
+    log: githubLog,
   });
 }
 

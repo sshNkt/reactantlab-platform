@@ -138,22 +138,39 @@ export function logError(where: string, e: unknown, prefix = "tickets"): void {
   console.error(errorLine(where, e, prefix))
 }
 
+/** Learning repositories are named `slotly-<login>` / `p<n>-...`: such `owner/name` pairs are masked even when the organization is unknown. */
+const SPRINT_REPO = /\b[A-Za-z0-9_.-]+\/(?:slotly|p\d+)-[A-Za-z0-9_.-]+/gi
+
+/**
+ * RL-41: a repository name holds a student's login. Masks `<org>/<repo>` for the configured organization (GITHUB_ORG, not a secret) and
+ * any `owner/slotly-...` or `owner/p<n>-...`; other `a/b` text (paths, fractions) stays readable for debugging.
+ * Known limits: a bare repository name without an owner and a login on its own are not masked; the fallback mask knows only the prefixes
+ * of the learning repositories.
+ */
+function maskRepoNames(text: string): string {
+  const org = process.env.GITHUB_ORG?.trim()
+  const escaped = org ? org.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") : ""
+  const withOrg = escaped === "" ? text : text.replace(new RegExp(`\\b${escaped}/[A-Za-z0-9_.-]+`, "gi"), "<repo>")
+  return withOrg.replace(SPRINT_REPO, "<repo>")
+}
+
+/** The message is cut to this length before any mask runs (the masks are regexes; a very long text must not make them slow). */
+const MAX_RAW_MESSAGE = 2000
+
 /**
  * A short description of an error for the log, safe to print: the class name and the message, with URLs (query strings and all), tokens,
- * `Bearer` values and JWTs cut out, at most 200 characters. Never headers, request bodies or the `request` object of octokit errors.
+ * `Bearer` values, JWTs and repository names (`org/repo`) cut out, at most 200 characters. Never headers, request bodies or the `request` object of octokit errors.
  */
 export function safeDetail(e: unknown): string {
   if (e instanceof DbError) return `what="${e.what}"${e.code === null ? "" : ` code=${e.code}`}`
   const name = e instanceof Error ? e.name : typeof e
-  const raw = e instanceof Error ? e.message : ""
-  const message = raw
+  const raw = e instanceof Error ? e.message.slice(0, MAX_RAW_MESSAGE) : ""
+  const cleaned = raw
     .replace(/https?:\/\/\S+/gi, "<url>")
     .replace(/\b(Bearer|token|Basic)\s+\S+/gi, "$1 <redacted>")
     .replace(/\b(gh[pousr]_|github_pat_)[A-Za-z0-9_]+/g, "<redacted>")
     .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g, "<redacted>")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 200)
+  const message = maskRepoNames(cleaned).replace(/\s+/g, " ").trim().slice(0, 200)
   return message === "" ? `name=${name}` : `name=${name} message="${message}"`
 }
 
