@@ -19,7 +19,7 @@ export type MergedPull = { number: number; headSha: string; mergedAt: string | n
  */
 export async function handleMergedPull(deps: TicketDeps, loop: Loop, ticket: TicketRun, pr: MergedPull): Promise<"done" | "unpassed" | "ignored"> {
   if (pr.baseRef !== DEFAULT_BRANCH) {
-    console.info(`[tickets] pr #${pr.number} merged into ${pr.baseRef}, not ${DEFAULT_BRANCH}: ${ticket.code} is not closed`)
+    console.info(`[tickets] pr #${pr.number} merged into a branch other than ${DEFAULT_BRANCH}: ${ticket.code} is not closed`)
     return "ignored"
   }
   const outcome = await deps.store.mergeTicket(ticket.id, { pr: pr.number, headSha: pr.headSha, mergedAt: pr.mergedAt ?? isoNow(deps), repoUrl: loop.repoUrl, observedAt: pr.updatedAt })

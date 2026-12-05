@@ -9,10 +9,13 @@ export const DELETION_SWEEP_LIMIT = 5
 export const UNARCHIVE_MIN_LEFT_MS = 10_000
 /** Rows of github_events blanked per sweep. */
 export const REDACT_BATCH = 500
+/** RL-41: payload and repository name of a github_events row are blanked after this many days (the row stays for dedupe). */
+export const PAYLOAD_RETENTION_DAYS = 30
 
 export type DeletionSweepStore = {
   listPending(limit: number, leaseSeconds: number, opts: { onlyWithoutRepos: boolean }): Promise<string[]>
   redactOrphans(limit: number): Promise<number>
+  redactExpired(olderThanDays: number, limit: number): Promise<number>
 }
 
 export type DeletionSweepDeps = {
@@ -25,7 +28,7 @@ export type DeletionSweepDeps = {
   limit?: number
 }
 
-export type DeletionSweepCounts = { checked: number; deleted: number; pending: number; failed: number; redacted: number }
+export type DeletionSweepCounts = { checked: number; deleted: number; pending: number; failed: number; redacted: number; expired: number }
 
 /**
  * RL-16: first thing of the cron. Finishes deletions that were confirmed (mark older than 10 minutes, lease free) in order of
@@ -37,7 +40,7 @@ export async function sweepDeletions(deps: DeletionSweepDeps): Promise<DeletionS
   const now = deps.now ?? Date.now
   const startedAt = now()
   const budget = deps.budgetMs ?? DELETION_SWEEP_BUDGET_MS
-  const counts: DeletionSweepCounts = { checked: 0, deleted: 0, pending: 0, failed: 0, redacted: 0 }
+  const counts: DeletionSweepCounts = { checked: 0, deleted: 0, pending: 0, failed: 0, redacted: 0, expired: 0 }
   const canUnarchive = () => budget - (now() - startedAt) >= UNARCHIVE_MIN_LEFT_MS
   const hasTime = () => now() - startedAt < budget
   try {
@@ -66,6 +69,11 @@ export async function sweepDeletions(deps: DeletionSweepDeps): Promise<DeletionS
   } catch (error) {
     console.error(`[account] cron redact failed ${codeText(error)}`)
   }
-  console.info(`[account] cron deletions checked=${counts.checked} deleted=${counts.deleted} pending=${counts.pending} failed=${counts.failed} redacted=${counts.redacted}`)
+  try {
+    counts.expired = await deps.store.redactExpired(PAYLOAD_RETENTION_DAYS, REDACT_BATCH)
+  } catch (error) {
+    console.error(`[account] cron redact expired failed ${codeText(error)}`)
+  }
+  console.info(`[account] cron deletions checked=${counts.checked} deleted=${counts.deleted} pending=${counts.pending} failed=${counts.failed} redacted=${counts.redacted} expired=${counts.expired}`)
   return counts
 }
