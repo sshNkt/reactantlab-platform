@@ -22,6 +22,9 @@ export const collapse = (text: string): string => text.replace(/\s+/g, " ").trim
  * Only `"ident".` and `` `ident`. `` before a quoted identifier are removed (the same on all three sides); unquoted qualifiers (`services.isActive`, `router.refresh()`) stay,
  * so code is never shortened below what it says. Both sides are normalized alike, so a real leak in another case or with other quotes is still caught.
  * Single quotes (SQL string literals) stay. Lengths (MIN_FRAGMENT, WINDOW) are counted on this form.
+ * Known limitation (RL-19 audit, p. 48): SQL that the student wrote by hand with another qualifier shape (`"bookings".` + a line break + `"status"`,
+ * `"bookings" . "status"`, `bookings."status"`, `bookings.status`) is not reduced to `"status"` in the diff, so when Ana answers `where status = 'active'`
+ * the answer is a false `reference_leak`. drizzle-kit does not write SQL like that; the rule is not widened.
  */
 const normalize = (text: string): string =>
   text
@@ -66,4 +69,18 @@ export function leaksReference(texts: ReadonlyArray<string>, notes: string | nul
   if (fragments.length === 0) return false
   const own = normalize(diffCode(diff))
   return texts.map(normalize).some((text) => fragments.some((f) => leaksFragment(f, text, own)))
+}
+
+/**
+ * Code in backticks (inline `code` or a fenced block) of `text` that the student's diff does not have, in the comparison form of this file.
+ * Names and code of the student's own change are not reported. For the format check of the evaluation (RL-19 p. 39); an unpaired backtick is not code.
+ */
+export function codeNotInDiff(text: string, diff: string): string[] {
+  const own = normalize(diffCode(diff))
+  const found: string[] = []
+  for (const m of text.matchAll(/```[^\n]*\n?([\s\S]*?)```|`([^`\n]+)`/g)) {
+    const fragment = normalize(m[1] ?? m[2] ?? "")
+    if (fragment !== "" && !own.includes(fragment)) found.push(m[1] ?? m[2])
+  }
+  return found
 }

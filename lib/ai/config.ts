@@ -47,12 +47,18 @@ export const CALL_TIMEOUT_MS: Record<AiPurpose, number> = {
 
 /**
  * Input caps in tokens. Haiku 5.5 costs 5x above 100 000 prompt tokens, so the cap keeps a margin under it (the estimate
- * is by characters, so it is not exact). Sonnet's cap is a sanity limit; the budget check also catches oversized prompts.
+ * is by UTF-8 bytes, so it is not exact). Sonnet's cap is a sanity limit; the budget check also catches oversized prompts.
  */
 export const MAX_INPUT_TOKENS: Record<ModelId, number> = {
   "claude-haiku-5-5": 90_000,
   "claude-sonnet-5-5": 200_000,
 }
 
-/** Conservative: code and non-English text give fewer characters per token than prose, so fewer here means more tokens. */
-export const CHARS_PER_TOKEN_ESTIMATE = 3
+/**
+ * Input estimate: UTF-8 bytes of the request divided by this. The aim is to overestimate, but it is not a guarantee: dense punctuation and rare characters can reach about 1 token per byte. The real usage is journaled
+ * and the budgets limit the damage.
+ * Eval run of 05.12 (RL-19): the real input was 11-25% above `characters / 3`, that is up to 1/2.4 tokens per byte for ASCII code and English, so 2 keeps a
+ * margin of about 20% over the worst case seen. Cyrillic and CJK take 2-3 bytes per character but fewer tokens per byte than ASCII, so counting bytes
+ * overestimates them more, which is the safe side. Keep equal to BYTES_PER_TOKEN_ESTIMATE of lib/reviews/eval/cost.ts (the script cannot import this file).
+ */
+export const BYTES_PER_TOKEN_ESTIMATE = 2

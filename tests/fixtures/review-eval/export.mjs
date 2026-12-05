@@ -109,15 +109,20 @@ for (const f of readdirSync(join(root, "supabase/migrations")).filter((x) => x.e
   const sql = readFileSync(join(root, "supabase/migrations", f), "utf8")
   for (const [code, text] of notesFromSql(sql, (q) => new Map(parseRows(q).map((r) => [r[2], r])))) notes.set(code, text)
 }
-const scopes = new Map([...scopeSql.matchAll(/\('(SLOT-\d+)', array\[(.*?)\], (\d+)\)/g)].map((m) => [m[1], { masks: [...m[2].matchAll(/'([^']+)'/g)].map((x) => x[1]), limit: Number(m[3]) }]))
+// Scope masks of a ticket from the rl30 migration: a missing ticket and a row of another shape are different, named errors.
+function scopeOf(code) {
+  if (!scopeSql.includes(`('${code}'`)) throw new Error(`ticket ${code} not found in the scope migration`)
+  const m = new RegExp(`\\('${code}', array\\[(.*?)\\], (\\d+)\\)`).exec(scopeSql)
+  if (!m) throw new Error(`ticket ${code}: the row in the scope migration is not "('${code}', array[...], <number>)"`)
+  return { masks: [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]), limit: Number(m[2]) }
+}
 
 const out = join(here)
 mkdirSync(join(out, "tickets"), { recursive: true })
 for (const code of ["SLOT-101", "SLOT-102", "SLOT-103"]) {
   const r = byCode.get(code)
   if (!r) throw new Error(`ticket ${code} not found in the content migration`)
-  const scope = scopes.get(code)
-  if (!scope) throw new Error(`ticket ${code} not found in the scope migration`)
+  const scope = scopeOf(code)
   const ticket = { code, title: r[3], type: r[4], description: r[8], acceptanceCriteria: JSON.parse(r[9]), reviewNotes: notes.get(code) ?? r[12], scopeMasks: scope.masks, outsideLimit: scope.limit }
   writeFileSync(join(out, "tickets", `${code}.json`), JSON.stringify(ticket, null, 2) + "\n")
 }

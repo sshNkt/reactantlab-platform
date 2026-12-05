@@ -6,7 +6,7 @@ import { signOut } from "@/app/auth/actions"
 import { Button } from "@/components/ui/button"
 import { copy, dashboardCopy } from "@/lib/copy"
 import { createClient } from "@/lib/supabase/server"
-import { RetryDeletionButton } from "./retry-button"
+import { RetryDeletionActions } from "./retry-actions"
 
 /**
  * RL-16: the screen of a user whose deletion was confirmed but did not finish. Outside the dashboard shell (the shell and every page
@@ -31,13 +31,13 @@ async function Deleting() {
           <Clock aria-hidden="true" strokeWidth={1.5} className="mt-0.5 size-4 shrink-0 text-warning" />
           {dashboardCopy.deleting.still}
         </p>
-        <RetryDeletionButton>
+        <RetryDeletionActions>
           <form action={signOut}>
             <Button type="submit" variant="secondary">
               {dashboardCopy.deleting.signOut}
             </Button>
           </form>
-        </RetryDeletionButton>
+        </RetryDeletionActions>
       </div>
     </main>
   )

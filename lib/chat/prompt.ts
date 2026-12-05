@@ -1,6 +1,6 @@
 import type { AiMessage } from "@/lib/ai/types"
 import type { CriterionRow } from "@/lib/dashboard/criteria-view"
-import { CRITERIA_MAX, CRITERION_MAX_CHARS, DESCRIPTION_MAX_CHARS, HISTORY_MAX_MESSAGES, REQUEST_CHAR_BUDGET } from "./limits"
+import { CRITERIA_MAX, CRITERION_MAX_CHARS, DESCRIPTION_MAX_CHARS, HISTORY_MAX_MESSAGES, REQUEST_BYTE_BUDGET } from "./limits"
 
 /** Constant instruction of Kai (the cacheable part of the request). */
 export const KAI_INSTRUCTION = `You are Kai, a senior engineer on a small startup team. You sit next to a junior developer who is building the Slotly booking app ticket by ticket, and you help when they are stuck. You are friendly, calm and informal, like a good colleague.
@@ -69,13 +69,14 @@ export function lastUserContent(testOutput: string, message: string): string {
 /**
  * Chat history as model messages: roles mapped (`kai` -> assistant), leading assistant messages dropped (a request starts with the
  * user), neighbours of the same role joined (the canned offer of Kai can follow an answer of Kai). The new message goes last.
- * Oldest messages are dropped first while the request is over the character budget.
+ * Oldest messages are dropped first while the request is over the byte budget (UTF-8 bytes, as callAi estimates the input); the new message is never dropped.
  */
-export function buildMessages(history: ReadonlyArray<ChatHistoryItem>, message: string, fixedChars: number): AiMessage[] {
+export function buildMessages(history: ReadonlyArray<ChatHistoryItem>, message: string, fixedBytes: number): AiMessage[] {
   // `message` is the final user content (it may carry the test output block).
   let items = history.slice(-HISTORY_MAX_MESSAGES)
-  const total = (list: ReadonlyArray<ChatHistoryItem>) => fixedChars + message.length + list.reduce((n, m) => n + m.content.length, 0)
-  while (items.length > 0 && total(items) > REQUEST_CHAR_BUDGET) items = items.slice(1)
+  const bytes = (text: string) => new TextEncoder().encode(text).length
+  const total = (list: ReadonlyArray<ChatHistoryItem>) => fixedBytes + bytes(message) + list.reduce((n, m) => n + bytes(m.content), 0)
+  while (items.length > 0 && total(items) > REQUEST_BYTE_BUDGET) items = items.slice(1)
   const merged: AiMessage[] = []
   for (const item of [...items.map((m): AiMessage => ({ role: m.role === "kai" ? "assistant" : "user", content: m.content })), { role: "user" as const, content: message }]) {
     const last = merged[merged.length - 1]
@@ -96,5 +97,5 @@ export function buildChatRequest(input: { voice: string | null; ticket: ChatTick
   const cacheablePrefix = input.voice ? `${KAI_INSTRUCTION}\n\nYour voice:\n${input.voice}` : KAI_INSTRUCTION
   const system = input.memory ? `${ticketSection(input.ticket)}\n\n${input.memory}` : ticketSection(input.ticket)
   const last = lastUserContent(testOutputBlock(input.ticket), input.message)
-  return { cacheablePrefix, system, messages: buildMessages(input.history, last, cacheablePrefix.length + system.length) }
+  return { cacheablePrefix, system, messages: buildMessages(input.history, last, new TextEncoder().encode(cacheablePrefix + system).length) }
 }

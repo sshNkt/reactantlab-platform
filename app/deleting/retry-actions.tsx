@@ -12,7 +12,7 @@ const initialState: RetryDeletionState = { status: "idle" }
  * "Try again" with the error line. `children` (the Sign out form) sits in the same row as the button; the error is its own line below,
  * so the buttons keep their place whether or not an error shows.
  */
-export function RetryDeletionButton({ children }: { children?: ReactNode }) {
+export function RetryDeletionActions({ children }: { children?: ReactNode }) {
   const [state, formAction, isPending] = useActionState(retryDeletionAction, initialState)
   return (
     <div className="flex flex-col gap-3">
