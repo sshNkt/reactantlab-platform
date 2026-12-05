@@ -244,7 +244,7 @@ async function reconcileGrade(deps: TicketDeps, loop: Loop, ticket: TicketRun): 
 /**
  * Steps Branch and Push for a ticket whose push event was lost, or whose branch was pushed before the ticket opened.
  * Every ticket in work (open, in progress, in review) is checked. A branch `<prefix>-NNN-…` counts as pushed when its HEAD SHA is
- * not the one recorded for that branch (`ticket_runs.branch_heads`, { "<branch>": "<sha>" }) - the state of the branch, not a date
+ * not the one recorded for that branch (`ticket_runs.branch_obs`, read as `branch_heads`: { "<branch>": "<sha>" }) - the state of the branch, not a date
  * (a commit date is the user's clock, and an old commit pushed to a new branch has an old date). A branch that is not recorded
  * yet is new (so is one with a tombstone). RL-25: every record has the time of the observation (taken before the branches are listed);
  * a head is written only if that time is newer than the recorded one, so a late pass cannot roll back a newer webhook, and a branch that a
@@ -256,7 +256,7 @@ async function reconcileGrade(deps: TicketDeps, loop: Loop, ticket: TicketRun): 
  * All of their heads are recorded together, so the next sweep finds nothing changed and the branch does not jump back and forth.
  * The push is written BEFORE the head: if the sweep stops in between (rate limit, a crash), the change is found again, and
  * recordBranchPush is repeatable (feed line by dedupe_key, push time only moves forward).
- * Limit: tickets that had branches before branch_heads existed meet their branches once as "changed" (one extra push record).
+ * Limit: tickets that had branches before the heads were recorded meet their branches once as "changed" (one extra push record).
  * Documentation: list branches https://docs.github.com/en/rest/branches/branches#list-branches (name, commit.sha),
  * compare two commits https://docs.github.com/en/rest/commits/commits#compare-two-commits (ahead_by); Contents: read is enough.
  */
