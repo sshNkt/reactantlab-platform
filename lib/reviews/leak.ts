@@ -15,10 +15,23 @@ const CODE_CHARS = /[()=!<>{};]/
 const COMMAND = /^(npm|npx|git)\b/
 
 export const collapse = (text: string): string => text.replace(/\s+/g, " ").trim()
-/** Comparison form: all whitespace removed (`eq(a, b)` and `eq(a,b)` are the same), so lengths are counted without it. */
-const squash = (text: string): string => text.replace(/\s+/g, "")
-/** A fragment as compared: squashed, without leading dots (`.where(x)` and `where(x)` are the same). */
-const normalizeFragment = (text: string): string => squash(text).replace(/^\.+/, "")
+/**
+ * Comparison form, applied the same way to the notes fragments, Ana's text and the student's diff code: all whitespace removed (`eq(a, b)` and `eq(a,b)` are the same),
+ * identifier quotes (`"` and backtick) removed, lower case, and table/object qualifiers (`bookings.status` -> `status`) dropped. Both sides are normalized alike,
+ * so a real leak written in another case, with other quotes or without a qualifier is still caught, and student code that quotes or qualifies identifiers
+ * (`WHERE "bookings"."status" = 'active'`) is not mistaken for a leak when Ana writes the same condition plainly (`WHERE status = 'active'`).
+ * Single quotes (SQL string literals) stay. Lengths (MIN_FRAGMENT, WINDOW) are counted on this form.
+ */
+const normalize = (text: string): string =>
+  text
+    .replace(/["`]/g, "")
+    .toLowerCase()
+    // before whitespace is removed: `where bookings.status` must not read as the qualifier `wherebookings.`
+    .replace(/\b[a-z_][a-z0-9_$]*\.(?=[a-z_$])/g, "")
+    .replace(/\s+/g, "")
+
+/** A fragment as compared: normalized, without leading dots (`.where(x)` and `where(x)` are the same). */
+const normalizeFragment = (text: string): string => normalize(text).replace(/^\.+/, "")
 
 /** Code fragments of the notes: fenced blocks and inline `code`, normalized, short ones and commands (npm, npx, git) dropped, duplicates removed. */
 export function referenceFragments(notes: string | null): string[] {
@@ -51,6 +64,6 @@ function leaksFragment(fragment: string, text: string, diff: string): boolean {
 export function leaksReference(texts: ReadonlyArray<string>, notes: string | null, diff: string): boolean {
   const fragments = referenceFragments(notes)
   if (fragments.length === 0) return false
-  const own = squash(diffCode(diff))
-  return texts.map(squash).some((text) => fragments.some((f) => leaksFragment(f, text, own)))
+  const own = normalize(diffCode(diff))
+  return texts.map(normalize).some((text) => fragments.some((f) => leaksFragment(f, text, own)))
 }

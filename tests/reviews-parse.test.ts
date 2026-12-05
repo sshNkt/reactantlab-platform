@@ -108,8 +108,8 @@ describe("the reference solution does not leak", () => {
 
   it("takes code fragments of the notes (inline and fenced), normalized, from 15 characters, without commands", () => {
     const fragments = referenceFragments(notes)
-    expect(fragments).toContain("where(eq(services.isActive,true))")
-    expect(fragments).toContain('name!=="Keratintreatment"')
+    expect(fragments).toContain("where(eq(isactive,true))")
+    expect(fragments).toContain("name!==keratintreatment")
     expect(fragments.some((f) => f.includes("npm"))).toBe(false)
     expect(referenceFragments("```ts\nconst  a =\n  1234567890123456789\n```")).toEqual(["consta=1234567890123456789"])
     expect(referenceFragments("`npx vitest run --ticket X` and `git checkout -b slot-101-services`")).toEqual([])
@@ -181,3 +181,56 @@ describe("the reference solution does not leak", () => {
     expect(leaksReference(["write exportconstactiveServices"], fenced, "")).toBe(false)
   })
 })
+
+describe("leak comparison ignores case and identifier quotes on both sides", () => {
+  const notes = "Index: `(specialist_id, starts_at) WHERE status = 'active'` is the reference."
+  const bookingsDiff = readFileSync(join(process.cwd(), "tests/fixtures/review-eval/10-m3/pr.diff"), "utf8")
+  const slot103 = JSON.parse(readFileSync(join(process.cwd(), "tests/fixtures/review-eval/tickets/SLOT-103.json"), "utf8")) as { reviewNotes: string }
+  // Verbatim answer of eval run 2026-12-05T11-16-28 (case 10-m3, run 3) that was wrongly dropped as a leak.
+  const m3Run3 =
+    "{\"summary\": \"The partial unique index with `WHERE status = 'active'` is right, so a cancelled booking will not block its time. The synchronous transaction, the unique-violation-to-409 mapping and the confirmation page without the client's email are also good.\", \"remarks\": [{\"rubric\": \"robustness\", \"text\": \"Don't edit 0000_init.sql: databases that already ran it won't get the index. Generate a new migration and commit it instead.\"}, {\"rubric\": \"structure\", \"text\": \"assertFree reads through the global db, not the tx passed to the transaction. Pass tx so the check clearly runs in the same transaction.\"}, {\"rubric\": \"readability\", \"text\": \"The fields inside the new <form> are not re-indented, so the diff is hard to read. Run the formatter.\"}], \"rubrics\": {\"edge_cases\": {\"level\": \"good\", \"note\": \"Slot validity reuses the slot generator, and name and email are normalized.\"}, \"structure\": {\"level\": \"could_improve\", \"note\": \"Logic is in the right layers, but the overlap check does not use the transaction object.\"}, \"readability\": {\"level\": \"could_improve\", \"note\": \"Names and comments are clear; the JSX indentation is off.\"}, \"robustness\": {\"level\": \"needs_attention\", \"note\": \"The index is in an already applied migration. Errors map well to 409 and 500.\"}, \"fits_codebase\": {\"level\": \"could_improve\", \"note\": \"Follows existing helpers and style, but the unused `userId` input and the renamed aria-label go beyond the ticket.\"}}}"
+
+  it("eval 10-m3 run 3: the quoted condition of the student's diff is not a leak, the answer parses", () => {
+    expect(leaksReference([m3Run3], slot103.reviewNotes, bookingsDiff)).toBe(false)
+    const ctx: ParseContext = { reviewNotes: slot103.reviewNotes, diff: bookingsDiff, previous: false }
+    expect(parseReviewResult(m3Run3, ctx)).toMatchObject({ ok: true })
+    expect(parseReview(m3Run3, ctx)).not.toBeNull()
+  })
+
+  it.each([
+    ["another case", "Write WHERE STATUS = 'active' there."],
+    ["double-quoted identifier", `Write where "status" = 'active' there.`],
+    ["backticked identifier", "Write where `status` = 'active' there."],
+    ["other spacing", "Write where   status='active'  there."],
+    ["all together", `Write (specialist_id,\n "STARTS_AT")   Where \`Status\`  =  'active'.`],
+  ])("a real leak is still caught: %s", (_name, text) => {
+    expect(leaksReference([text], notes, "")).toBe(true)
+    expect(leaksReference([text], notes, "+const unrelated = 1\n")).toBe(true)
+  })
+
+  it("code of the student written with quotes and other case is not a leak", () => {
+    const diff = `diff --git a/x.sql b/x.sql\n--- a/x.sql\n+++ b/x.sql\n@@ -0,0 +1 @@\n+CREATE INDEX ON t ("specialist_id", "starts_at") WHERE "status" = 'active';\n`
+    expect(leaksReference(["Use (specialist_id, starts_at) where status = 'active'."], notes, diff)).toBe(false)
+  })
+
+  it("quotes and case do not create a match where the diff has no such code", () => {
+    const diff = `diff --git a/x.ts b/x.ts\n--- a/x.ts\n+++ b/x.ts\n@@ -0,0 +1 @@\n+const state = "ACTIVE"\n`
+    expect(leaksReference(["Write where STATUS = 'active'."], notes, diff)).toBe(true)
+  })
+
+  it("a window without a code character is still not a leak after quotes are removed", () => {
+    const fenced = "```\n\"some\" `identifier` name_here\n```"
+    expect(leaksReference(['some identifier name_here'], fenced, "")).toBe(false)
+  })
+
+  it("a table qualifier does not hide a leak or create one", () => {
+    const diff = "diff --git a/x.sql b/x.sql\n--- a/x.sql\n+++ b/x.sql\n@@ -0,0 +1 @@\n+CREATE INDEX i ON t (specialist_id, starts_at) WHERE bookings.status = 'active';\n"
+    expect(leaksReference(["Use (specialist_id, starts_at) where status = 'active'."], notes, diff)).toBe(false)
+    expect(leaksReference(["Use (specialist_id, starts_at) where t.status = 'active'."], notes, "")).toBe(true)
+  })
+
+  it("single quotes of SQL literals are kept: a different literal is not the same code", () => {
+    expect(leaksReference(["Write where status = 'cancelled' there."], notes, "")).toBe(false)
+  })
+})
+
