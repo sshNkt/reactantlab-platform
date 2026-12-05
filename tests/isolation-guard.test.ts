@@ -24,6 +24,7 @@ const INVENTORY: Record<string, Klass> = {
   "lib/account/store.ts|from:sprint_runs": "user",
   "lib/account/store.ts|from:projects": "content",
   "lib/account/store.ts|from:github_events": "system",
+  "lib/account/store.ts|rpc:github_events_redact_expired": "system",
   "lib/account/store.ts|rpc:github_events_redact_orphans": "system",
   "lib/account/user-gone-server.ts|from:sprint_runs": "id-only",
   "lib/account/user-gone.ts|from:users": "user",

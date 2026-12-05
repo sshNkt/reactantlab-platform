@@ -27,10 +27,10 @@ export async function applyPullState(deps: TicketDeps, loop: Loop, pr: PullInfo,
 
   if (pr.baseRef !== DEFAULT_BRANCH) {
     if (!ticket) {
-      console.info(`[tickets] pr #${pr.number}: base is ${pr.baseRef}, not ${DEFAULT_BRANCH}, ignored`)
+      console.info(`[tickets] pr #${pr.number}: base is not ${DEFAULT_BRANCH}, ignored`)
       return
     }
-    if (await unlinkAndRebind(deps, loop, ticket, pr.number, pr.updatedAt, pr.expectedRevision)) console.info(`[tickets] pr #${pr.number}: base is now ${pr.baseRef}: unlinked from ${ticket.code}`)
+    if (await unlinkAndRebind(deps, loop, ticket, pr.number, pr.updatedAt, pr.expectedRevision)) console.info(`[tickets] pr #${pr.number}: base is now not ${DEFAULT_BRANCH}: unlinked from ${ticket.code}`)
     return
   }
 
