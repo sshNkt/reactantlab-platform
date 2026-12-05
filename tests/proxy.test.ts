@@ -77,6 +77,16 @@ describe("proxy", () => {
     warn.mockRestore()
   })
 
+  it("B4: an exception with a status is logged as auth_http, never as github, without the text", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    signOut.mockRejectedValueOnce(Object.assign(new Error("boom user@example.com"), { status: 403 }))
+    getUser.mockResolvedValue({ data: { user: null }, error: { code: "user_not_found", status: 403 } })
+    await proxy(req("/app"))
+    expect(warn.mock.calls).toEqual([["[proxy] stale session cleanup failed auth_http status=403"]])
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/github|boom|example/)
+    warn.mockRestore()
+  })
+
   it("matches only /app routes and the deleting screen", () => {
     expect(config.matcher).toEqual(["/login", "/app", "/app/:path*", "/deleting"])
   })

@@ -15,6 +15,17 @@ export function isSessionPath(pathname: string) {
   return isProtectedPath(pathname) || pathname === LOGIN_PATH
 }
 
+const authStatusOf = (e: unknown): number | undefined => {
+  const n = typeof e === "object" && e !== null && "status" in e ? Number((e as { status: unknown }).status) : NaN
+  return Number.isInteger(n) && n >= 100 && n <= 599 ? n : undefined
+}
+
+/** `[proxy] <where> auth_http status=<n>` for an error with an HTTP status (Supabase Auth, not GitHub: errorLine would say github_http); otherwise the safe code of errorLine. Never the error text. */
+function authErrorLine(where: string, e: unknown): string {
+  const status = authStatusOf(e)
+  return status === undefined ? errorLine(where, e, "proxy") : `[proxy] ${where} auth_http status=${status}`
+}
+
 // Refreshes the session cookies on /login and /app/*; redirects anonymous visitors away from /app/* only.
 // (A signed-in user on /login is redirected to /app by the page itself.)
 export async function updateSession(request: NextRequest) {
@@ -58,7 +69,7 @@ export async function updateSession(request: NextRequest) {
     try {
       await supabase.auth.signOut({ scope: "local" })
     } catch (e) {
-      console.warn(errorLine("stale session cleanup failed", e, "proxy"))
+      console.warn(authErrorLine("stale session cleanup failed", e))
     }
   }
 

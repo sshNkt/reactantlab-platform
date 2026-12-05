@@ -42,7 +42,9 @@ export function clipRemark(text: string, max: number): string {
   const flat = collapse(text)
   if (flat.length <= max) return flat
   let end = -1
-  for (const m of flat.matchAll(SENTENCE_END)) {
+  // Only the first max + 1 characters are searched: a match that ends at or before `max` has its lookahead character inside the slice, so the result
+  // is the same, and the regex does not run over a very long run of full stops (quadratic) in the rest of the text.
+  for (const m of flat.slice(0, max + 1).matchAll(SENTENCE_END)) {
     const stop = m.index + m[0].length
     if (stop > max) break
     end = stop

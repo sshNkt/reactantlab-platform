@@ -120,6 +120,12 @@ describe("parseReview: limits", () => {
       expect(out.length).toBeLessThanOrEqual(REMARK_MAX)
       expect(words(100)[out.length - 1]).toBe(" ")
     })
+    it.each([".", "!", "?"])("time stays linear on a very long run of %s", (mark) => {
+      const long = `${"a".repeat(10)}${mark.repeat(60_000)}x`
+      const started = Date.now()
+      clipRemark(long, REMARK_MAX)
+      expect(Date.now() - started).toBeLessThan(1000)
+    })
     it("parseReview applies it to the remarks only", () => {
       const text = `${sentence(150)} ${sentence(150)} ${sentence(150)}`
       const out = parseReview(answer({ remarks: [{ rubric: "structure", text }] }), ctx)!
