@@ -154,7 +154,7 @@ describe("GET /api/ticket-status", () => {
     const w = buildWorld()
     w.fake.clearJournal()
     await ask(w, w.B.user, "SLOT-102")
-    for (const e of w.fake.journal) for (const row of e.matched) expect(e.table === "users" ? row.id : (row.user_id ?? w.B.user)).toBe(w.B.user)
+    for (const e of w.fake.journal) for (const row of e.matched) expect(e.table === "users" ? row.id : (row.user_id)).toBe(w.B.user)
     // B's ticket run SLOT-102 has a PR and a red report; make A's different and see that A gets its own
     const mine = w.fake.tables.ticket_runs.find((r) => r.id === w.A.tr[1])
     if (mine) mine.attempts = 5
