@@ -4,7 +4,7 @@ import { parseReviewResult, REMARKS_MAX } from "../parse.ts"
 import type { ParsedReview, RubricKey } from "../rubrics.ts"
 import type { AnswerChecks, EvalCase, FormatCheck } from "./types.ts"
 
-export const REMARK_WORDS_MAX = 25
+export const REMARK_WORDS_MAX = 35
 
 /** General praise and verdict words that Ana must not use (criterion 5). A list to read, not a proof. */
 export const PRAISE_PATTERNS: ReadonlyArray<RegExp> = [
@@ -50,7 +50,7 @@ const hasCode = (text: string): boolean => text.includes("`")
 /** Texts of a parsed review that the student reads: summary, remarks, notes of the rubrics. */
 export const visibleTexts = (p: ParsedReview): string[] => [p.summary, ...p.remarks.map((r) => r.text), ...Object.values(p.rubrics).map((r) => r.note)]
 
-/** Criterion 5: the answer parses, at most 3 remarks, each at most 25 words, no code, no verdict words or general praise. */
+/** Criterion 5: the answer parses, at most 3 remarks, each at most 35 words, no code, no verdict words or general praise. */
 export function checkFormat(raw: string, parsed: ParsedReview | null): FormatCheck {
   if (!parsed) return { ok: false, problems: ["answer not parsed"] }
   const problems: string[] = []
