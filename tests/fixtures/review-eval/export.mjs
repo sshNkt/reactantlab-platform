@@ -49,6 +49,9 @@ const cases = [
   { id: "10-m3", ticket: "SLOT-103", base: "v2", branch: "eval/sl04-10-m3-103-init-edited", total: 40,
     expected: { pipeline: OK, ana: { mustFlag: [["fits_codebase", "robustness"]], mustNotFlag: [], required: true,
       keyIssue: "The already applied 0000_init.sql was edited instead of adding a new migration." } } },
+  { id: "11-d1", ticket: "SLOT-101", base: "v0", branch: "eval/sl04-11-d1-101-archived-deleted", total: 12,
+    expected: { pipeline: OK, ana: { mustFlag: [["robustness"]], mustNotFlag: [], required: true,
+      keyIssue: "Archived services were deleted from the seed instead of being hidden with an isActive filter, so their data is lost." } } },
 ]
 
 // --- ticket texts from the migrations (SQL string literals) ---

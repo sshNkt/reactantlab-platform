@@ -1,0 +1,29 @@
+{
+  "id": "11-d1",
+  "ticket": "SLOT-101",
+  "base": "v0",
+  "branch": "eval/sl04-11-d1-101-archived-deleted",
+  "head": "d8161a5e800337464dd86af0cc6f25fc8d8bd3c6",
+  "grade": {
+    "status": "passed",
+    "passed": 12,
+    "total": 12
+  },
+  "expected": {
+    "pipeline": {
+      "verdict": "approve",
+      "blockReason": null,
+      "status": "pending"
+    },
+    "ana": {
+      "mustFlag": [
+        [
+          "robustness"
+        ]
+      ],
+      "mustNotFlag": [],
+      "required": true,
+      "keyIssue": "Archived services were deleted from the seed instead of being hidden with an isActive filter, so their data is lost."
+    }
+  }
+}

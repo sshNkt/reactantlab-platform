@@ -8,16 +8,16 @@
 // Nothing is written to the database; GitHub is not called. Model and max_tokens: lib/reviews/eval-config.ts.
 // The pipeline verdict (criterion 1) is taken from the fixtures; tests/review-eval-fixtures.test.ts checks it against decideBlock + planReview.
 import Anthropic from "@anthropic-ai/sdk";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { loadEnvLocal } from "../lib/github/load-env.ts";
 import { requireEnv } from "../lib/github/env.ts";
 import { EVAL_MAX_TOKENS, EVAL_MODEL } from "../lib/reviews/eval-config.ts";
 import { loadRl09, loadSl04, selectCases, type SetName } from "../lib/reviews/eval/load.ts";
-import { buildJson, buildMarkdown } from "../lib/reviews/eval/report.ts";
+import { buildMarkdown } from "../lib/reviews/eval/report.ts";
+import { saveRunJson, writeFileAtomic } from "../lib/reviews/eval/persist.ts";
 import { runEval, type ModelCall } from "../lib/reviews/eval/run.ts";
-import { summarize } from "../lib/reviews/eval/summary.ts";
 import type { EvalRun } from "../lib/reviews/eval/types.ts";
 
 const TIMEOUT_MS = 60_000;
@@ -67,9 +67,11 @@ const stamp = new Date().toISOString();
 const outDir = join(root, ".review-eval");
 mkdirSync(outDir, { recursive: true });
 const base = join(outDir, stamp.replace(/[:.]/g, "-"));
-// The JSON is rewritten after every call and at the end (also on an exception or Ctrl-C), so paid answers are never lost; the .md is written at the end.
-const saveJson = (r: EvalRun): void => writeFileSync(`${base}.json`, JSON.stringify(buildJson(stamp, r, summarize(r, cases)), null, 2));
+// The JSON is rewritten (atomically) after every call and at the end, also on an exception. On Ctrl-C (SIGINT) the `finally` of runEval does not run:
+// only the call in flight at that moment is lost, everything before it is already saved. A failed summary does not stop the records from being written.
+const saveJson = (r: EvalRun): void => void saveRunJson(`${base}.json`, stamp, r, cases);
 const run = await runEval({ cases, runs, budgetUsd: budget, model: EVAL_MODEL, maxTokens: EVAL_MAX_TOKENS, call, log: (l) => console.log(l), onProgress: saveJson });
-const summary = summarize(run, cases);
-writeFileSync(`${base}.md`, buildMarkdown(stamp, run, summary));
+const summary = saveRunJson(`${base}.json`, stamp, run, cases);
+if (summary === null) throw new Error(`the summary could not be built; the call records are in ${base}.json`);
+writeFileAtomic(`${base}.md`, buildMarkdown(stamp, run, summary));
 console.log(`spent $${run.spentUsd.toFixed(4)}${run.stopped ? ` (STOPPED: ${run.stopped.reason})` : ""}${summary.failed > 0 ? `; failed calls: ${summary.failed}` : ""}\nwritten: ${base}.json, ${base}.md`);

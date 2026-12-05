@@ -2,14 +2,17 @@
 import { computeCostUsd, estimateCostUsd, type ModelId, type Usage } from "../../ai/pricing-core.ts"
 import type { ReviewRequest } from "../prompt.ts"
 
-/** Conservative: real code takes about 3 characters per token, so 2 overestimates the input. */
-export const CHARS_PER_TOKEN_ESTIMATE = 2
+/** Conservative: real code takes about 3 bytes per token and Cyrillic or CJK more tokens per character than that, so 2 bytes per token overestimates the input. */
+export const BYTES_PER_TOKEN_ESTIMATE = 2
 
-export const requestChars = (req: ReviewRequest): number => req.cacheablePrefix.length + req.system.length + req.messages.reduce((n, m) => n + m.content.length, 0)
+const bytes = (text: string): number => Buffer.byteLength(text, "utf8")
 
-/** Worst case of one call before it is made: the input by length at the dearer input rate, the whole `maxTokens` as output. */
+/** UTF-8 bytes of the request, not characters: a Cyrillic or CJK character is 2-3 bytes and costs more than one ASCII character. */
+export const requestBytes = (req: ReviewRequest): number => bytes(req.cacheablePrefix) + bytes(req.system) + req.messages.reduce((n, m) => n + bytes(m.content), 0)
+
+/** Worst case of one call before it is made: the input by UTF-8 length at the dearer input rate, the whole `maxTokens` as output. */
 export const worstCaseUsd = (model: ModelId, req: ReviewRequest, maxTokens: number): number =>
-  estimateCostUsd(model, Math.ceil(requestChars(req) / CHARS_PER_TOKEN_ESTIMATE), maxTokens)
+  estimateCostUsd(model, Math.ceil(requestBytes(req) / BYTES_PER_TOKEN_ESTIMATE), maxTokens)
 
 export const costOf = (model: ModelId, usage: Usage): number => computeCostUsd(model, usage)
 

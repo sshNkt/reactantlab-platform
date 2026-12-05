@@ -34,8 +34,8 @@ const cases = new Map(ids.map((id) => [id, read<Case>(id, "case.json")]))
 const tickets = new Map(["SLOT-101", "SLOT-102", "SLOT-103"].map((code) => [code, read<Ticket>("tickets", `${code}.json`)]))
 
 describe("review-eval fixtures: shape", () => {
-  it("has the 10 PRs and 08b", () => {
-    expect(ids).toEqual(["01-g1", "02-g2", "03-e1", "04-e2", "05-x1", "06-t1", "07-t2", "08-m1", "08b-m1-fixed", "09-m2", "10-m3"])
+  it("has the 11 PRs and 08b", () => {
+    expect(ids).toEqual(["01-g1", "02-g2", "03-e1", "04-e2", "05-x1", "06-t1", "07-t2", "08-m1", "08b-m1-fixed", "09-m2", "10-m3", "11-d1"])
   })
   it.each(ids)("%s: case.json is well formed", (id) => {
     const c = cases.get(id)!
