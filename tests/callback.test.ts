@@ -2,14 +2,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const exchange = vi.fn()
 const signOut = vi.fn()
-const upsert = vi.fn()
+const rpc = vi.fn()
 const lookup = vi.fn()
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({ auth: { exchangeCodeForSession: exchange, signOut } }),
 }))
 vi.mock("@/lib/supabase/admin", () => ({
   createAdminClient: () => ({
-    from: () => ({ upsert, select: () => ({ eq: () => ({ maybeSingle: lookup }) }) }),
+    rpc, from: () => ({ select: () => ({ eq: () => ({ maybeSingle: lookup }) }) }),
   }),
 }))
 
@@ -34,19 +34,23 @@ const call = (qs: string) => GET(new NextRequest(`http://localhost:3000/auth/cal
 beforeEach(() => {
   vi.clearAllMocks()
   vi.spyOn(console, "error").mockImplementation(() => {})
-  upsert.mockResolvedValue({ error: null })
+  vi.spyOn(console, "info").mockImplementation(() => {})
+  rpc.mockResolvedValue({ data: { created: true, access_status: "waiting" }, error: null })
   lookup.mockResolvedValue({ data: null, error: null })
 })
 
 describe("auth callback", () => {
-  it("upserts the profile without access_status and redirects to /app", async () => {
+  it("creates the user through the capture function (no access_status from the app) and redirects to /app", async () => {
     exchange.mockResolvedValue({ data: { user }, error: null })
     const res = await call("?code=abc")
     expect(exchange).toHaveBeenCalledWith("abc")
-    const [row, opts] = upsert.mock.calls[0]
-    expect(row).toMatchObject({ id: user.id, github_id: 42, github_login: "octo", email: "a@b.co" })
-    expect(row).not.toHaveProperty("access_status")
-    expect(opts).toEqual({ onConflict: "id" })
+    expect(rpc).toHaveBeenCalledWith("beta_claim_signup", {
+      p_id: user.id,
+      p_github_id: 42,
+      p_login: "octo",
+      p_email: "a@b.co",
+      p_avatar_url: "https://avatars.githubusercontent.com/u/42",
+    })
     expect(new URL(res.headers.get("location")!).pathname).toBe("/app")
   })
 
@@ -54,7 +58,7 @@ describe("auth callback", () => {
     exchange.mockResolvedValue({ data: { user: null }, error: { code: "x" } })
     const res = await call("?code=abc")
     expect(new URL(res.headers.get("location")!).pathname).toBe("/login")
-    expect(upsert).not.toHaveBeenCalled()
+    expect(rpc).not.toHaveBeenCalled()
   })
 
   it("redirects to /login without a code", async () => {
@@ -62,9 +66,9 @@ describe("auth callback", () => {
     expect(new URL(res.headers.get("location")!).pathname).toBe("/login")
   })
 
-  it("redirects to /login and signs out when the upsert fails", async () => {
+  it("redirects to /login and signs out when the capture function fails", async () => {
     exchange.mockResolvedValue({ data: { user }, error: null })
-    upsert.mockResolvedValue({ error: { code: "23505" } })
+    rpc.mockResolvedValue({ data: null, error: { code: "23505" } })
     const res = await call("?code=abc")
     expect(new URL(res.headers.get("location")!).pathname).toBe("/login")
     expect(signOut).toHaveBeenCalled()
