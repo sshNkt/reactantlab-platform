@@ -138,7 +138,7 @@ $$;
 -- If the tester has signed in already (exactly one live user with this login, no deletion mark): a `waiting` user is opened at once and
 -- the row is marked as used by that user; an `active` one only gets the mark (so the wave is known). More than one match: nothing is
 -- opened, the owner decides by hand. A user who already holds another used row (signed in as login A, renamed to B) is opened if
--- `waiting` but the new row is NOT attached to him (one row per user, unique index): it stays free and the answer has
+-- `waiting` but the new row is NOT attached to him (one row per user, unique index): it is deleted again (not left free) and the answer has
 -- attached = false and reason = 'user_already_has_invitation'.
 -- Returns {"login", "matching_users", "opened", "attached", "reason"} (reason is null unless the row was not attached for that cause).
 create function private.beta_add_invitee(
@@ -175,6 +175,8 @@ begin
     where id = v_user and access_status = 'waiting' and deletion_started_at is null;
     v_opened := found;
     if exists (select 1 from public.beta_access where used_by = v_user) then
+      -- the new row must not stay free: a free row would open this login for a later sign-in after the account is deleted (RL-16: waiting)
+      delete from public.beta_access where id = v_invite;
       v_reason := 'user_already_has_invitation';
     else
       update public.beta_access set used_at = now(), used_by = v_user where id = v_invite;

@@ -209,20 +209,24 @@ begin
   if v_out ->> 'attached' <> 'false' or v_out ->> 'reason' <> 'user_already_has_invitation' or v_out ->> 'opened' <> 'true' then
     raise exception 'smoke 11 second invitation: %', v_out;
   end if;
-  if (select used_by from public.beta_access where github_login = 'smoke-renamed') is not null then raise exception 'smoke 11: row attached twice'; end if;
+  if exists (select 1 from public.beta_access where github_login = 'smoke-renamed') then raise exception 'smoke 11: the row of the new login must be deleted, not left free or attached'; end if;
   select count(*) into v_n from public.beta_access where used_by = c_a;
   if v_n <> 1 then raise exception 'smoke 11: % rows for one user', v_n; end if;
   select count(*) into v_n from private.funnel_users where user_id = c_a;
   if v_n <> 1 then raise exception 'smoke 11: % funnel rows for one user', v_n; end if;
+  insert into public.beta_access (github_login, wave) values ('smoke-direct', 2);
   begin
-    update public.beta_access set used_at = now(), used_by = c_a where github_login = 'smoke-renamed';
+    update public.beta_access set used_at = now(), used_by = c_a where github_login = 'smoke-direct';
     raise exception 'smoke 11: second binding accepted';
   exception when unique_violation then null;
   end;
-  -- reinvite frees the first row; the free 'smoke-renamed' row is untouched and can be taken by a new sign-in of that login
+  delete from public.beta_access where github_login = 'smoke-direct';
+  -- reinvite frees the first row
   if private.beta_reinvite('smoke-invited') <> 1 then raise exception 'smoke 11: reinvite'; end if;
 
-  -- 12. github_id of another user: the function fails (no row for p_id), a repeated call of an existing id still returns created=false
+  -- 12. github_id of another user: the function fails (no row for p_id); a repeated call of an existing id still returns created=false
+  v_out := public.beta_claim_signup(c_a, 9000000181, 'smoke-renamed', null, null);
+  if v_out ->> 'created' <> 'false' then raise exception 'smoke 12: repeated call %', v_out; end if;
   insert into auth.users (id) values ('f0000000-0000-4000-8000-000000000187');
   begin
     perform public.beta_claim_signup('f0000000-0000-4000-8000-000000000187', 9000000181, 'smoke-clash', null, null);
