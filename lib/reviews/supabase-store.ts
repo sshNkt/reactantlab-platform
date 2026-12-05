@@ -68,11 +68,12 @@ export function createSupabaseReviewStore(db: Db = createAdminClient(), now: () 
       // 23505 = unique violation: the line of this ticket run at this commit is already there.
       if (error && error.code !== "23505") fail("activity insert", error)
     },
-    async listEarlierAnalyses(ticketRunId, excludeIds, limit) {
+    async listEarlierAnalyses(userId, ticketRunId, excludeIds, limit) {
       let query = db
         .from("reviews")
         .select("id, updated_at, rubric_scores")
         .eq("ticket_run_id", ticketRunId)
+        .eq("user_id", userId)
         .eq("status", "done")
         .eq("verdict", "approve")
         .eq("ai_outcome", "ok")
@@ -94,11 +95,12 @@ export function createSupabaseReviewStore(db: Db = createAdminClient(), now: () 
       if (error) fail("reviews update", error)
       return (data ?? []).length > 0
     },
-    async findReusable(ticketRunId, diffHash, excludeId) {
+    async findReusable(userId, ticketRunId, diffHash, excludeId) {
       const { data, error } = await db
         .from("reviews")
         .select(ROW_COLUMNS)
         .eq("ticket_run_id", ticketRunId)
+        .eq("user_id", userId)
         .eq("diff_hash", diffHash)
         .in("ai_outcome", ["ok", "reused"])
         .not("comment", "is", null)
@@ -108,11 +110,12 @@ export function createSupabaseReviewStore(db: Db = createAdminClient(), now: () 
       if (error) fail("reviews select", error)
       return data && data.length > 0 ? toRow(data[0], "reviews select") : null
     },
-    async findPaidError(ticketRunId, diffHash, excludeId) {
+    async findPaidError(userId, ticketRunId, diffHash, excludeId) {
       const { data, error } = await db
         .from("reviews")
         .select("id")
         .eq("ticket_run_id", ticketRunId)
+        .eq("user_id", userId)
         .eq("diff_hash", diffHash)
         .eq("ai_outcome", "error")
         .not("ai_call_id", "is", null)
@@ -121,8 +124,8 @@ export function createSupabaseReviewStore(db: Db = createAdminClient(), now: () 
       if (error) fail("reviews select", error)
       return (data ?? []).length > 0
     },
-    async loadTicket(ticketRunId) {
-      const { data, error } = await db.from("ticket_runs").select(TICKET_COLUMNS).eq("id", ticketRunId).maybeSingle()
+    async loadTicket(userId, ticketRunId) {
+      const { data, error } = await db.from("ticket_runs").select(TICKET_COLUMNS).eq("id", ticketRunId).eq("user_id", userId).maybeSingle()
       if (error) fail("ticket_runs select", error)
       if (!data) return null
       const raw = data as unknown as {
@@ -164,9 +167,9 @@ export function createSupabaseReviewStore(db: Db = createAdminClient(), now: () 
       if (error) fail("reviews select", error)
       return (data ?? []).map((r) => r.id as string)
     },
-    async loadTicketContent(ticketRunId) {
+    async loadTicketContent(userId, ticketRunId) {
       // Service role, server only: review_notes never reaches the browser (the content tables have no RLS policies).
-      const { data, error } = await db.from("ticket_runs").select(`id, ${CONTENT_COLUMNS}`).eq("id", ticketRunId).maybeSingle()
+      const { data, error } = await db.from("ticket_runs").select(`id, ${CONTENT_COLUMNS}`).eq("id", ticketRunId).eq("user_id", userId).maybeSingle()
       if (error) fail("ticket_runs select", error)
       const t = one((data as { tickets?: unknown } | null)?.tickets) as Record<string, unknown> | undefined
       if (!t || typeof t.code !== "string" || typeof t.title !== "string" || typeof t.description !== "string") return null
@@ -178,11 +181,12 @@ export function createSupabaseReviewStore(db: Db = createAdminClient(), now: () 
         reviewNotes: typeof t.review_notes === "string" && t.review_notes.trim() !== "" ? t.review_notes : null,
       }
     },
-    async findPreviousAnalysis(ticketRunId, excludeId) {
+    async findPreviousAnalysis(userId, ticketRunId, excludeId) {
       const { data, error } = await db
         .from("reviews")
         .select("rubric_scores")
         .eq("ticket_run_id", ticketRunId)
+        .eq("user_id", userId)
         .eq("status", "done")
         .in("ai_outcome", ["ok", "reused"])
         .neq("id", excludeId)
@@ -195,8 +199,8 @@ export function createSupabaseReviewStore(db: Db = createAdminClient(), now: () 
       }
       return null
     },
-    async findForHead(ticketRunId, headSha) {
-      const { data, error } = await db.from("reviews").select(VIEW_COLUMNS).eq("ticket_run_id", ticketRunId).eq("head_sha", headSha).maybeSingle()
+    async findForHead(userId, ticketRunId, headSha) {
+      const { data, error } = await db.from("reviews").select(VIEW_COLUMNS).eq("ticket_run_id", ticketRunId).eq("user_id", userId).eq("head_sha", headSha).maybeSingle()
       if (error) fail("reviews select", error)
       return data ? toViewRow(data, "reviews select") : null
     },

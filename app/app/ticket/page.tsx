@@ -31,8 +31,8 @@ export default async function TicketPage({ searchParams }: Props) {
   const index = view.tickets.indexOf(ticket)
   const opensAfter = ticket.status === "locked" ? (view.tickets[index - 1]?.code ?? null) : null
   // Without an AI key the chat block is hidden entirely. A locked ticket has no chat; a Done one keeps its history, read-only.
-  const chat = chatEnabled() && ticket.status !== "locked" ? await loadChat(ticket.id) : undefined
-  const review = ticket.status !== "locked" && ticket.pr_number !== null ? await loadReview(ticket) : undefined
+  const chat = chatEnabled() && ticket.status !== "locked" ? await loadChat(session.userId, ticket.id) : undefined
+  const review = ticket.status !== "locked" && ticket.pr_number !== null ? await loadReview(session.userId, ticket) : undefined
   // RL-31: the same functions as the status endpoint, so the client starts without a request. Locked and done tickets are not followed.
   const status = ticketStatusOf(ticket, review?.state ?? { kind: "none" }, review?.recorded ?? true)
   const followed = ticket.status !== "locked" && ticket.status !== "done"
@@ -50,9 +50,9 @@ export default async function TicketPage({ searchParams }: Props) {
 }
 
 /** The chat must not take the ticket page down: on a database error the block is simply not shown. */
-async function loadChat(ticketRunId: string) {
+async function loadChat(userId: string, ticketRunId: string) {
   try {
-    return await loadChatView(createSupabaseChatStore(), ticketRunId)
+    return await loadChatView(createSupabaseChatStore(), userId, ticketRunId)
   } catch (error) {
     console.error(errorLine("chat load failed", error, "chat"))
     return undefined
@@ -60,9 +60,9 @@ async function loadChat(ticketRunId: string) {
 }
 
 /** Like the chat: a failure of the review block does not take the ticket page down. Only narrow selects, never the comment of the PR or the reviewer notes. */
-async function loadReview(ticket: TicketItem) {
+async function loadReview(userId: string, ticket: TicketItem) {
   try {
-    return await loadReviewScreen(createSupabaseReviewStore(), ticket)
+    return await loadReviewScreen(createSupabaseReviewStore(), userId, ticket)
   } catch (error) {
     console.error(errorLine("review load failed", error, "reviews"))
     return undefined

@@ -12,8 +12,8 @@ export function createSupabaseRetroStore(db: Db = createAdminClient()): Feedback
   lastFinishedRun(userId: string): Promise<{ id: string; position: number } | null>
 } {
   return {
-    async getRun(sprintRunId) {
-      const { data, error } = await db.from("sprint_runs").select("user_id, completed_at").eq("id", sprintRunId).maybeSingle()
+    async getRun(userId, sprintRunId) {
+      const { data, error } = await db.from("sprint_runs").select("user_id, completed_at").eq("id", sprintRunId).eq("user_id", userId).maybeSingle()
       if (error) throw new DbError("sprint_runs select", error.message, error.code)
       return data ? { user_id: data.user_id as string, completed_at: data.completed_at as string | null } : null
     },

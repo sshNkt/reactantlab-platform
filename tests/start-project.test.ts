@@ -62,7 +62,7 @@ function fakeStore(access = "active", login = "Octo-Cat", rows: Row[] = []) {
       runs.push(created)
       return { run: created }
     },
-    completeRun: async (id, data) => {
+    completeRun: async (_userId, id, data) => {
       const row = runs.find((r) => r.id === id)!
       Object.assign(row, data)
       return row as never

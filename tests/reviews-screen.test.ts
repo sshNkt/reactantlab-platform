@@ -115,7 +115,7 @@ describe("loadReviewScreen", () => {
     Object.assign(m.rows.get(old.id)!, { ai_outcome: "ok", comment: "c", rubric_scores: scores({ summary: "Earlier text." }) })
     const bad = await m.store.upsertForGrade({ userId: "u1", ticketRunId: "t1", headSha: "ef".repeat(20), gradeRunId: 700, gradeRunAttempt: 1, verdict: "approve", blockReason: null, status: "done" })
     Object.assign(m.rows.get(bad.id)!, { ai_outcome: "ok", comment: "c", rubric_scores: { v: 1 } })
-    const out = await loadReviewScreen(m.store, { id: "t1", head_sha: HEAD, tests_result: testsResult() })
+    const out = await loadReviewScreen(m.store, "u1", { id: "t1", head_sha: HEAD, tests_result: testsResult() })
     expect(out.state).toMatchObject({ kind: "approved" })
     expect(out.earlier.map((e) => [e.id, e.detail.summary])).toEqual([[old.id, "Earlier text."]])
     expect(id).not.toBe(old.id)
@@ -131,7 +131,7 @@ describe("loadReviewScreen", () => {
     const m = memoryReviewStore()
     await seedPending(m, { status: "done", ai_outcome: "ok", comment: "c", rubric_scores: scores(), github_review_id: 5 })
     const copy = await doneRow(m, "cd".repeat(20), 800, { ai_outcome: "reused" })
-    const out = await loadReviewScreen(m.store, { id: "t1", head_sha: HEAD, tests_result: testsResult() })
+    const out = await loadReviewScreen(m.store, "u1", { id: "t1", head_sha: HEAD, tests_result: testsResult() })
     expect(out.earlier.map((e) => e.id)).not.toContain(copy)
   })
 
@@ -140,14 +140,14 @@ describe("loadReviewScreen", () => {
     const x = await doneRow(m, "cd".repeat(20), 800, { ai_outcome: "ok" })
     const other = await doneRow(m, "ef".repeat(20), 700, { ai_outcome: "ok" })
     await seedPending(m, { status: "done", ai_outcome: "reused", reused_from: x, comment: "c", rubric_scores: scores(), github_review_id: 5 })
-    const out = await loadReviewScreen(m.store, { id: "t1", head_sha: HEAD, tests_result: testsResult() })
+    const out = await loadReviewScreen(m.store, "u1", { id: "t1", head_sha: HEAD, tests_result: testsResult() })
     expect(out.earlier.map((e) => e.id)).toEqual([other])
   })
 
   it("no head: no state", async () => {
     const m = memoryReviewStore()
-    expect((await loadReviewScreen(m.store, { id: "t1", head_sha: null, tests_result: null })).state).toEqual({ kind: "none" })
-    expect(await currentReview(m.store, { id: "t1", head_sha: null, tests_result: null })).toBeNull()
+    expect((await loadReviewScreen(m.store, "u1", { id: "t1", head_sha: null, tests_result: null })).state).toEqual({ kind: "none" })
+    expect(await currentReview(m.store, "u1", { id: "t1", head_sha: null, tests_result: null })).toBeNull()
   })
 
   it("toCurrentReview carries close_reason", () => {

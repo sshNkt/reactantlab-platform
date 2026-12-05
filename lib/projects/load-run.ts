@@ -15,10 +15,12 @@ import type { RunView } from "@/lib/projects/start-project"
  */
 export const loadRun = cache(async (userId: string, githubId: number, login: string): Promise<RunView | null> => {
   const supabase = await createClient()
-  // RLS limits this to the user's own runs.
+  // RLS limits this to the user's own runs; the filter by user is a second guard in case the entry point is refactored (RL-50).
+  // Filters: https://supabase.com/docs/reference/javascript/eq
   const { data } = await supabase
     .from("sprint_runs")
     .select("id, repo, repo_id, invite_status, invited_at, invite_checked_at")
+    .eq("user_id", userId)
     .order("created_at", { ascending: true })
     .limit(1)
     .maybeSingle()

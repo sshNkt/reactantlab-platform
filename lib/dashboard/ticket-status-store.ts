@@ -60,8 +60,8 @@ export function createTicketStatusStore(db: Db = createAdminClient()): TicketSta
         },
       }
     },
-    async reviewStateForHead(ticketRunId, headSha) {
-      const { data, error } = await db.from("reviews").select(REVIEW_COLUMNS).eq("ticket_run_id", ticketRunId).eq("head_sha", headSha).maybeSingle()
+    async reviewStateForHead(userId, ticketRunId, headSha) {
+      const { data, error } = await db.from("reviews").select(REVIEW_COLUMNS).eq("ticket_run_id", ticketRunId).eq("user_id", userId).eq("head_sha", headSha).maybeSingle()
       if (error) fail("reviews select", error)
       if (!data) return null
       // Same checks as the screens (a value outside the documented sets is a database error); the text columns are absent, so they are filled in empty.

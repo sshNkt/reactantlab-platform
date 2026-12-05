@@ -19,7 +19,7 @@ async function processClaimed(row: ReviewRow, token: string, deps: ReviewDeps, w
   // Every write needs the lease and a pending row; false = a new grade reset the row (or the lease was lost): stop, nothing more is sent.
   const write = (patch: ReviewPatch) => deps.store.update(row.id, token, patch)
 
-  const ticket = await deps.store.loadTicket(row.ticket_run_id)
+  const ticket = await deps.store.loadTicket(row.user_id, row.ticket_run_id)
   const target = await currentTarget(deps, row, ticket)
   if (!target || !ticket) {
     // The PR is merged or closed, has another head, or the ticket is no longer in work: nothing to approve.
