@@ -20,13 +20,29 @@
 --   * Default privileges of role postgres (the role of the migrations): new tables, sequences and functions in public are closed to
 --     anon / authenticated, and new functions are closed to PUBLIC.
 --
+--   * Tables and views of schema private are NOT listed one by one: they are closed by the missing USAGE on the schema (check
+--     schema_private_access); a grant on an object there is harmless only as long as that holds.
+--
 -- check_name values: rls_off, view_not_invoker, matview_or_foreign_table, anon_privilege, authenticated_unexpected_table,
---   authenticated_not_select_only, authenticated_select_missing, sequence_privilege, policy_unexpected, policy_missing,
---   function_security_definer, function_execute_client, function_execute_public, schema_private_access, default_acl_client,
---   default_acl_functions_public.
+--   authenticated_not_select_only, authenticated_select_missing, sequence_privilege, policy_name, policy_cmd, policy_roles,
+--   policy_permissive, policy_qual, policy_missing, function_security_definer, function_execute_client, function_execute_public,
+--   schema_private_access, client_role_bypassrls, schema_public_create, default_acl_client, default_acl_functions_public.
 with
-expected_tables(name) as (
-  values ('users'), ('sprint_runs'), ('ticket_runs'), ('reviews'), ('standups'), ('chat_messages'), ('memories'), ('activity'), ('ticket_blocks')
+-- `qual` is the text of the policy condition as Postgres prints it, with every white space removed and the schema prefix `public.` removed
+-- (the layout of the text depends on the version of Postgres, and the prefix on the search_path of the session: the SQL editor of the
+-- dashboard may print `public.activity.memory_id` where psql prints `activity.memory_id`; the words are the same). The condition of every table is the own row (auth.uid() = user_id; users: = id); memories also
+-- hides deleted notes; activity also hides the events of notes the user cannot see (deleted ones).
+expected_tables(name, qual) as (
+  values
+    ('users', '((SELECTauth.uid()ASuid)=id)'),
+    ('sprint_runs', '((SELECTauth.uid()ASuid)=user_id)'),
+    ('ticket_runs', '((SELECTauth.uid()ASuid)=user_id)'),
+    ('reviews', '((SELECTauth.uid()ASuid)=user_id)'),
+    ('standups', '((SELECTauth.uid()ASuid)=user_id)'),
+    ('chat_messages', '((SELECTauth.uid()ASuid)=user_id)'),
+    ('memories', '(((SELECTauth.uid()ASuid)=user_id)AND(deleted_atISNULL))'),
+    ('activity', '(((SELECTauth.uid()ASuid)=user_id)AND((memory_idISNULL)OR(EXISTS(SELECT1FROMmemoriesmWHERE(m.id=activity.memory_id)))))'),
+    ('ticket_blocks', '((SELECTauth.uid()ASuid)=user_id)')
 ),
 clients(role_name) as (
   values ('anon'), ('authenticated')
@@ -105,17 +121,26 @@ violations as (
   where n.nspname = 'public' and c.relkind = 'S' and has_sequence_privilege(k.role_name, c.oid, 'usage,select,update')
 
   union all
-  -- 8. policies: exactly <table>_select_own, for select, to authenticated, permissive, built on auth.uid()
-  select 'policy_unexpected', tablename || '.' || policyname, 'cmd=' || cmd || ' roles=' || roles::text || ' permissive=' || permissive || ' qual=' || coalesce(qual, '(none)')
+  -- 8. policies: exactly <table>_select_own, for select, to authenticated, permissive, with the exact condition of the table
+  select 'policy_name', tablename || '.' || policyname, 'a policy that is not <expected table>_select_own'
   from pg_policies
-  where schemaname = 'public'
-    and (tablename not in (select name from expected_tables)
-         or policyname <> tablename || '_select_own'
-         or cmd <> 'SELECT'
-         or roles::text <> '{authenticated}'
-         or permissive <> 'PERMISSIVE'
-         or qual is null
-         or position('auth.uid()' in qual) = 0)
+  where schemaname = 'public' and (tablename not in (select name from expected_tables) or policyname <> tablename || '_select_own')
+  union all
+  select 'policy_cmd', p.tablename || '.' || p.policyname, 'cmd=' || p.cmd || ', expected SELECT'
+  from pg_policies p join expected_tables e on e.name = p.tablename and p.policyname = e.name || '_select_own'
+  where p.schemaname = 'public' and p.cmd <> 'SELECT'
+  union all
+  select 'policy_roles', p.tablename || '.' || p.policyname, 'roles=' || p.roles::text || ', expected {authenticated}'
+  from pg_policies p join expected_tables e on e.name = p.tablename and p.policyname = e.name || '_select_own'
+  where p.schemaname = 'public' and p.roles::text <> '{authenticated}'
+  union all
+  select 'policy_permissive', p.tablename || '.' || p.policyname, 'permissive=' || p.permissive || ', expected PERMISSIVE'
+  from pg_policies p join expected_tables e on e.name = p.tablename and p.policyname = e.name || '_select_own'
+  where p.schemaname = 'public' and p.permissive <> 'PERMISSIVE'
+  union all
+  select 'policy_qual', p.tablename || '.' || p.policyname, 'qual=' || coalesce(p.qual, '(none)')
+  from pg_policies p join expected_tables e on e.name = p.tablename and p.policyname = e.name || '_select_own'
+  where p.schemaname = 'public' and replace(regexp_replace(coalesce(p.qual, ''), '\s+', '', 'g'), 'public.', '') <> e.qual
   union all
   select 'policy_missing', 'public.' || e.name, 'policy ' || e.name || '_select_own is missing'
   from expected_tables e
@@ -142,6 +167,16 @@ violations as (
   from pg_namespace n
   cross join clients k
   where n.nspname = 'private' and has_schema_privilege(k.role_name, n.oid, 'usage,create')
+
+  union all
+  -- 10b. the client roles do not bypass RLS, and may not create objects in schema public
+  select 'client_role_bypassrls', r.rolname, 'the role bypasses row level security (BYPASSRLS or superuser)'
+  from pg_roles r
+  where r.rolname in ('anon', 'authenticated') and (r.rolbypassrls or r.rolsuper)
+  union all
+  select 'schema_public_create', k.role_name, 'client role has CREATE on schema public'
+  from clients k
+  where has_schema_privilege(k.role_name, 'public', 'create')
 
   union all
   -- 11. default privileges of the migration role: what a NEW object of public gets
