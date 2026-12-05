@@ -28,7 +28,7 @@ async function otherRow(m: ReturnType<typeof memoryReviewStore>, over: Record<st
 
 const timeout: CallAiResult = { kind: "error", code: "timeout" }
 
-describe("RL-38 S1: an answer that never came is not paid for in the sense of rule 3b", () => {
+describe("RL-38 S1: an answer that never came is not paid for in the sense of decideAi step 5", () => {
   it.each([["timeout"], ["connection"]])("%s: no call id is kept; after a GitHub failure the next claim calls the AI again", async (code) => {
     quiet()
     const m = memoryReviewStore()
@@ -230,7 +230,7 @@ describe("RL-38 S2: after the window a limit inside giveUp closes the row in a f
     await runReview(id, f.deps)
     expect(m.rows.get(id)).toMatchObject({ status: "pending", close_reason: null, attempts: MAX_CLAIMS })
     expect(Date.parse(m.rows.get(id)!.lease_until!)).toBeGreaterThan(m.clock.now)
-    expect(f.calls.listReviews).toBeGreaterThanOrEqual(2)
+    expect(f.calls.listReviews).toBe(2)
     for (let n = MAX_CLAIMS + 1; n < MAX_CLAIMS_HARD; n++) {
       m.clock.now += 121_000
       await runReview(id, f.deps)

@@ -2,7 +2,7 @@ import "server-only"
 import {
   BUDGET_WARN_RATIO,
   CALL_TIMEOUT_MS,
-  CHARS_PER_TOKEN_ESTIMATE,
+  BYTES_PER_TOKEN_ESTIMATE,
   GLOBAL_MONTHLY_BUDGET_USD,
   MAX_INPUT_TOKENS,
   MAX_OUTPUT_TOKENS,
@@ -55,9 +55,12 @@ export interface AiDeps {
 
 const defaultDeps = (): AiDeps => ({ client: selectAiClient(), store: createSupabaseAiStore(), log: console, now: Date.now })
 
-const estimateInputTokens = (p: CallAiParams): number => {
-  const chars = p.cacheablePrefix.length + p.system.length + p.messages.reduce((n, m) => n + m.content.length, 0)
-  return Math.ceil(chars / CHARS_PER_TOKEN_ESTIMATE)
+const utf8Bytes = (text: string): number => Buffer.byteLength(text, "utf8")
+
+/** Input tokens of a request by UTF-8 bytes (not characters: a Cyrillic character is 2 bytes and costs more than an ASCII one). Used for the cap and the reservation. */
+export const estimateInputTokens = (p: Pick<CallAiParams, "cacheablePrefix" | "system" | "messages">): number => {
+  const bytes = utf8Bytes(p.cacheablePrefix) + utf8Bytes(p.system) + p.messages.reduce((n, m) => n + utf8Bytes(m.content), 0)
+  return Math.ceil(bytes / BYTES_PER_TOKEN_ESTIMATE)
 }
 
 /** Error code safe to log: a fixed label, never provider or driver text. */

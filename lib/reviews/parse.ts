@@ -14,7 +14,7 @@ export type ParseFailure = "no_json" | "bad_json" | "missing_rubric" | "bad_leve
 
 export const SUMMARY_MAX = 300
 export const NOTE_MAX = 160
-export const REMARK_MAX = 240
+export const REMARK_MAX = 320
 export const REMARKS_MAX = 3
 
 /** At most `max` characters, cut at a word boundary, with an ellipsis when cut. Whitespace is collapsed first. */
@@ -25,6 +25,29 @@ export function clip(text: string, max: number): string {
   const space = cut.lastIndexOf(" ")
   const base = space > max / 2 ? cut.slice(0, space) : cut
   return `${base.replace(/[\s,;:.\-–—]+$/, "")}…`
+}
+
+/**
+ * A sentence end: . ! ? followed by an optional closing quote or bracket (`."`, `.)`, `.'`, `.”`, `.’`, `.]`) and then whitespace or the end of the text.
+ * Not after e.g. / i.e. / etc. / vs. in any case (they do not end a sentence). The closing mark stays in the text.
+ */
+const SENTENCE_END = /(?<!\b(?:e\.g|i\.e|etc|vs))[.!?]+["')\]\u201D\u2019]*(?=\s|$)/gi
+
+/**
+ * A remark is cut at the end of the last whole sentence that fits in `max` characters (no ellipsis: the text is complete). Fallback to `clip`
+ * (a word boundary and an ellipsis): a text of one long sentence, a first sentence that does not fit, or a last whole sentence that ends before
+ * half of `max` (it would leave only a few words of the remark). Whitespace is collapsed first.
+ */
+export function clipRemark(text: string, max: number): string {
+  const flat = collapse(text)
+  if (flat.length <= max) return flat
+  let end = -1
+  for (const m of flat.matchAll(SENTENCE_END)) {
+    const stop = m.index + m[0].length
+    if (stop > max) break
+    end = stop
+  }
+  return end >= max / 2 ? flat.slice(0, end) : clip(flat, max)
 }
 
 /** The JSON object of the answer: from the first `{` to the last `}` (this also drops a ``` fence and text around the object). */
@@ -73,7 +96,7 @@ export function parseReviewResult(text: string, ctx: ParseContext): { ok: true; 
   if (leaksReference(texts, ctx.reviewNotes, ctx.diff)) return { ok: false, reason: "reference_leak" }
 
   const clippedRubrics = Object.fromEntries(RUBRIC_KEYS.map((k) => [k, { level: rubrics.value[k].level, note: clip(rubrics.value[k].note, NOTE_MAX) } satisfies RubricEntry])) as Rubrics
-  const clippedRemarks = remarks.map((r) => ({ rubric: r.rubric, text: clip(r.text, REMARK_MAX) }))
+  const clippedRemarks = remarks.map((r) => ({ rubric: r.rubric, text: clipRemark(r.text, REMARK_MAX) }))
   // "needs_attention comes with a remark of its rubric" is a rule of the prompt only; it is not enforced here.
   return { ok: true, value: { summary: clip(summary, SUMMARY_MAX), remarks: clippedRemarks, rubrics: clippedRubrics } }
 }

@@ -8,6 +8,7 @@ import { RUBRIC_KEYS, type TicketContent } from "@/lib/reviews/rubrics"
 import { decideBlock } from "@/lib/tickets/blocks"
 import type { PullFiles } from "@/lib/tickets/github"
 import { notesFromSql } from "./fixtures/review-eval/notes-reader.mjs"
+import { NUMBER_COLUMN, rowOf, ticketRows } from "./fixtures/review-eval/ticket-rows.mjs"
 
 // SL-04: the fixtures of the AI review evaluation set (tests/fixtures/review-eval). No network: only files.
 const dir = join(process.cwd(), "tests", "fixtures", "review-eval")
@@ -101,70 +102,6 @@ describe("review-eval fixtures: pipeline and diff", () => {
 })
 
 // --- ticket texts against the migrations: a reader of the SQL string literals. Not independent: the same logic as in export.mjs, so a shared mistake in both copies is not caught by this test ---
-function literal(s: string, i: number): [string, number] {
-  let out = ""
-  for (i++; i < s.length; i++) {
-    if (s[i] === "'") {
-      if (s[i + 1] === "'") {
-        out += "'"
-        i++
-      } else return [out, i + 1]
-    } else out += s[i]
-  }
-  throw new Error("unterminated literal")
-}
-const TICKET_COLUMNS = 13
-const NUMBER_COLUMN = 5 // position
-// Strict: any unexpected shape in a row (column count, null, a function call, a non-string where a string is expected) throws.
-function ticketRows(sql: string): Map<string, string[]> {
-  const start = sql.indexOf("insert into public.tickets")
-  if (start < 0) throw new Error("insert into public.tickets not found")
-  const valuesAt = sql.indexOf("values", start)
-  const endAt = sql.indexOf("on conflict (code)", start)
-  if (valuesAt < 0 || endAt < 0) throw new Error("values / on conflict (code) not found")
-  const body = sql.slice(valuesAt + 6, endAt)
-  const rows = new Map<string, string[]>()
-  let rowNo = 0
-  for (let i = 0; i < body.length; i++) {
-    if (/\s|,/.test(body[i])) continue
-    if (body[i] !== "(") throw new Error(`row ${rowNo + 1}: unexpected text outside a row at offset ${i}`)
-    rowNo++
-    const row: string[] = []
-    i++
-    for (;;) {
-      while (/\s/.test(body[i] ?? "")) i++
-      const col = row.length
-      const where = `row ${rowNo} (${row[2] ?? "?"}), column ${col + 1}`
-      if (body[i] === "'") {
-        if (col === NUMBER_COLUMN) throw new Error(`${where}: expected a number, got a string`)
-        const [v, j] = literal(body, i)
-        row.push(v)
-        i = j
-        if (body.startsWith("::jsonb", i)) i += "::jsonb".length
-      } else if (/[0-9]/.test(body[i] ?? "")) {
-        if (col !== NUMBER_COLUMN) throw new Error(`${where}: expected a string literal, got a number`)
-        let j = i
-        while (/[0-9]/.test(body[j] ?? "")) j++
-        row.push(body.slice(i, j))
-        i = j
-      } else throw new Error(`${where}: unexpected token "${body.slice(i, i + 12)}" (null, a function call or something else)`)
-      while (/\s/.test(body[i] ?? "")) i++
-      if (body[i] === ",") i++
-      else if (body[i] === ")") break
-      else throw new Error(`row ${rowNo} (${row[2] ?? "?"}), column ${col + 1}: expected , or ) after the value`)
-    }
-    if (row.length !== TICKET_COLUMNS) throw new Error(`row ${rowNo} (${row[2] ?? "?"}): ${row.length} columns, expected ${TICKET_COLUMNS}`)
-    rows.set(row[2], row)
-  }
-  if (rows.size === 0) throw new Error("no ticket rows found")
-  return rows
-}
-function rowOf(rows: Map<string, string[]>, code: string): string[] {
-  const row = rows.get(code)
-  if (!row) throw new Error(`ticket ${code} not found in the migration`)
-  return row
-}
-
 describe("review-eval fixtures: the migration row reader is strict", () => {
   const cols = (n: number, patch: Record<number, string> = {}) =>
     Array.from({ length: n }, (_, k) => patch[k] ?? (k === NUMBER_COLUMN ? "1" : `'v${k}'`)).join(", ")
@@ -222,6 +159,13 @@ describe("review-eval fixtures: the notes update reader", () => {
     expect(notesOf("-- update public.tickets set review_notes = 'x';\n/* update tickets set review_notes = 1 */ select 'update tickets set review_notes';").size).toBe(0)
     expect(notesOf("alter table public.tickets add column review_notes text;").size).toBe(0)
   })
+  it("skips alter table ... add column, but alter column ... using is an unknown form", () => {
+    expect(notesOf("alter table public.tickets add column review_notes text;").size).toBe(0)
+    expect(() => notesOf("alter table public.tickets alter column review_notes type text using 'x';")).toThrow(/unknown form/)
+    expect(() => notesOf("alter table public.tickets alter column review_notes set default 'x';")).toThrow(/unknown form/)
+    expect(() => notesOf("alter table public.tickets add column x text, alter column review_notes type text using 'y';")).toThrow(/unknown form/)
+    expect(() => notesOf("alter table public.tickets alter column review_notes type text using 'y', add column x text;")).toThrow(/unknown form/)
+  })
   it("throws on an unexpected shape", () => {
     expect(() => notesOf(upd(`  ('SLOT-1', null)`))).toThrow(/unexpected text/)
   })
@@ -272,7 +216,8 @@ describe("review-eval fixtures: ticket texts are the migration texts", () => {
     expect(t.description).toBe(row[8])
     expect(t.acceptanceCriteria).toEqual(JSON.parse(row[9]))
     expect(t.reviewNotes).toBe(notes.get(code))
-    const m = new RegExp(`\\('${code}', array\\[(.*?)\\], (\\d+)\\)`).exec(scopeSql)!
+    const m = new RegExp(`\\('${code}', array\\[(.*?)\\], (\\d+)\\)`).exec(scopeSql)
+    if (!m) throw new Error(`ticket ${code} not found (or not of the form "('${code}', array[...], <number>)") in the rl30_ticket_scope migration`)
     expect(t.scopeMasks).toEqual([...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]))
     expect(t.outsideLimit).toBe(Number(m[2]))
   })

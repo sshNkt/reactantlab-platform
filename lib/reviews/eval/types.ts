@@ -56,7 +56,7 @@ export type CallRecord = {
   stopReason: string | null
   usage: Usage | null
   costUsd: number
-  /** True when the call failed without a 4xx status and the worst case was counted instead of a real price. */
+  /** True when the worst case was counted instead of a real price: the call failed without a 4xx status, or it was answered with a usage that is not numeric. */
   costEstimated: boolean
   hadPrevious: boolean
   parsed: ParsedReview | null

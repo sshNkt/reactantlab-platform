@@ -3,8 +3,9 @@ import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { filterLockfiles } from "@/lib/reviews/diff"
 import { leaksReference, referenceFragments } from "@/lib/reviews/leak"
-import { clip, parseReview, parseReviewResult, type ParseContext } from "@/lib/reviews/parse"
-import { notesFromSql, readLiteral } from "./fixtures/review-eval/notes-reader.mjs"
+import { clip, clipRemark, parseReview, parseReviewResult, REMARK_MAX, type ParseContext } from "@/lib/reviews/parse"
+import { notesFromSql } from "./fixtures/review-eval/notes-reader.mjs"
+import { ticketRows } from "./fixtures/review-eval/ticket-rows.mjs"
 import { answer, diffFixture, RUBRICS_GOOD, ticketFixture } from "./stubs/review-fixtures"
 
 afterEach(() => vi.restoreAllMocks())
@@ -64,14 +65,66 @@ describe("parseReview: limits", () => {
     expect(out.summary.length).toBeLessThanOrEqual(300)
     expect(out.summary.endsWith("…")).toBe(true)
     expect(out.summary).not.toContain("\n")
-    expect(out.remarks[0].text.length).toBeLessThanOrEqual(240)
+    expect(out.remarks[0].text.length).toBeLessThanOrEqual(320)
     expect(out.rubrics.structure.note.length).toBeLessThanOrEqual(160)
-    for (const [text, max] of [[out.summary, 300], [out.remarks[0].text, 240], [out.rubrics.structure.note, 160]] as const) {
+    for (const [text, max] of [[out.summary, 300], [out.remarks[0].text, 320], [out.rubrics.structure.note, 160]] as const) {
       const body = text.slice(0, -1)
       expect(words(100)).toContain(body)
       expect(words(100)[body.length]).toBe(" ")
       expect(text.length).toBeLessThanOrEqual(max)
     }
+  })
+
+  describe("remark limit: 320 characters, cut at the end of a sentence", () => {
+    const sentence = (n: number) => `${"a".repeat(n - 1)}.`
+    it("keeps a remark of exactly 320 characters; 321 is cut", () => {
+      const exact = `${sentence(100)} ${sentence(219)}`
+      expect(exact).toHaveLength(320)
+      expect(clipRemark(exact, REMARK_MAX)).toBe(exact)
+      const over = `${sentence(200)} ${sentence(120)}`
+      expect(over).toHaveLength(321)
+      expect(clipRemark(over, REMARK_MAX)).toBe(sentence(200))
+    })
+    it("cuts at the last whole sentence that fits, without an ellipsis", () => {
+      const text = `${sentence(150)} ${sentence(150)} ${sentence(150)}`
+      const out = clipRemark(text, REMARK_MAX)
+      expect(out).toBe(`${sentence(150)} ${sentence(150)}`)
+      expect(out.length).toBeLessThanOrEqual(REMARK_MAX)
+      expect(out.endsWith("…")).toBe(false)
+    })
+    it("a question or an exclamation also ends a sentence; e.g. does not", () => {
+      expect(clipRemark(`${"b".repeat(190)}? ${"b".repeat(400)}`, REMARK_MAX)).toBe(`${"b".repeat(190)}?`)
+      expect(clipRemark(`${"b".repeat(190)}! ${"b".repeat(400)}`, REMARK_MAX)).toBe(`${"b".repeat(190)}!`)
+      for (const abbr of ["e.g.", "E.g.", "i.e.", "I.E."]) {
+        const out = clipRemark(`${"c ".repeat(100)}use ${abbr} ${"d ".repeat(100)}`, REMARK_MAX)
+        expect(out.endsWith("…")).toBe(true)
+        expect(out.endsWith(abbr)).toBe(false)
+      }
+    })
+    it("a closing quote or bracket after the full stop stays in the text", () => {
+      for (const close of ['"', ")", "'", "\u201D", "\u2019"]) {
+        const first = `${"a".repeat(190)}.${close}`
+        const out = clipRemark(`${first} ${"b".repeat(300)}`, REMARK_MAX)
+        expect(out).toBe(first)
+      }
+    })
+    it("a last whole sentence shorter than half of the limit falls back to a word cut", () => {
+      const out = clipRemark(`Short one. ${words(100)}`, REMARK_MAX)
+      expect(out.endsWith("…")).toBe(true)
+      expect(out.length).toBeGreaterThan(REMARK_MAX / 2)
+      expect(clipRemark(`${sentence(REMARK_MAX / 2)} ${words(100)}`, REMARK_MAX)).toBe(sentence(REMARK_MAX / 2))
+    })
+    it("one long sentence without a full stop falls back to a word boundary with an ellipsis", () => {
+      const out = clipRemark(words(100), REMARK_MAX)
+      expect(out.endsWith("…")).toBe(true)
+      expect(out.length).toBeLessThanOrEqual(REMARK_MAX)
+      expect(words(100)[out.length - 1]).toBe(" ")
+    })
+    it("parseReview applies it to the remarks only", () => {
+      const text = `${sentence(150)} ${sentence(150)} ${sentence(150)}`
+      const out = parseReview(answer({ remarks: [{ rubric: "structure", text }] }), ctx)!
+      expect(out.remarks[0].text).toBe(`${sentence(150)} ${sentence(150)}`)
+    })
   })
 
   it("keeps a short text as it is", () => {
@@ -265,6 +318,16 @@ describe("leak comparison ignores case and identifier quotes on both sides", () 
     expect(Date.now() - started).toBeLessThan(1000)
   })
 
+  // The qualifier rule starts at every double quote: runs of quotes that begin a quoted identifier but never finish it.
+  it.each([
+    ["an open quote repeated", '"a'.repeat(30000)],
+    ['a quoted name, a dot and an open quote repeated', '"a"."'.repeat(12000)],
+  ])("time stays linear on %s", (_name, long) => {
+    const started = Date.now()
+    leaksReference([long], notes, long)
+    expect(Date.now() - started).toBeLessThan(1000)
+  })
+
   it("single quotes of SQL literals are kept: a different literal is not the same code", () => {
     expect(leaksReference(["Write where status = 'cancelled' there."], notes, "")).toBe(false)
   })
@@ -274,36 +337,9 @@ describe("leak comparison ignores case and identifier quotes on both sides", () 
 // A change of the notes or of the normalization that drops or alters a fragment must show up here, not silently.
 describe("fragments of the real reviewer notes are fixed", () => {
   const migrations = join(process.cwd(), "supabase", "migrations")
-  // Parser of the insert form: review_notes is the 13th column (index 12), see notes-reader.mjs.
-  function insertRows(sql: string): Map<string, string[]> {
-    const body = sql.slice(sql.indexOf("values", sql.indexOf("insert into public.tickets")) + 6, sql.indexOf("on conflict (code)"))
-    const rows = new Map<string, string[]>()
-    let row: string[] | null = null
-    for (let i = 0; i < body.length; ) {
-      const c = body[i]
-      if (c === "'") {
-        const [value, next] = readLiteral(body, i)
-        row?.push(value)
-        i = next
-      } else if (c === "(" && !row) {
-        row = []
-        i++
-      } else if (c === ")" && row) {
-        rows.set(row[2], row)
-        row = null
-        i++
-      } else if (row && /[0-9]/.test(c)) {
-        let j = i
-        while (/[0-9]/.test(body[j] ?? "")) j++
-        row.push(body.slice(i, j))
-        i = j
-      } else i++
-    }
-    return rows
-  }
   const notes = new Map<string, string>()
   for (const f of readdirSync(migrations).filter((n) => n.endsWith(".sql")).sort()) {
-    for (const [code, text] of notesFromSql(readFileSync(join(migrations, f), "utf8"), insertRows)) notes.set(code, text)
+    for (const [code, text] of notesFromSql(readFileSync(join(migrations, f), "utf8"), ticketRows)) notes.set(code, text)
   }
 
   const codes = ["SLOT-101", "SLOT-102", "SLOT-103", "SLOT-201", "SLOT-202", "SLOT-203"]

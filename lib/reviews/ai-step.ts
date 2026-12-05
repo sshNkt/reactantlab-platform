@@ -15,7 +15,7 @@ export type AiDecision = { patch: ReviewPatch; comment: string | null; aiFailed?
 
 /**
  * Codes of `kind: "error"` whose answer was delivered (usage) and will not change for the same diff: cut, refused, too long for the context
- * (see incompleteCode in lib/ai/call-ai.ts). Only these keep their call id in the review (rule 3b: not paid for again). An empty answer, another
+ * (see incompleteCode in lib/ai/call-ai.ts). Only these keep their call id in the review (step 5 of decideAi: not paid for again). An empty answer, another
  * stop reason, an unparsed answer and the rest may be repeated (within MAX_ATTEMPTS and the limit of 5 per ticket).
  */
 const STABLE_PAID_ERROR_CODES: readonly string[] = ["max_tokens", "refusal", "context_exceeded"]

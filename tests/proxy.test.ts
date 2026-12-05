@@ -65,6 +65,18 @@ describe("proxy", () => {
     expect(new URL(res.headers.get("location")!).pathname).toBe("/login")
   })
 
+  it("B4: an exception from signOut does not give a 500; the request goes on and only a label and a code are logged", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    signOut.mockRejectedValueOnce(new Error("boom user@example.com"))
+    getUser.mockResolvedValue({ data: { user: null }, error: { code: "user_not_found", status: 403 } })
+    const res = await proxy(req("/app"))
+    expect(new URL(res.headers.get("location")!).pathname).toBe("/login")
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(String(warn.mock.calls[0][0])).toMatch(/^\[proxy\] stale session cleanup failed unknown$/)
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("boom")
+    warn.mockRestore()
+  })
+
   it("matches only /app routes and the deleting screen", () => {
     expect(config.matcher).toEqual(["/login", "/app", "/app/:path*", "/deleting"])
   })

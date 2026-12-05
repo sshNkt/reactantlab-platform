@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr"
 import { NextResponse, type NextRequest } from "next/server"
+import { errorLine } from "@/lib/tickets/errors"
 import { getPublicEnv } from "./env"
 
 export const LOGIN_PATH = "/login"
@@ -52,7 +53,13 @@ export async function updateSession(request: NextRequest) {
   // auth-js signOut with the current token calls POST /logout?scope=local; 401/403/404 are ignored and the session is removed. On a network
   // error it returns an error and keeps the cookies: harmless, the next request tries again. https://supabase.com/docs/reference/javascript/auth-signout
   if (!user && error && (error as { code?: string }).code === "user_not_found") {
-    await supabase.auth.signOut({ scope: "local" })
+    // auth-js reports failures as `{ error }`, but if it ever throws, the proxy must not answer 500: the cookies stay and the next request
+    // tries again. Log a label and the safe error code only (no error text, no user data).
+    try {
+      await supabase.auth.signOut({ scope: "local" })
+    } catch (e) {
+      console.warn(errorLine("stale session cleanup failed", e, "proxy"))
+    }
   }
 
   if (!user && isProtectedPath(request.nextUrl.pathname)) {

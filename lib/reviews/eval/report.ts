@@ -15,6 +15,7 @@ const tallyLine = (t: { set: string; caseId: string; found: number; planned: num
 function header(run: EvalRun, s: Summary): string[] {
   const lines = [`Model ${run.model}, max_tokens ${run.maxTokens}, runs ${run.runs}, budget ${usd(run.budgetUsd)}, spent ${usd(run.spentUsd)}, calls ${run.records.length}.`]
   if (s.failed > 0) lines.push(`**Failed calls: ${s.failed}${s.failedEstimated > 0 ? ` (${s.failedEstimated} counted at the worst case, the spent amount is an estimate)` : ""}.**`)
+  if (s.paidEstimated > 0) lines.push(`**Answered calls with a non-numeric usage: ${s.paidEstimated} (counted at the worst case, the spent amount is an estimate).**`)
   if (run.stopped) {
     const st = run.stopped
     lines.push(`**STOPPED (${st.reason}) before ${st.set}/${st.caseId} run ${st.run}: spent ${usd(st.spentUsd)}, worst case of the next call ${usd(st.worstCaseUsd)}. The results are incomplete (${s.unrun} planned calls without an answer, ${s.failed} of them failed).**`)

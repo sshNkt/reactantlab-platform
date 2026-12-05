@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
-import { callAi, type AiDeps, type CallAiParams } from "@/lib/ai/call-ai"
+import { callAi, estimateInputTokens, type AiDeps, type CallAiParams } from "@/lib/ai/call-ai"
+import { BYTES_PER_TOKEN_ESTIMATE } from "@/lib/ai/config"
 import { reviewAction } from "@/lib/ai/review-outcome"
 import { DbError } from "@/lib/tickets/errors"
 import type { AiStore, FinishInput, ReserveInput, ReserveResult } from "@/lib/ai/store"
@@ -95,9 +96,31 @@ describe("callAi refusals without a request", () => {
     expect(s.reserves).toHaveLength(0)
     expect(s.requests).toHaveLength(0)
   })
+  describe("input estimate by UTF-8 bytes", () => {
+    const req = (content: string, over: Partial<CallAiParams> = {}) => ({ cacheablePrefix: "", system: "", messages: [{ role: "user" as const, content }], ...over })
+    it("ASCII: one byte per character", () => {
+      expect(estimateInputTokens(req("x".repeat(1000)))).toBe(1000 / BYTES_PER_TOKEN_ESTIMATE)
+      expect(estimateInputTokens(req("x", { cacheablePrefix: "ab", system: "cd" }))).toBe(Math.ceil(5 / BYTES_PER_TOKEN_ESTIMATE))
+    })
+    it("Cyrillic: two bytes per character, so twice the ASCII estimate for the same length", () => {
+      expect(estimateInputTokens(req("ж".repeat(1000)))).toBe(2 * estimateInputTokens(req("x".repeat(1000))))
+    })
+    it("never below the real input: the worst real ratio seen is 1/2.4 tokens per ASCII byte (11-25% above chars / 3)", () => {
+      expect(estimateInputTokens(req("x".repeat(24_000)))).toBeGreaterThanOrEqual((24_000 / 3) * 1.25)
+    })
+    it("the cap of Haiku uses bytes: 89k Cyrillic characters pass, 91k are too large; ASCII passes up to twice as many", async () => {
+      const chat = (content: string) => params({ purpose: "chat", messages: [{ role: "user", content }] })
+      const small = setup()
+      expect(await callAi(chat("ж".repeat(91_000)), small.deps)).toEqual({ kind: "too_large" })
+      expect(small.reserves).toHaveLength(0)
+      const ok = setup()
+      expect((await callAi(chat("ж".repeat(89_000)), ok.deps)).kind).not.toBe("too_large")
+      expect((await callAi(chat("x".repeat(89_000 * 2)), setup().deps)).kind).not.toBe("too_large")
+    })
+  })
   it("refuses a Haiku input above the cap before reserving", async () => {
     const s = setup()
-    const big = "x".repeat(90_000 * 3 + 3)
+    const big = "x".repeat(90_000 * BYTES_PER_TOKEN_ESTIMATE + BYTES_PER_TOKEN_ESTIMATE)
     expect(await callAi(params({ purpose: "chat", messages: [{ role: "user", content: big }] }), s.deps)).toEqual({ kind: "too_large" })
     expect(s.reserves).toHaveLength(0)
   })

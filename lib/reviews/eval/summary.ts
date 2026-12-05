@@ -33,6 +33,8 @@ export type Summary = {
   /** Calls that failed (no answer) and failed calls whose cost is an estimate (worst case). */
   failed: number
   failedEstimated: number
+  /** Answered calls whose usage was not numeric (counted at the worst case). */
+  paidEstimated: number
   /** 10: for the owner to read. */
   c10: { hits: { id: string; phrases: string[] }[] }
   /** Cases that were planned but not run because of the stop; and the skipped 08b-style runs (stability failure). */
@@ -105,7 +107,9 @@ export function summarize(run: EvalRun, cases: EvalCase[], pipelineOf: (c: EvalC
     c8: costSummary(rs.filter((r) => r.set === "sl04")),
     c8Rl09: costSummary(rs.filter((r) => r.set === "rl09")),
     failed: rs.filter((r) => r.error !== null).length,
-    failedEstimated: rs.filter((r) => r.costEstimated).length,
+    failedEstimated: rs.filter((r) => r.error !== null && r.costEstimated).length,
+    /** Answered calls whose usage was not numeric: counted at the worst case. */
+    paidEstimated: rs.filter((r) => r.error === null && r.costEstimated).length,
     c10: { hits: rs.filter((r) => r.checks.noBlockPhrases.length > 0).map((r) => ({ id: label(r), phrases: r.checks.noBlockPhrases })) },
     skippedPrevious: rs.filter((r) => r.skipped !== null).map(label),
     unrun: reviewed.length * run.runs - rs.filter((r) => answered(r) || r.skipped !== null).length,

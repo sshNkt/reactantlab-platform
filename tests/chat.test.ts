@@ -1,12 +1,13 @@
 import { describe, expect, it, vi } from "vitest"
 import type { CallAiParams, CallAiResult } from "@/lib/ai/call-ai"
 import { chatEnabled, resetChatKeyWarning } from "@/lib/chat/enabled"
-import { HISTORY_MAX_MESSAGES, MAX_MESSAGE_CHARS, REQUEST_CHAR_BUDGET } from "@/lib/chat/limits"
+import { HISTORY_MAX_MESSAGES, MAX_MESSAGE_CHARS, REQUEST_BYTE_BUDGET } from "@/lib/chat/limits"
 import { buildChatRequest, KAI_INSTRUCTION, type ChatHistoryItem } from "@/lib/chat/prompt"
 import { offerHelpAfterSecondRed } from "@/lib/chat/red-run"
 import { cleanMessage, sendChatMessage, type SendDeps } from "@/lib/chat/send"
 import { CHAT_TICKET_COLUMNS, type ChatStore, type ChatTicket } from "@/lib/chat/store"
-import { MAX_INPUT_TOKENS, CHARS_PER_TOKEN_ESTIMATE } from "@/lib/ai/config"
+import { estimateInputTokens } from "@/lib/ai/call-ai"
+import { MAX_INPUT_TOKENS, BYTES_PER_TOKEN_ESTIMATE } from "@/lib/ai/config"
 import { dashboardCopy } from "@/lib/copy"
 
 const TR = "11111111-1111-4111-8111-111111111111"
@@ -209,9 +210,30 @@ describe("the request", () => {
     const r = buildChatRequest({ voice: null, ticket: { ...TICKET, description: "d".repeat(1_000_000) }, history, message: big })
     const chars = r.cacheablePrefix.length + r.system.length + r.messages.reduce((n, m) => n + m.content.length, 0)
     expect(r.messages.length).toBeLessThanOrEqual(HISTORY_MAX_MESSAGES + 1)
-    expect(chars).toBeLessThanOrEqual(REQUEST_CHAR_BUDGET + 2 * HISTORY_MAX_MESSAGES)
-    expect(Math.ceil(chars / CHARS_PER_TOKEN_ESTIMATE)).toBeLessThan(MAX_INPUT_TOKENS["claude-haiku-5-5"])
+    expect(chars).toBeLessThanOrEqual(REQUEST_BYTE_BUDGET + 2 * HISTORY_MAX_MESSAGES)
+    expect(Math.ceil(Buffer.byteLength(r.cacheablePrefix + r.system + r.messages.map((m) => m.content).join(""), "utf8") / BYTES_PER_TOKEN_ESTIMATE)).toBeLessThan(MAX_INPUT_TOKENS["claude-haiku-5-5"])
     expect(r.messages[r.messages.length - 1].content).toContain(big)
+  })
+  it("Cyrillic: 30 long messages, long Kai answers and worst-case ticket text stay under the Haiku limit by bytes; the new message is kept", () => {
+    const cyr = "ж".repeat(MAX_MESSAGE_CHARS)
+    const history: ChatHistoryItem[] = Array.from({ length: 200 }, (_, i) => ({ role: i % 2 === 0 ? "user" : "kai", content: cyr }))
+    const row = (id: string, state: "failed" | "passed") => ({ id: `${id}${"ж".repeat(1000)}`, text: "ж".repeat(1000), state, detail: "ж".repeat(1000) })
+    const criteria = Array.from({ length: 60 }, (_, i) => row(`c${i}`, "failed"))
+    const regressions = Array.from({ length: 60 }, (_, i) => row(`r${i}`, "failed"))
+    const r = buildChatRequest({
+      voice: "ж".repeat(2000),
+      ticket: { ...TICKET, title: "ж".repeat(5000), description: "ж".repeat(1_000_000), criteria, regressions },
+      history,
+      message: cyr,
+      memory: "ж".repeat(2400),
+    })
+    expect(r.messages[r.messages.length - 1].content).toContain(cyr)
+    expect(estimateInputTokens(r)).toBeLessThan(MAX_INPUT_TOKENS["claude-haiku-5-5"])
+    // Normal case (a plain ticket): the history is trimmed by bytes to the budget, not left at 30 x 4000 bytes beyond it.
+    const plain = buildChatRequest({ voice: null, ticket: TICKET, history, message: cyr })
+    const bytes = Buffer.byteLength(plain.cacheablePrefix + plain.system + plain.messages.map((m) => m.content).join(""), "utf8")
+    expect(bytes).toBeLessThanOrEqual(REQUEST_BYTE_BUDGET + 2 * HISTORY_MAX_MESSAGES)
+    expect(estimateInputTokens(plain)).toBeLessThan(MAX_INPUT_TOKENS["claude-haiku-5-5"])
   })
 })
 

@@ -1,6 +1,6 @@
 // SL-04 / RL-47: strict reader of tickets.review_notes from SQL migrations. Shared by export.mjs and tests/review-eval-fixtures.test.ts.
-// Criterion: any statement that mentions review_notes (comments and string literals do not count) must be DDL (create/alter table)
-// or one of two known shapes, otherwise the reader throws:
+// Criterion: any statement that mentions review_notes (comments and string literals do not count) must be DDL (create table, alter table ... add column)
+// or one of two known shapes (`alter table` only when it adds a column), otherwise the reader throws:
 //   1. insert into public.tickets (... review_notes ...) values ... on conflict (code) do update set ... review_notes = excluded.review_notes
 //      (one such insert per file; the statement is parsed by the caller's insertRows)
 //   2. update public.tickets [as x] set review_notes = v.review_notes from (values ('SLOT-1', '<text>'), ...) as v(code, review_notes) where x.code = v.code
@@ -59,7 +59,9 @@ function maskLiterals(s) {
   return out
 }
 
-const DDL = /^\s*(?:create\s+table|alter\s+table)\b/i
+// DDL that cannot change the data: create table, or alter table that only adds a column. `alter column ... type ... using '...'` rewrites
+// the data, so it is not skipped (unknown form).
+const DDL = /^\s*(?:create\s+table\b|alter\s+table\b(?=[\s\S]*?\badd\s+column\b)(?![\s\S]*?\balter\s+column\b))/i
 const INSERT_FORM = /^\s*insert\s+into\s+public\.tickets\s*\([^)]*\breview_notes\b[\s\S]*\bon\s+conflict\s*\(\s*code\s*\)\s+do\s+update\s+set\b[\s\S]*\breview_notes\s*=\s*excluded\.review_notes\s*$/i
 const UPDATE_HEAD = /^\s*update\s+public\.tickets(?:\s+as\s+(\w+))?\s+set\s+review_notes\s*=\s*v\.review_notes\s+from\s*\(\s*values\b/i
 const BLOCK_END = /^\)\s*as\s+v\s*\(\s*code\s*,\s*review_notes\s*\)/i
