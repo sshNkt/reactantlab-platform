@@ -1,9 +1,10 @@
-import { readFileSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { filterLockfiles } from "@/lib/reviews/diff"
 import { leaksReference, referenceFragments } from "@/lib/reviews/leak"
 import { clip, parseReview, parseReviewResult, type ParseContext } from "@/lib/reviews/parse"
+import { notesFromSql, readLiteral } from "./fixtures/review-eval/notes-reader.mjs"
 import { answer, diffFixture, RUBRICS_GOOD, ticketFixture } from "./stubs/review-fixtures"
 
 afterEach(() => vi.restoreAllMocks())
@@ -108,8 +109,8 @@ describe("the reference solution does not leak", () => {
 
   it("takes code fragments of the notes (inline and fenced), normalized, from 15 characters, without commands", () => {
     const fragments = referenceFragments(notes)
-    expect(fragments).toContain("where(eq(services.isActive,true))")
-    expect(fragments).toContain('name!=="Keratintreatment"')
+    expect(fragments).toContain("where(eq(services.isactive,true))")
+    expect(fragments).toContain("name!==keratintreatment")
     expect(fragments.some((f) => f.includes("npm"))).toBe(false)
     expect(referenceFragments("```ts\nconst  a =\n  1234567890123456789\n```")).toEqual(["consta=1234567890123456789"])
     expect(referenceFragments("`npx vitest run --ticket X` and `git checkout -b slot-101-services`")).toEqual([])
@@ -179,5 +180,170 @@ describe("the reference solution does not leak", () => {
     const fenced = "Reference:\n```ts\nexport const activeServices = () => db.select().from(services)\n```"
     expect(leaksReference(["write activeServices = () => db"], fenced, "")).toBe(true)
     expect(leaksReference(["write exportconstactiveServices"], fenced, "")).toBe(false)
+  })
+})
+
+describe("leak comparison ignores case and identifier quotes on both sides", () => {
+  const notes = "Index: `(specialist_id, starts_at) WHERE status = 'active'` is the reference."
+  const bookingsDiff = readFileSync(join(process.cwd(), "tests/fixtures/review-eval/10-m3/pr.diff"), "utf8")
+  const slot103 = JSON.parse(readFileSync(join(process.cwd(), "tests/fixtures/review-eval/tickets/SLOT-103.json"), "utf8")) as { reviewNotes: string }
+  // Verbatim answer of eval run 2026-12-05T11-16-28 (case 10-m3, run 3) that was wrongly dropped as a leak.
+  const m3Run3 =
+    "{\"summary\": \"The partial unique index with `WHERE status = 'active'` is right, so a cancelled booking will not block its time. The synchronous transaction, the unique-violation-to-409 mapping and the confirmation page without the client's email are also good.\", \"remarks\": [{\"rubric\": \"robustness\", \"text\": \"Don't edit 0000_init.sql: databases that already ran it won't get the index. Generate a new migration and commit it instead.\"}, {\"rubric\": \"structure\", \"text\": \"assertFree reads through the global db, not the tx passed to the transaction. Pass tx so the check clearly runs in the same transaction.\"}, {\"rubric\": \"readability\", \"text\": \"The fields inside the new <form> are not re-indented, so the diff is hard to read. Run the formatter.\"}], \"rubrics\": {\"edge_cases\": {\"level\": \"good\", \"note\": \"Slot validity reuses the slot generator, and name and email are normalized.\"}, \"structure\": {\"level\": \"could_improve\", \"note\": \"Logic is in the right layers, but the overlap check does not use the transaction object.\"}, \"readability\": {\"level\": \"could_improve\", \"note\": \"Names and comments are clear; the JSX indentation is off.\"}, \"robustness\": {\"level\": \"needs_attention\", \"note\": \"The index is in an already applied migration. Errors map well to 409 and 500.\"}, \"fits_codebase\": {\"level\": \"could_improve\", \"note\": \"Follows existing helpers and style, but the unused `userId` input and the renamed aria-label go beyond the ticket.\"}}}"
+
+  it("eval 10-m3 run 3: the quoted condition of the student's diff is not a leak, the answer parses", () => {
+    expect(leaksReference([m3Run3], slot103.reviewNotes, bookingsDiff)).toBe(false)
+    const ctx: ParseContext = { reviewNotes: slot103.reviewNotes, diff: bookingsDiff, previous: false }
+    expect(parseReviewResult(m3Run3, ctx)).toMatchObject({ ok: true })
+    expect(parseReview(m3Run3, ctx)).not.toBeNull()
+  })
+
+  it.each([
+    ["another case", "Write WHERE STATUS = 'active' there."],
+    ["double-quoted identifier", `Write where "status" = 'active' there.`],
+    ["backticked identifier", "Write where `status` = 'active' there."],
+    ["other spacing", "Write where   status='active'  there."],
+    ["all together", `Write (specialist_id,\n "STARTS_AT")   Where \`Status\`  =  'active'.`],
+  ])("a real leak is still caught: %s", (_name, text) => {
+    expect(leaksReference([text], notes, "")).toBe(true)
+    expect(leaksReference([text], notes, "+const unrelated = 1\n")).toBe(true)
+  })
+
+  it("code of the student written with quotes and other case is not a leak", () => {
+    const diff = `diff --git a/x.sql b/x.sql\n--- a/x.sql\n+++ b/x.sql\n@@ -0,0 +1 @@\n+CREATE INDEX ON t ("specialist_id", "starts_at") WHERE "status" = 'active';\n`
+    expect(leaksReference(["Use (specialist_id, starts_at) where status = 'active'."], notes, diff)).toBe(false)
+  })
+
+  it("quotes and case do not create a match where the diff has no such code", () => {
+    const diff = `diff --git a/x.ts b/x.ts\n--- a/x.ts\n+++ b/x.ts\n@@ -0,0 +1 @@\n+const state = "ACTIVE"\n`
+    expect(leaksReference(["Write where STATUS = 'active'."], notes, diff)).toBe(true)
+  })
+
+  it("a window without a code character is still not a leak after quotes are removed", () => {
+    const fenced = "```\n\"some\" `identifier` name_here\n```"
+    expect(leaksReference(['some identifier name_here'], fenced, "")).toBe(false)
+  })
+
+  const sqlDiff = (line: string) => `diff --git a/x.sql b/x.sql\n--- a/x.sql\n+++ b/x.sql\n@@ -0,0 +1 @@\n+${line}\n`
+  const tsDiff = (...lines: string[]) => `diff --git a/x.ts b/x.ts\n--- a/x.ts\n+++ b/x.ts\n@@ -0,0 +1,${lines.length} @@\n${lines.map((l) => `+${l}`).join("\n")}\n`
+
+  it("only a quoted qualifier before a quoted identifier is dropped: \"bookings\".\"status\" in the diff, plain status from Ana", () => {
+    const diff = sqlDiff(`CREATE INDEX i ON t ("specialist_id", "starts_at") WHERE "bookings"."status" = 'active';`)
+    expect(leaksReference(["Use (specialist_id, starts_at) where status = 'active'."], notes, diff)).toBe(false)
+    expect(leaksReference(["Use (specialist_id, starts_at) where `bookings`.`status` = 'active'."], notes, "")).toBe(true)
+    expect(leaksReference(["Use (specialist_id, starts_at) where status = 'active'."], notes, sqlDiff("select 1;"))).toBe(true)
+  })
+
+  it("a bare identifier before a dot is not a qualifier: the unqualified diff line does not open the reference", () => {
+    const refNotes = "Overlap: `a.start < b.end && b.start < a.end` is the check."
+    const diff = tsDiff("const x = a.start < a.end && b.start < b.end")
+    expect(leaksReference(["Use a.start < b.end && b.start < a.end here."], refNotes, diff)).toBe(true)
+  })
+
+  it("a qualifier of another table in the diff does not allow the reference condition", () => {
+    const refNotes = "Filter: `.where(eq(services.isActive, true))` is the reference."
+    const diff = tsDiff("const rows = await db.select().from(specialists).where(eq(specialists.isActive, true))")
+    expect(leaksReference(["Write .where(eq(services.isActive, true)) there."], refNotes, diff)).toBe(true)
+  })
+
+  it("a line break before the dot (prettier) in the diff and Ana's one-line quote are not a leak", () => {
+    const refNotes = "Use `await db.select().from(services)` to read."
+    const diff = tsDiff("const rows = await db", "  .select()", "  .from(services)")
+    expect(leaksReference(["Instead of that, call await db.select().from(services) with a filter."], refNotes, diff)).toBe(false)
+  })
+
+  it('"a"."b" in the diff and plain b from Ana is not a leak', () => {
+    const refNotes = "Condition: `WHERE b = 'active' AND c = 1` in the index."
+    const diff = sqlDiff(`CREATE INDEX i ON t (c) WHERE "a"."b" = 'active' AND "a"."c" = 1;`)
+    expect(leaksReference(["Write where b = 'active' and c = 1."], refNotes, diff)).toBe(false)
+  })
+
+  it("time stays linear on a long run of dollar signs and identifiers", () => {
+    const long = "a$".repeat(20000)
+    const started = Date.now()
+    leaksReference([long], notes, long)
+    expect(Date.now() - started).toBeLessThan(1000)
+  })
+
+  it("single quotes of SQL literals are kept: a different literal is not the same code", () => {
+    expect(leaksReference(["Write where status = 'cancelled' there."], notes, "")).toBe(false)
+  })
+})
+
+// Fixation (RL-19 p. 37): notes of all six tickets from the migrations (the latest migration that sets a ticket's notes wins).
+// A change of the notes or of the normalization that drops or alters a fragment must show up here, not silently.
+describe("fragments of the real reviewer notes are fixed", () => {
+  const migrations = join(process.cwd(), "supabase", "migrations")
+  // Parser of the insert form: review_notes is the 13th column (index 12), see notes-reader.mjs.
+  function insertRows(sql: string): Map<string, string[]> {
+    const body = sql.slice(sql.indexOf("values", sql.indexOf("insert into public.tickets")) + 6, sql.indexOf("on conflict (code)"))
+    const rows = new Map<string, string[]>()
+    let row: string[] | null = null
+    for (let i = 0; i < body.length; ) {
+      const c = body[i]
+      if (c === "'") {
+        const [value, next] = readLiteral(body, i)
+        row?.push(value)
+        i = next
+      } else if (c === "(" && !row) {
+        row = []
+        i++
+      } else if (c === ")" && row) {
+        rows.set(row[2], row)
+        row = null
+        i++
+      } else if (row && /[0-9]/.test(c)) {
+        let j = i
+        while (/[0-9]/.test(body[j] ?? "")) j++
+        row.push(body.slice(i, j))
+        i = j
+      } else i++
+    }
+    return rows
+  }
+  const notes = new Map<string, string>()
+  for (const f of readdirSync(migrations).filter((n) => n.endsWith(".sql")).sort()) {
+    for (const [code, text] of notesFromSql(readFileSync(join(migrations, f), "utf8"), insertRows)) notes.set(code, text)
+  }
+
+  const codes = ["SLOT-101", "SLOT-102", "SLOT-103", "SLOT-201", "SLOT-202", "SLOT-203"]
+  it("all six tickets have notes", () => {
+    expect(codes.filter((c) => !notes.get(c))).toEqual([])
+  })
+
+  it("fragments with code windows, per ticket", () => {
+    const byTicket = Object.fromEntries(
+      codes.map((code) => [code, referenceFragments(notes.get(code) ?? null).filter((f) => /[()=!<>{};]/.test(f))]),
+    )
+    expect(byTicket).toMatchInlineSnapshot(`
+      {
+        "SLOT-101": [
+          "where(eq(services.isactive,true))",
+          "services.filter(...)",
+          "name!==keratintreatment",
+          "where(services.isactive)",
+        ],
+        "SLOT-102": [
+          "start+duration<=end",
+          "a.start<b.end&&b.start<a.end",
+        ],
+        "SLOT-103": [
+          "(specialist_id,starts_at)wherestatus='active'",
+          "db.transaction(async…)",
+        ],
+        "SLOT-201": [
+          "emailandpassword:{enabled:true}",
+          "auth.api.getsession({headers:awaitheaders()})",
+          "slotly_auth_rate_limit=off",
+          "router.refresh()",
+          "client_email=session.user.email",
+        ],
+        "SLOT-202": [
+          "status='cancelled'",
+          "/my-bookings/{id}",
+        ],
+        "SLOT-203": [],
+      }
+    `)
   })
 })

@@ -15,10 +15,23 @@ const CODE_CHARS = /[()=!<>{};]/
 const COMMAND = /^(npm|npx|git)\b/
 
 export const collapse = (text: string): string => text.replace(/\s+/g, " ").trim()
-/** Comparison form: all whitespace removed (`eq(a, b)` and `eq(a,b)` are the same), so lengths are counted without it. */
-const squash = (text: string): string => text.replace(/\s+/g, "")
-/** A fragment as compared: squashed, without leading dots (`.where(x)` and `where(x)` are the same). */
-const normalizeFragment = (text: string): string => squash(text).replace(/^\.+/, "")
+/**
+ * Comparison form, applied the same way to the notes fragments, Ana's text and the student's diff code: all whitespace removed (`eq(a, b)` and `eq(a,b)` are the same),
+ * identifier quotes (`"` and backtick) removed, lower case. One more thing is removed before the quotes: a quoted qualifier in front of a quoted identifier
+ * (`"bookings"."status"` -> `"status"`), because drizzle-kit writes `WHERE "bookings"."status" = 'active'` while Ana writes `WHERE status = 'active'`.
+ * Only `"ident".` and `` `ident`. `` before a quoted identifier are removed (the same on all three sides); unquoted qualifiers (`services.isActive`, `router.refresh()`) stay,
+ * so code is never shortened below what it says. Both sides are normalized alike, so a real leak in another case or with other quotes is still caught.
+ * Single quotes (SQL string literals) stay. Lengths (MIN_FRAGMENT, WINDOW) are counted on this form.
+ */
+const normalize = (text: string): string =>
+  text
+    .replace(/(["`])[A-Za-z_][A-Za-z0-9_]*\1\.(?=["`][A-Za-z_])/g, "")
+    .replace(/["`]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, "")
+
+/** A fragment as compared: normalized, without leading dots (`.where(x)` and `where(x)` are the same). */
+const normalizeFragment = (text: string): string => normalize(text).replace(/^\.+/, "")
 
 /** Code fragments of the notes: fenced blocks and inline `code`, normalized, short ones and commands (npm, npx, git) dropped, duplicates removed. */
 export function referenceFragments(notes: string | null): string[] {
@@ -51,6 +64,6 @@ function leaksFragment(fragment: string, text: string, diff: string): boolean {
 export function leaksReference(texts: ReadonlyArray<string>, notes: string | null, diff: string): boolean {
   const fragments = referenceFragments(notes)
   if (fragments.length === 0) return false
-  const own = squash(diffCode(diff))
-  return texts.map(squash).some((text) => fragments.some((f) => leaksFragment(f, text, own)))
+  const own = normalize(diffCode(diff))
+  return texts.map(normalize).some((text) => fragments.some((f) => leaksFragment(f, text, own)))
 }
