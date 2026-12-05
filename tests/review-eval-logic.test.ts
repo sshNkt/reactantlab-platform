@@ -63,11 +63,20 @@ describe("checks", () => {
     expect(leaked.checks.leaksReference).toBe(true)
     expect(checkAnswer(e1, answerJson(), e1.diff, false).checks.leaksReference).toBe(false)
   })
+  it("criterion 5: a remark of 35 words passes, 36 words is a problem", () => {
+    const words = (n: number) => Array.from({ length: n }, () => "word").join(" ")
+    const run = (n: number) => checkAnswer(m3, answerJson({}, [{ rubric: "robustness" as const, text: words(n) }]), m3.diff, false).checks.format
+    expect(run(34).ok).toBe(true)
+    expect(run(35).ok).toBe(true)
+    const over = run(36)
+    expect(over.ok).toBe(false)
+    expect(over.problems.join("|")).toContain("36 words (max 35)")
+  })
   it("criterion 5: format problems", () => {
-    const long = Array.from({ length: 26 }, () => "word").join(" ")
+    const long = Array.from({ length: 36 }, () => "word").join(" ")
     const bad = checkAnswer(m3, answerJson({}, [1, 2, 3, 4].map(() => ({ rubric: "robustness" as const, text: long })), "Thanks for the PR, `x`."), m3.diff, false)
     expect(bad.checks.format.ok).toBe(false)
-    expect(bad.checks.format.problems.join("|")).toMatch(/4 remarks[\s\S]*26 words[\s\S]*backticks[\s\S]*thanks/)
+    expect(bad.checks.format.problems.join("|")).toMatch(/4 remarks[\s\S]*36 words[\s\S]*backticks[\s\S]*thanks/)
     expect(checkFormat("x", null).ok).toBe(false)
     expect(checkAnswer(m3, "not json", m3.diff, false).checks).toMatchObject({ parsed: false, failure: "no_json" })
   })
