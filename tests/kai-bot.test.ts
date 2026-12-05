@@ -60,3 +60,26 @@ describe("safeDetail", () => {
     expect(safeDetail(new Error("x=ghs_AbC123,y"))).not.toContain("ghs_")
   })
 })
+
+describe("safeDetail: repository names (RL-41)", () => {
+  it("masks org/repo of the configured organization and sprint repository names", () => {
+    vi.stubEnv("GITHUB_ORG", "reactantlab-dev")
+    try {
+      expect(safeDetail(new Error('Repository "reactantlab-dev/anything" not found'))).toBe('name=Error message="Repository "<repo>" not found"')
+      expect(safeDetail(new Error("x other/slotly-octo-cat y"))).toBe('name=Error message="x <repo> y"')
+      expect(safeDetail(new Error("no org/p1-login here"))).not.toContain("p1-login")
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it("keeps ordinary a/b text and the existing masks", () => {
+    vi.stubEnv("GITHUB_ORG", "reactantlab-dev")
+    try {
+      expect(safeDetail(new Error("read src/app failed 3/4"))).toBe('name=Error message="read src/app failed 3/4"')
+      expect(safeDetail(new Error("see https://github.com/reactantlab-dev/x and Bearer abc"))).toBe('name=Error message="see <url> and Bearer <redacted>"')
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+})

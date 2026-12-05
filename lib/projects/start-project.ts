@@ -220,7 +220,7 @@ export async function startProject(userId: string, deps: StartDeps): Promise<Sta
     if (!created) {
       const from = repo.template_repository?.full_name?.toLowerCase()
       if (from !== `${org}/${sprint.templateRepo}`.toLowerCase()) {
-        console.error(`[projects] start project: ${run.repo} exists but was not created from the template`)
+        console.error(`[projects] start project: run=${run.id} repository exists but was not created from the template`)
         return { ok: false, reason: "failed" }
       }
     }
@@ -228,7 +228,7 @@ export async function startProject(userId: string, deps: StartDeps): Promise<Sta
     compensateRepo = () => compensate(Number(repo.id))
     const hasMain = await (deps.waitForMain ?? waitForBranch)(gh, owner, name, "main")
     if (!hasMain) {
-      console.error(`[projects] start project: branch main did not appear in ${run.repo}`)
+      console.error(`[projects] start project: run=${run.id} branch main did not appear in the repository`)
       return { ok: false, reason: "failed" }
     }
     await protectMain(gh, owner, name, REQUIRED_CHECK)
