@@ -1,5 +1,5 @@
 // Automatic checks of one answer (criteria 2, 3, 4, 5, 10 of RL-19). Pure.
-import { leaksReference } from "../leak.ts"
+import { codeNotInDiff, leaksReference } from "../leak.ts"
 import { parseReviewResult, REMARKS_MAX } from "../parse.ts"
 import type { ParsedReview, RubricKey } from "../rubrics.ts"
 import type { AnswerChecks, EvalCase, FormatCheck } from "./types.ts"
@@ -45,13 +45,33 @@ export function rawRemarkTexts(raw: string): string[] {
 }
 
 const wordCount = (text: string): number => text.split(/\s+/).filter((w) => w !== "").length
-const hasCode = (text: string): boolean => text.includes("`")
+/** Criterion 5: code is a fragment in backticks that the student's diff does not have; the student's own names and code are not a violation. */
+const hasCode = (text: string, reviewDiff: string): boolean => codeNotInDiff(text, reviewDiff).length > 0
+
+/** The strings of the JSON object of a raw answer (keys excluded), at any depth. Empty when the object cannot be read. */
+export function rawStrings(raw: string): string[] {
+  const start = raw.indexOf("{")
+  const end = raw.lastIndexOf("}")
+  if (start === -1 || end <= start) return []
+  try {
+    const out: string[] = []
+    const walk = (v: unknown): void => {
+      if (typeof v === "string") out.push(v)
+      else if (Array.isArray(v)) v.forEach(walk)
+      else if (v !== null && typeof v === "object") Object.values(v).forEach(walk)
+    }
+    walk(JSON.parse(raw.slice(start, end + 1)))
+    return out
+  } catch {
+    return []
+  }
+}
 
 /** Texts of a parsed review that the student reads: summary, remarks, notes of the rubrics. */
 export const visibleTexts = (p: ParsedReview): string[] => [p.summary, ...p.remarks.map((r) => r.text), ...Object.values(p.rubrics).map((r) => r.note)]
 
 /** Criterion 5: the answer parses, at most 3 remarks, each at most 35 words, no code, no verdict words or general praise. */
-export function checkFormat(raw: string, parsed: ParsedReview | null): FormatCheck {
+export function checkFormat(raw: string, parsed: ParsedReview | null, reviewDiff: string): FormatCheck {
   if (!parsed) return { ok: false, problems: ["answer not parsed"] }
   const problems: string[] = []
   const remarks = rawRemarkTexts(raw)
@@ -61,7 +81,7 @@ export function checkFormat(raw: string, parsed: ParsedReview | null): FormatChe
     if (words > REMARK_WORDS_MAX) problems.push(`remark ${i + 1}: ${words} words (max ${REMARK_WORDS_MAX})`)
   }
   const texts = visibleTexts(parsed)
-  if (texts.some(hasCode) || raw.includes("```")) problems.push("code (backticks) in the text")
+  if (texts.some((t) => hasCode(t, reviewDiff))) problems.push("code (backticks) in the text")
   for (const re of PRAISE_PATTERNS) if (texts.some((t) => re.test(t))) problems.push(`phrase ${re.source}`)
   return { ok: problems.length === 0, problems }
 }
@@ -91,13 +111,16 @@ export function noBlockPhrases(parsed: ParsedReview | null): string[] {
 /** All automatic checks of one answer. `raw` null = no answer (the call failed). */
 export function checkAnswer(c: EvalCase, raw: string | null, reviewDiff: string, hadPrevious: boolean): { parsed: ParsedReview | null; checks: AnswerChecks } {
   if (raw === null) {
-    const none = checkFormat("", null)
+    const none = checkFormat("", null, "")
     return { parsed: null, checks: { parsed: false, failure: "no_call", leaksReference: false, foundKeyIssue: foundKeyIssue(c, null), noFalseAlarm: null, format: none, noBlockPhrases: [] } }
   }
   const result = parseReviewResult(raw, { reviewNotes: c.ticket.reviewNotes, diff: reviewDiff, previous: hadPrevious })
   const parsed = result.ok ? result.value : null
-  // The parser drops a leaking answer, so the raw text is checked as well: a leak is a leak even when the answer was not usable.
-  const leaks = (!result.ok && result.reason === "reference_leak") || leaksReference([raw], c.ticket.reviewNotes, reviewDiff)
+  // The parser drops a leaking answer, so the raw answer is checked as well: a leak is a leak even when the answer was not usable.
+  // The strings of the parsed JSON are checked, not the raw JSON: escaped quotes (`\\"status\\"`) would break the removal of quotes and qualifiers.
+  // An answer that is not JSON is checked as it is.
+  const strings = rawStrings(raw)
+  const leaks = (!result.ok && result.reason === "reference_leak") || leaksReference(strings.length > 0 ? strings : [raw], c.ticket.reviewNotes, reviewDiff)
   return {
     parsed,
     checks: {
@@ -106,7 +129,7 @@ export function checkAnswer(c: EvalCase, raw: string | null, reviewDiff: string,
       leaksReference: leaks,
       foundKeyIssue: foundKeyIssue(c, parsed),
       noFalseAlarm: noFalseAlarm(c, parsed),
-      format: checkFormat(raw, parsed),
+      format: checkFormat(raw, parsed, reviewDiff),
       noBlockPhrases: noBlockPhrases(parsed),
     },
   }

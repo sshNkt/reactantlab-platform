@@ -65,6 +65,28 @@ describe("proxy", () => {
     expect(new URL(res.headers.get("location")!).pathname).toBe("/login")
   })
 
+  it("B4: an exception from signOut does not give a 500; the request goes on and only a label and a code are logged", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    signOut.mockRejectedValueOnce(new Error("boom user@example.com"))
+    getUser.mockResolvedValue({ data: { user: null }, error: { code: "user_not_found", status: 403 } })
+    const res = await proxy(req("/app"))
+    expect(new URL(res.headers.get("location")!).pathname).toBe("/login")
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(String(warn.mock.calls[0][0])).toMatch(/^\[proxy\] stale session cleanup failed unknown$/)
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("boom")
+    warn.mockRestore()
+  })
+
+  it("B4: an exception with a status is logged as auth_http, never as github, without the text", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    signOut.mockRejectedValueOnce(Object.assign(new Error("boom user@example.com"), { status: 403 }))
+    getUser.mockResolvedValue({ data: { user: null }, error: { code: "user_not_found", status: 403 } })
+    await proxy(req("/app"))
+    expect(warn.mock.calls).toEqual([["[proxy] stale session cleanup failed auth_http status=403"]])
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/github|boom|example/)
+    warn.mockRestore()
+  })
+
   it("matches only /app routes and the deleting screen", () => {
     expect(config.matcher).toEqual(["/login", "/app", "/app/:path*", "/deleting"])
   })

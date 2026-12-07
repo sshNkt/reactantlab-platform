@@ -62,7 +62,7 @@ function fakeStore(access = "active", login = "Octo-Cat", rows: Row[] = []) {
       runs.push(created)
       return { run: created }
     },
-    completeRun: async (id, data) => {
+    completeRun: async (_userId, id, data) => {
       const row = runs.find((r) => r.id === id)!
       Object.assign(row, data)
       return row as never
@@ -431,5 +431,36 @@ describe("startProject: ticket runs", () => {
     })
     expect(logged).toContain("[projects] start project: no free repository name")
     noText(logged)
+  })
+})
+
+describe("startProject: logs without personal data (RL-41)", () => {
+  it("a repository that was not made from the template is logged by run id, without the name or the login", async () => {
+    const { store } = fakeStore("active", "Octo-Cat", [
+      { id: "run-1", user_id: "u1", sprint_id: "sprint-1", repo: "reactantlab-dev/slotly-octo-cat", repo_id: null, invite_status: "pending", ...T },
+    ])
+    const { gh } = fakeGh({ repos: { "slotly-octo-cat": { template: null } } })
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    try {
+      await startProject("u1", base(store, gh))
+      const logged = spy.mock.calls.map((c) => c.join(" ")).join("\n")
+      expect(logged).toContain("[projects] start project: run=run-1 repository exists but was not created from the template")
+      expect(logged).not.toMatch(/slotly-octo-cat|octo-cat|reactantlab-dev/i)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it("a missing main branch is logged by run id, without the name or the login", async () => {
+    const { store } = fakeStore()
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    try {
+      await startProject("u1", base(store, fakeGh().gh, { waitForMain: async () => false }))
+      const logged = spy.mock.calls.map((c) => c.join(" ")).join("\n")
+      expect(logged).toContain("[projects] start project: run=run-1 branch main did not appear in the repository")
+      expect(logged).not.toMatch(/slotly-octo-cat|octo-cat|reactantlab-dev/i)
+    } finally {
+      spy.mockRestore()
+    }
   })
 })

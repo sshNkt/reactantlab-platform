@@ -15,7 +15,7 @@ export type AiDecision = { patch: ReviewPatch; comment: string | null; aiFailed?
 
 /**
  * Codes of `kind: "error"` whose answer was delivered (usage) and will not change for the same diff: cut, refused, too long for the context
- * (see incompleteCode in lib/ai/call-ai.ts). Only these keep their call id in the review (rule 3b: not paid for again). An empty answer, another
+ * (see incompleteCode in lib/ai/call-ai.ts). Only these keep their call id in the review (step 5 of decideAi: not paid for again). An empty answer, another
  * stop reason, an unparsed answer and the rest may be repeated (within MAX_ATTEMPTS and the limit of 5 per ticket).
  */
 const STABLE_PAID_ERROR_CODES: readonly string[] = ["max_tokens", "refusal", "context_exceeded"]
@@ -49,7 +49,7 @@ export async function decideAi(deps: ReviewDeps, row: ReviewRow, ticket: ReviewT
   if (byteLength(reviewDiff) > MAX_REVIEW_DIFF_BYTES) return withoutText("too_large", hash)
   if (isFinished(row.ai_outcome) && row.diff_hash === hash) return { patch: { diff_hash: hash }, comment: row.comment }
 
-  const earlier = await deps.store.findReusable(row.ticket_run_id, hash, row.id)
+  const earlier = await deps.store.findReusable(row.user_id, row.ticket_run_id, hash, row.id)
   if (earlier?.comment) {
     return {
       patch: { ai_outcome: "reused", reused_from: earlier.reused_from ?? earlier.id, comment: earlier.comment, rubric_scores: earlier.rubric_scores, diff_hash: hash, ai_call_id: null },
@@ -58,11 +58,11 @@ export async function decideAi(deps: ReviewDeps, row: ReviewRow, ticket: ReviewT
   }
   // RL-25: a stable paid error (cut, refused) was stored with its call id: for the same diff it is not paid for again.
   if (row.ai_outcome === "error" && row.ai_call_id !== null && row.diff_hash === hash) return { patch: { diff_hash: hash }, comment: null }
-  if (await deps.store.findPaidError(row.ticket_run_id, hash, row.id)) return withoutText("error", hash)
+  if (await deps.store.findPaidError(row.user_id, row.ticket_run_id, hash, row.id)) return withoutText("error", hash)
   if (row.attempts > MAX_ATTEMPTS) return withoutText("error", hash)
-  const content = await deps.store.loadTicketContent(row.ticket_run_id)
+  const content = await deps.store.loadTicketContent(row.user_id, row.ticket_run_id)
   if (!content) return withoutText("error", hash)
-  const previous = await deps.store.findPreviousAnalysis(row.ticket_run_id, row.id)
+  const previous = await deps.store.findPreviousAnalysis(row.user_id, row.ticket_run_id, row.id)
   // `deps.memory` (loadMemoryBlock) never throws: a failed read is an empty memory.
   const memory = (await deps.memory?.(row.user_id)) ?? ""
 

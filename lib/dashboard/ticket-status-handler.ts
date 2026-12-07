@@ -13,7 +13,7 @@ export interface TicketStatusStore {
   /** The ticket run with this code in the user's active sprint run, or null (not theirs, unknown, no active run). */
   findTicketRun(userId: string, code: string): Promise<{ id: string; run: TicketStatusRun } | null>
   /** The card state of Ana's review of this head commit (narrow columns, never the text); null = no review row for this head yet. */
-  reviewStateForHead(ticketRunId: string, headSha: string): Promise<ReviewCardState | null>
+  reviewStateForHead(userId: string, ticketRunId: string, headSha: string): Promise<ReviewCardState | null>
 }
 
 export type TicketStatusDeps = {
@@ -35,7 +35,7 @@ export async function handleTicketStatus(request: Request, deps: TicketStatusDep
     if (!found) return reply(404, { error: "not found" })
     const { run } = found
     const looked = run.status !== "locked" && run.pr_number !== null && run.head_sha !== null
-    const state = looked ? await deps.store.reviewStateForHead(found.id, run.head_sha as string) : null
+    const state = looked ? await deps.store.reviewStateForHead(userId, found.id, run.head_sha as string) : null
     // Not looked up (locked, no PR): waiting is false anyway, so "recorded" is moot.
     return reply(200, ticketStatusOf(run, state ?? { kind: "none" }, !looked || state !== null))
   } catch (error) {

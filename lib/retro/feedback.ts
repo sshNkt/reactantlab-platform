@@ -53,7 +53,7 @@ export function parseFeedback(input: FeedbackInput): FeedbackRequest {
 
 export type FeedbackStore = {
   /** The run's owner and completion; null when there is no such run. */
-  getRun(sprintRunId: string): Promise<{ user_id: string; completed_at: string | null } | null>
+  getRun(userId: string, sprintRunId: string): Promise<{ user_id: string; completed_at: string | null } | null>
   /** Insert; an answer already stored for the run (unique sprint_run_id) is kept and is not an error. */
   insertFeedback(row: { user_id: string; sprint_run_id: string; skipped: boolean } & FeedbackAnswers): Promise<void>
 }
@@ -64,7 +64,7 @@ export type SaveFeedbackResult = { status: "saved" | "skipped" } | { status: "in
 export async function saveRetroFeedback(store: FeedbackStore, userId: string, input: FeedbackInput): Promise<SaveFeedbackResult> {
   const request = parseFeedback(input)
   if (!request.ok) return { status: "invalid" }
-  const run = await store.getRun(request.sprintRunId)
+  const run = await store.getRun(userId, request.sprintRunId)
   if (!run || run.user_id !== userId || run.completed_at === null) return { status: "forbidden" }
   await store.insertFeedback({ user_id: userId, sprint_run_id: request.sprintRunId, skipped: request.skipped, ...request.answers })
   return { status: request.skipped ? "skipped" : "saved" }

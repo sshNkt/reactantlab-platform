@@ -16,7 +16,7 @@ const isFinished = (o: ReviewRow["ai_outcome"]): boolean => o === "ok" || o === 
  */
 async function lastApprove(deps: ReviewDeps, row: ReviewRow, token: string): Promise<"done" | "failed"> {
   try {
-    const ticket = await deps.store.loadTicket(row.ticket_run_id)
+    const ticket = await deps.store.loadTicket(row.user_id, row.ticket_run_id)
     const target = await currentTarget(deps, row, ticket)
     if (!target || !ticket) {
       // false = a new grade reset the row: nothing is left to close, the same result either way.
@@ -46,7 +46,7 @@ async function lastApprove(deps: ReviewDeps, row: ReviewRow, token: string): Pro
  */
 async function approvedAlready(deps: ReviewDeps, row: ReviewRow, token: string): Promise<boolean> {
   try {
-    const ticket = await deps.store.loadTicket(row.ticket_run_id)
+    const ticket = await deps.store.loadTicket(row.user_id, row.ticket_run_id)
     const target = await currentTarget(deps, row, ticket)
     if (!target || !ticket) return false
     const reviewId = await findOwnApprove(deps, row, target)
@@ -65,7 +65,7 @@ async function approvedAlready(deps: ReviewDeps, row: ReviewRow, token: string):
 /**
  * The patch that closes a review as given up. A text of Ana for the current diff (ok or reused) is kept; otherwise outcome "error" and no text.
  * RL-38: the id of a paid call stays only if the outcome already was "error" (a paid answer that is not to be paid for again); a stub or an empty
- * outcome loses its id, so after a new grade the 3b rule does not wrongly skip the AI.
+ * outcome loses its id, so after a new grade step 5 of decideAi (lib/reviews/ai-step.ts) does not wrongly skip the AI.
  */
 export function giveUpPatch(row: ReviewRow): ReviewPatch {
   return isFinished(row.ai_outcome)

@@ -43,7 +43,7 @@ function startWorld(userAt: (step: string) => "live" | "marked" | "gone") {
       runs.push(r)
       return { run: r }
     },
-    completeRun: async (id, data) => Object.assign(runs.find((r) => r.id === id)!, data) as never,
+    completeRun: async (_userId, id, data) => Object.assign(runs.find((r) => r.id === id)!, data) as never,
     setInviteStatus: async () => undefined,
     touchInviteChecked: async () => undefined,
   }

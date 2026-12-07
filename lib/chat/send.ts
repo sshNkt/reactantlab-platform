@@ -94,8 +94,8 @@ export async function sendChatMessage(deps: SendDeps, input: { userId: string; t
     if (!ticket || ticket.status === "locked") return { status: "forbidden" }
     // Done = `ticket_runs.status === "done"`. Refused before the in-flight check, the context and callAi (reserve), so no budget is spent.
     if (ticket.status === "done") return { status: "closed" }
-    if (await deps.store.hasChatInFlight(ticket.id)) return { status: "error" }
-    const [voice, history, memory] = await Promise.all([deps.store.getKaiVoice(), deps.store.listHistory(ticket.id, HISTORY_MAX_MESSAGES), (deps.memory?.(input.userId) ?? Promise.resolve(""))])
+    if (await deps.store.hasChatInFlight(input.userId, ticket.id)) return { status: "error" }
+    const [voice, history, memory] = await Promise.all([deps.store.getKaiVoice(), deps.store.listHistory(input.userId, ticket.id, HISTORY_MAX_MESSAGES), (deps.memory?.(input.userId) ?? Promise.resolve(""))])
     const request = buildChatRequest({ voice, ticket, history, message: text, memory })
     const result = await deps.call({
       purpose: "chat",
@@ -126,7 +126,7 @@ export async function sendChatMessage(deps: SendDeps, input: { userId: string; t
             }
           }
         }
-        return { status: "ok", userText: text, kaiText, messagesLeft: left(await deps.store.usedMessages(ticket.id)) }
+        return { status: "ok", userText: text, kaiText, messagesLeft: left(await deps.store.usedMessages(input.userId, ticket.id)) }
       }
       default:
         // error, too_large, disabled, skipped

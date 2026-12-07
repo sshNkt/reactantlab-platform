@@ -80,6 +80,7 @@ async function oneCall(o: RunOptions, slot: Slot, c: EvalCase, run: number, prev
   const req = buildReviewRequest({ ticket: c.ticket, diff: reviewDiff, previous, memory: "" })
   const worst = worstCaseUsd(o.model, req, o.maxTokens)
   const rec = { ...baseRecord(c, run), hadPrevious: previous !== null }
+  // The stop is an estimate (BYTES_PER_TOKEN_ESTIMATE in cost.ts), so the real spend may pass the budget by at most one call.
   if (slot.spent + worst > o.budgetUsd) {
     slot.stop = { reason: "budget", set: c.set, caseId: c.id, run, spentUsd: slot.spent, worstCaseUsd: worst }
     return null
@@ -99,10 +100,13 @@ async function oneCall(o: RunOptions, slot: Slot, c: EvalCase, run: number, prev
     return null
   }
   // The answer is paid for: it is recorded before any parsing, so a throw in the checks does not lose the raw text and the usage.
-  const cost = costOf(o.model, answer.usage)
+  // A non-numeric usage gives a NaN cost, which would turn off the budget stop (NaN comparisons are false): count the worst case instead.
+  const computed = costOf(o.model, answer.usage)
+  const costKnown = Number.isFinite(computed)
+  const cost = costKnown ? computed : worst
   slot.spent += cost
   slot.errors = 0
-  const paid: CallRecord = { ...rec, raw: answer.text, stopReason: answer.stopReason, usage: answer.usage, costUsd: cost }
+  const paid: CallRecord = { ...rec, raw: answer.text, stopReason: answer.stopReason, usage: answer.usage, costUsd: cost, costEstimated: !costKnown }
   const at = slot.records.push(paid) - 1
   const { parsed, checks } = checkAnswer(c, answer.text, reviewDiff, previous !== null)
   slot.records[at] = { ...paid, parsed, checks }

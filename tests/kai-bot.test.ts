@@ -60,3 +60,46 @@ describe("safeDetail", () => {
     expect(safeDetail(new Error("x=ghs_AbC123,y"))).not.toContain("ghs_")
   })
 })
+
+describe("safeDetail: repository names (RL-41)", () => {
+  it("masks org/repo of the configured organization and sprint repository names", () => {
+    vi.stubEnv("GITHUB_ORG", "reactantlab-dev")
+    try {
+      expect(safeDetail(new Error('Repository "reactantlab-dev/anything" not found'))).toBe('name=Error message="Repository "<repo>" not found"')
+      expect(safeDetail(new Error("x other/slotly-octo-cat y"))).toBe('name=Error message="x <repo> y"')
+      expect(safeDetail(new Error("no org/p1-login here"))).not.toContain("p1-login")
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it("keeps ordinary a/b text and the existing masks", () => {
+    vi.stubEnv("GITHUB_ORG", "reactantlab-dev")
+    try {
+      expect(safeDetail(new Error("read src/app failed 3/4"))).toBe('name=Error message="read src/app failed 3/4"')
+      expect(safeDetail(new Error("see https://github.com/reactantlab-dev/x and Bearer abc"))).toBe('name=Error message="see <url> and Bearer <redacted>"')
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it("masks the organization in any case, with a .git suffix, and falls back to the sprint mask without GITHUB_ORG", () => {
+    vi.stubEnv("GITHUB_ORG", "ReactantLab-Dev")
+    try {
+      expect(safeDetail(new Error("x reactantlab-dev/anything y"))).toBe('name=Error message="x <repo> y"')
+      expect(safeDetail(new Error("x reactantlab-dev/anything.git y"))).toBe('name=Error message="x <repo> y"')
+      vi.stubEnv("GITHUB_ORG", "")
+      expect(safeDetail(new Error("x some-org/slotly-octo-cat y"))).toBe('name=Error message="x <repo> y"')
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it("cuts a very long text before the masks run (fast) and still masks tokens, URLs and JWTs", () => {
+    const started = Date.now()
+    safeDetail(new Error("a.".repeat(100_000)))
+    expect(Date.now() - started).toBeLessThan(500)
+    const out = safeDetail(new Error("https://x.test/a?t=1 ghs_abc123 eyJhbGciOi.eyJpc3MiOi.sig Bearer zzz"))
+    expect(out).toBe('name=Error message="<url> <redacted> <redacted> Bearer <redacted>"')
+  })
+})

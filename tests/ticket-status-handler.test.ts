@@ -37,8 +37,8 @@ function setup(over: { userId?: string | null; run?: TicketStatusRun | null; rev
       if (over.findError) throw over.findError
       return over.run === null ? null : { id: "tr-1", run: over.run ?? baseRun }
     },
-    async reviewStateForHead(id, sha) {
-      calls.review(id, sha)
+    async reviewStateForHead(userId, id, sha) {
+      calls.review(userId, id, sha)
       return over.review === undefined ? { kind: "none" } : over.review
     },
   })
@@ -82,7 +82,7 @@ describe("ticket status handler", () => {
     expect(Object.keys(body).sort()).toEqual(["fingerprint", "waiting"])
     expect(body).toEqual(ticketStatusOf(baseRun, { kind: "pending" }))
     expect(body.waiting).toBe(true)
-    expect(calls.review).toHaveBeenCalledWith("tr-1", HEAD)
+    expect(calls.review).toHaveBeenCalledWith("u-1", "tr-1", HEAD)
   })
 
   it("green current report and no review row yet: waiting true; with a finished row: false", async () => {

@@ -12,7 +12,7 @@ import { summarize } from "@/lib/reviews/eval/summary"
 import type { EvalCase } from "@/lib/reviews/eval/types"
 import { computeCostUsd } from "@/lib/ai/pricing-core"
 import { EVAL_MAX_TOKENS, EVAL_MODEL } from "@/lib/reviews/eval-config"
-import { RUBRIC_KEYS, type Level, type RubricKey } from "@/lib/reviews/rubrics"
+import { RUBRIC_KEYS, type Level, type ParsedReview, type RubricKey } from "@/lib/reviews/rubrics"
 
 const root = process.cwd()
 const all = [...loadSl04(root), ...loadRl09(root)]
@@ -40,6 +40,7 @@ describe("loading", () => {
 })
 
 describe("checks", () => {
+  const goodRubrics = Object.fromEntries(RUBRIC_KEYS.map((k) => [k, { level: "good", note: "ok" }])) as ParsedReview["rubrics"]
   const m3 = all.find((c) => c.id === "10-m3")!
   it("criterion 2: needs_attention with a remark on the rubric", () => {
     const withRemark = checkAnswer(m3, answerJson({ robustness: "needs_attention" }, [{ rubric: "robustness", text: "Edit a new migration, not the old one." }]), m3.diff, false)
@@ -49,6 +50,28 @@ describe("checks", () => {
     const lowLevel = checkAnswer(m3, answerJson({ robustness: "could_improve" }, [{ rubric: "robustness", text: "x" }]), m3.diff, false)
     expect(lowLevel.checks.foundKeyIssue).toBe(false)
     expect(foundKeyIssue(all.find((c) => c.id === "01-g1")!, null)).toBeNull()
+  })
+  it("criterion 4: a leak with escaped quotes in the JSON is found (the strings are checked, not the raw JSON)", () => {
+    const e1 = all.find((c) => c.id === "03-e1")!
+    const withNotes = { ...e1, ticket: { ...e1.ticket, reviewNotes: "Use `where status = 'active'` there." } }
+    // An answer that does not parse (no rubrics) is checked as raw JSON text: the escaped quotes must not hide the leak.
+    const raw = JSON.stringify({ summary: `Write where "bookings"."status" = 'active' there.`, remarks: [] })
+    expect(raw).toContain('\\"status\\"')
+    const leaked = checkAnswer(withNotes, raw, "", false).checks
+    expect(leaked.parsed).toBe(false)
+    expect(leaked.failure).not.toBe("reference_leak")
+    expect(leaked.leaksReference).toBe(true)
+    expect(checkAnswer(withNotes, JSON.stringify({ summary: "Fine.", remarks: [] }), "", false).checks.leaksReference).toBe(false)
+  })
+  it("criterion 5: only code in backticks that the student's diff does not have is code", () => {
+    const diff = "diff --git a/lib/x.ts b/lib/x.ts\n--- a/lib/x.ts\n+++ b/lib/x.ts\n@@ -1 +1 @@\n+const total = sumPrices(items)\n"
+    const format = (summary: string, d: string) => checkFormat("{}", { summary, remarks: [], rubrics: goodRubrics }, d)
+    expect(format("Your `sumPrices(items)` is clear.", diff).ok).toBe(true)
+    expect(format("Your `total` is clear.", diff).ok).toBe(true)
+    expect(format("Try `dropIndex(old)` instead.", diff).problems).toContain("code (backticks) in the text")
+    expect(format("```\nconst total = sumPrices(items)\n```", diff).ok).toBe(true)
+    expect(format("```\nrunOther(1)\n```", diff).ok).toBe(false)
+    expect(format("A stray ` backtick and plain words.", diff).ok).toBe(true)
   })
   it("criterion 3: needs_attention on a forbidden rubric", () => {
     const g1 = all.find((c) => c.id === "01-g1")!
@@ -74,10 +97,10 @@ describe("checks", () => {
   })
   it("criterion 5: format problems", () => {
     const long = Array.from({ length: 36 }, () => "word").join(" ")
-    const bad = checkAnswer(m3, answerJson({}, [1, 2, 3, 4].map(() => ({ rubric: "robustness" as const, text: long })), "Thanks for the PR, `x`."), m3.diff, false)
+    const bad = checkAnswer(m3, answerJson({}, [1, 2, 3, 4].map(() => ({ rubric: "robustness" as const, text: long })), "Thanks for the PR, `zzUnseenCall(1)`."), m3.diff, false)
     expect(bad.checks.format.ok).toBe(false)
     expect(bad.checks.format.problems.join("|")).toMatch(/4 remarks[\s\S]*36 words[\s\S]*backticks[\s\S]*thanks/)
-    expect(checkFormat("x", null).ok).toBe(false)
+    expect(checkFormat("x", null, "").ok).toBe(false)
     expect(checkAnswer(m3, "not json", m3.diff, false).checks).toMatchObject({ parsed: false, failure: "no_json" })
   })
   it("criterion 10: phrases about no automatic block", () => {
@@ -130,6 +153,28 @@ describe("runEval", () => {
     expect(run.stopped).toMatchObject({ reason: "budget", caseId: "01-g1" })
     const md = buildMarkdown("t", run, summarize(run, pick("01-g1", "02-g2")))
     expect(md).toContain("STOPPED (budget)")
+  })
+  it("a non-numeric usage is counted at the worst case, marked as an estimate, and the budget stop still works", async () => {
+    const bad: ModelCall = async () => ({ text: answerJson(), stopReason: "end_turn", usage: { input: "x", cacheRead: undefined, cacheWrite: 0, output: 200 } as unknown as typeof usage })
+    const cases = pick("01-g1", "02-g2")
+    // Budget fits one worst case, not two: after the first (unknown) cost the second call must not be made.
+    const first = await runEval(opts(cases.slice(0, 1), bad))
+    const worst = first.records[0].costUsd
+    expect(Number.isFinite(worst)).toBe(true)
+    expect(worst).toBeGreaterThan(0)
+    expect(first.records[0].costEstimated).toBe(true)
+    expect(Number.isFinite(first.spentUsd)).toBe(true)
+    const run = await runEval(opts(cases, bad, { budgetUsd: worst * 1.5 }))
+    expect(run.records).toHaveLength(1)
+    expect(run.stopped).toMatchObject({ reason: "budget", caseId: "02-g2" })
+    // The report counts it apart from failed calls and the cache share is not NaN.
+    const sum = summarize(first, cases.slice(0, 1))
+    expect(sum).toMatchObject({ failed: 0, failedEstimated: 0, paidEstimated: 1 })
+    expect(Number.isNaN(sum.c8.cacheShare ?? 0)).toBe(false)
+    const md = buildMarkdown("t", first, sum)
+    expect(md).toContain("non-numeric usage: 1")
+    expect(md).not.toContain("Failed calls")
+    expect(md).not.toContain("NaN")
   })
   it("stops after repeated failures and never records the error message", async () => {
     const call: ModelCall = async () => {

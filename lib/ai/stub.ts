@@ -1,8 +1,8 @@
 import "server-only"
-import { CHARS_PER_TOKEN_ESTIMATE } from "./config"
+import { BYTES_PER_TOKEN_ESTIMATE } from "./config"
 import type { AiClient, AiRequest, AiResponse } from "./types"
 
-const tokens = (text: string) => Math.ceil(text.length / CHARS_PER_TOKEN_ESTIMATE)
+const tokens = (text: string) => Math.ceil(Buffer.byteLength(text, "utf8") / BYTES_PER_TOKEN_ESTIMATE)
 
 /** Deterministic stand-in used until a key exists and in tests: the same request gives the same answer and usage. */
 export function createStubAiClient(): AiClient {

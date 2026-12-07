@@ -100,7 +100,9 @@ describe("RL-07: ticket screen before the project starts", () => {
     expect(out).toMatch(/<h1[^>]*>Ticket<\/h1>/)
     expect(out).toContain('No ticket yet. Start your project on <a')
     expect(out).toContain('href="/app"')
-    expect(out).toMatch(/<a[^>]*class="[^"]*\bunderline\b[^"]*"/)
+    // The class `underline` itself, not `underline-offset-4` (a \b match would accept the offset class alone).
+    expect(out).toMatch(/<a[^>]*class="(?:[^"]*\s)?underline(?:\s[^"]*)?"/)
+    expect(out).toMatch(/<a[^>]*class="[^"]*\bunderline-offset-4\b[^"]*"/)
     expect(out).toContain(">Home</a> to get your first one.")
   })
 })

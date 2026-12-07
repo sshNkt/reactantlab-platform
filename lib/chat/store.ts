@@ -28,19 +28,19 @@ export interface ChatStore {
   getTicket(userId: string, ticketRunId: string): Promise<ChatTicket | null>
   /** `personas.voice` of Kai, or null when there is no such row. */
   getKaiVoice(): Promise<string | null>
-  /** The last `limit` messages of the ticket, oldest first. */
-  listHistory(ticketRunId: string, limit: number): Promise<ChatHistoryItem[]>
+  /** The last `limit` messages of the ticket, oldest first; only the rows of `userId` (RL-50: a second guard next to the verified ticket run). */
+  listHistory(userId: string, ticketRunId: string, limit: number): Promise<ChatHistoryItem[]>
   /** The student's message and Kai's answer, in one insert, in this order. Returns the id of the student's message (null if the store did not return it). */
   addExchange(row: { userId: string; ticketRunId: string; userText: string; kaiText: string }): Promise<string | null>
   /** Successful chat calls of the ticket (the limit counts them). */
-  usedMessages(ticketRunId: string): Promise<number>
+  usedMessages(userId: string, ticketRunId: string): Promise<number>
   /** A chat call of the ticket that was reserved and not finished (and is not stale). */
-  hasChatInFlight(ticketRunId: string): Promise<boolean>
+  hasChatInFlight(userId: string, ticketRunId: string): Promise<boolean>
   /**
    * Newest first: status and counts of the last `limit` entries of the feed kinds `tests_result` (a counted run) and `tests_blocked` (a blocked run:
    * `blocked: true`, not red). Build failures and runs without a report are not among them.
    */
-  recentTestRuns(ticketRunId: string, limit: number): Promise<RecentTestRun[]>
+  recentTestRuns(userId: string, ticketRunId: string, limit: number): Promise<RecentTestRun[]>
   /** A canned message of Kai, written once per `dedupeKey`. True = added. */
   addKaiNote(row: { userId: string; ticketRunId: string; text: string; dedupeKey: string }): Promise<boolean>
 }
@@ -92,11 +92,12 @@ export function createSupabaseChatStore(db: Db = createAdminClient()): ChatStore
       if (error) fail("personas select", error)
       return typeof data?.voice === "string" && data.voice.trim() !== "" ? data.voice : null
     },
-    async listHistory(ticketRunId, limit) {
+    async listHistory(userId, ticketRunId, limit) {
       const { data, error } = await db
         .from("chat_messages")
         .select("role, content")
         .eq("ticket_run_id", ticketRunId)
+        .eq("user_id", userId)
         .order("created_at", { ascending: false })
         .limit(limit)
       if (error) fail("chat_messages select", error)
@@ -117,33 +118,36 @@ export function createSupabaseChatStore(db: Db = createAdminClient()): ChatStore
       const mine = (data ?? []).find((m) => m.role === "user")
       return typeof mine?.id === "string" ? mine.id : null
     },
-    async usedMessages(ticketRunId) {
+    async usedMessages(userId, ticketRunId) {
       const { count, error } = await db
         .from("ai_calls")
         .select("id", { count: "exact", head: true })
         .eq("ticket_run_id", ticketRunId)
+        .eq("user_id", userId)
         .eq("purpose", "chat")
         .eq("status", "ok")
       if (error) fail("ai_calls count", error)
       return count ?? 0
     },
-    async hasChatInFlight(ticketRunId) {
+    async hasChatInFlight(userId, ticketRunId) {
       const since = new Date(Date.now() - STALE_RESERVATION_MINUTES * 60_000).toISOString()
       const { count, error } = await db
         .from("ai_calls")
         .select("id", { count: "exact", head: true })
         .eq("ticket_run_id", ticketRunId)
+        .eq("user_id", userId)
         .eq("purpose", "chat")
         .eq("status", "reserved")
         .gt("created_at", since)
       if (error) fail("ai_calls count", error)
       return (count ?? 0) > 0
     },
-    async recentTestRuns(ticketRunId, limit) {
+    async recentTestRuns(userId, ticketRunId, limit) {
       const { data, error } = await db
         .from("activity")
         .select("kind, params")
         .eq("ticket_run_id", ticketRunId)
+        .eq("user_id", userId)
         .in("kind", ["tests_result", "tests_blocked"])
         .order("created_at", { ascending: false })
         .limit(limit)
