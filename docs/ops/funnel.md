@@ -32,8 +32,14 @@ Decision about "first push": the funnel step and the median "sign-in to first pu
 - Existing `active` users from before RL-18 have an empty `access_opened_at` (nobody knows when they were opened) and an empty `wave`.
 - If `private.beta_add_invitee` runs at the very moment the same login signs in for the first time, the invitation can stay free while the user is `waiting`; fix it with "Open access for a tester who is already signed in" below (it binds the row too).
 - `private.beta_add_invitee` finds the account by the login stored in `users`, and that login is refreshed only at sign-in, so it can be out of date (the tester renamed the account on GitHub). When `opened = true` for a login you did not expect, compare `github_id` of the opened account with the person before you trust it (the check query in "Open access for a tester who is already signed in").
-- `matching_users = 0` does not prove that the person never signed in. A tester who signed in as A (row A is taken by him) and then renamed the account on GitHub to B is still A in `users` until the next sign-in, so adding B gives `matching_users = 0` and leaves row B free; if he deletes the account and signs in as B, he would get `active` (RL-16 wants `waiting`). The function cannot tell: the `github_id` of an invitation is unknown. Before adding a login for a person who may already be in the list under another login, look at the list ("See the list") or ask him to sign in again (this refreshes the login), and do not add a second row for him. The control query in "Open access for a tester who is already signed in" finds such rows, but only after his next sign-in.
-- The reverse collision: account U still has an out-of-date login X in `users`, and the owner invites the new owner of X. `private.beta_add_invitee` then finds U: it returns `matching_users = 1` and `attached = true` (the row of the other person is bound to U; `opened` is `true` if U was `waiting`), or `reason = 'user_already_has_invitation'` (the row is deleted; `opened` can be `true` here too, if U was `waiting`). The real invitee then signs in as `waiting`. So whenever `matching_users = 1` for a person who by the owner's data has not signed in yet, compare `github_id` of the account with the person first; with `user_already_has_invitation` there is no row for the invited person in the list, add it again after the account is sorted out. To undo a wrong binding: if the row is bound to U, free it with "Invite again" (`select private.beta_reinvite(lower(btrim('<login>')))`; it does not change the status of U), so that the first sign-in of the real invitee takes it; if U was opened by mistake, close him with "Close access" by the `id` of U.
+- `matching_users = 0` does not prove that the person never signed in. A tester who signed in as A (row A is taken by him) and then renamed the account on GitHub to B is still A in `users` until the next sign-in, so adding B gives `matching_users = 0` and leaves row B free; if he deletes the account and signs in as B, he would get `active` (RL-16 wants `waiting`). The function cannot tell: the `github_id` of an invitation is unknown. Before adding a login for a person who may already be in the list under another login, look him up by contact ("Find a person by contact"; the list from "See the list" has no contact, so a person under another login is not recognised by it) or ask him to sign in again (this refreshes the login), and do not add a second row for him. The control query in "Open access for a tester who is already signed in" finds such rows, but only after his next sign-in.
+- The reverse collision: account U still has an out-of-date login X in `users`, and the owner invites the new owner of X. `private.beta_add_invitee` then finds U: it returns `matching_users = 1` and `attached = true` (the row of the other person is bound to U; `opened` is `true` if U was `waiting`), or `reason = 'user_already_has_invitation'` (the row is deleted; `opened` can be `true` here too, if U was `waiting`). The real invitee then signs in as `waiting`. So whenever `matching_users = 1` for a person who by the owner's data has not signed in yet, compare `github_id` of the account with the person first; with `user_already_has_invitation` there is no row for the invited person in the list. Ask U to sign in again (the login in `users` is refreshed), then run the check query of step 1 for this login (compare `github_id`) and decide by its result:
+  - It returns nothing (the real invitee has not signed in): add the login again if the row was deleted (`user_already_has_invitation`); if the row is bound to U, free it instead (see "To undo a wrong binding" below). The function finds no account (`matching_users = 0`, `opened = false`, `attached = false`); the row stays free and the first sign-in of the invitee takes it, so he is `active`.
+  - It returns only the real invitee: add the login again if the row was deleted (`user_already_has_invitation`); if the row is bound to U, free it instead (see "To undo a wrong binding" below). The function finds exactly one account (`matching_users = 1`), opens it if it is `waiting` (`opened = true`) and binds the row (`attached = true`) if he holds no other row; otherwise see the `reason` in "Add the invited testers of a wave".
+  - It returns two accounts (U with the old login and the real invitee): U has not signed in again yet. Do not add the login; wait for U's sign-in and run step 1 again (then the second case holds). If you already added it, the function finds two accounts (`matching_users = 2`), opens nothing, binds nothing, and the new row stays free. The invitee has already signed in, so a sign-in will not take this row, and a second add fails on the unique key. Open him by hand with "Open access for a tester who is already signed in": use his `id` (by `github_id`) in steps 2 and 3; step 3 binds the free row to him. With the row already added, waiting for another sign-in of U does not free it.
+  - It returns only U: either U has not signed in again yet (wait and run step 1 again), or U really owns this login now: then he is the person you invited (compare `github_id`), not a collision. Do not add the login: the function finds U again, deletes the row again and opens U if he is `waiting`.
+
+  To undo a wrong binding: if the row is bound to U, free it with "Invite again" (`select private.beta_reinvite(lower(btrim('<login>')))`; it does not change the status of U), so that the first sign-in of the real invitee takes it (only the FIRST sign-in of a new user takes a row: if the real invitee has already signed in as `waiting`, freeing the row does not help; open him with "Open access for a tester who is already signed in", choosing the account by `github_id`; after "Invite again" its step 3 binds the freed row); if U was opened by mistake, close him with "Close access" by the `id` of U.
 - The steps are counted independently: a user can have a push without a recorded invitation, so the counts need not fall step by step.
 
 ## Funnel by steps
@@ -161,7 +167,7 @@ from (values
 ) as v(login, contact);
 ```
 
-The answer for each row has `opened`, `attached` and `reason`: if the tester signed in before being added and has exactly one live account, a `waiting` account is opened at once (`opened = true`) and the row is marked as used by it; an `active` account only gets the mark (`attached = true`). If the same login belongs to more than one account, nothing is opened: decide by hand. If that account already holds another used invitation (the tester signed in as login A and renamed to B), a `waiting` account is still opened, but the new row is deleted again, not left free: `attached = false`, `reason = 'user_already_has_invitation'` (one row per user, so the funnel shows one row per student; the `wave` is the one of the first row). A free row would let the tester delete the account and sign in again as the new login with access, while a returning user after deletion must be `waiting` (RL-16). Nothing is left in the list for that login, and the `contact`, `note` and `wave` you passed are lost with the row (the account keeps the data of its first row); to correct them use the command below, only after the check `select` (step 1 of "Open access for a tester who is already signed in") has shown by `github_id` that this account is the very person (in the reverse collision above the account from step 1 is someone else's, and the command would write the invitee's contact onto it). Put in the same `wave`, `contact` and `note` you passed to `private.beta_add_invitee` (`null` if there was no note): `update public.beta_access set contact = '<telegram>', wave = <wave>, note = '<note>' where used_by = '<id from step 1>';` (write `note = null` without quotes when there is no note). A second row for the same login fails on the unique key (use "invite again").
+The answer for each row has `opened`, `attached` and `reason`: if the tester signed in before being added and has exactly one live account, a `waiting` account is opened at once (`opened = true`) and the row is marked as used by it; an `active` account only gets the mark (`attached = true`). If the same login belongs to more than one account, nothing is opened: decide by hand. If that account already holds another used invitation (the tester signed in as login A and renamed to B), a `waiting` account is still opened, but the new row is deleted again, not left free: `attached = false`, `reason = 'user_already_has_invitation'` (one row per user, so the funnel shows one row per student; the `wave` is the one of the first row). A free row would let the tester delete the account and sign in again as the new login with access, while a returning user after deletion must be `waiting` (RL-16). Nothing is left in the list for that login, and the `contact`, `note` and `wave` you passed are lost with the row (the account keeps the data of its first row); to correct them use the command below, only after the check `select` (step 1 of "Open access for a tester who is already signed in") has shown by `github_id` that this account is the very person (in the reverse collision above the account from step 1 is someone else's, and the command would write the invitee's contact onto it). Put in the same `contact` and `note` you passed to `private.beta_add_invitee`, with no spaces at the start or the end (the function trims them itself, a manual command does not; `null` if there was no note): `update public.beta_access set contact = '<telegram>', note = '<note>' where used_by = '<id from step 1>';` (write `note = null` without quotes when there is no note). Add `wave = <wave>` to the `set` list only if the student must count in the new wave; otherwise leave `wave` out. A second row for the same login fails on the unique key (use "invite again").
 
 At the first sign-in of an invited login the platform takes the row (once) and the new user is `active`; any other login is `waiting`.
 
@@ -171,6 +177,16 @@ At the first sign-in of an invited login the platform takes the row (once) and t
 select github_login, wave, created_at, used_at, used_by is not null as taken
 from public.beta_access
 order by wave, github_login;
+```
+
+### Find a person by contact
+
+The list above has no contacts, so it cannot tell whether a person is already in it under another login. This query shows the rows with a given contact (a substring search, so it may also show similar contacts; check by eye. Owner only; the contact is personal data, do not copy the result anywhere):
+
+```sql
+select github_login, wave, used_by is not null as taken
+from public.beta_access
+where position(lower(btrim('<telegram>')) in lower(contact)) > 0;
 ```
 
 ### Open access for a tester who is already signed in
@@ -213,9 +229,20 @@ join public.users u on lower(u.github_login) = b.github_login and u.deletion_sta
 where b.used_at is null;
 ```
 
+The control does not see an account that already has `deletion_started_at`. Look at those separately (should be empty too); for such an account delete the free row of its login by hand with "Delete one unused row" in "Unused rows":
+
+```sql
+select b.github_login, b.wave, u.id as user_id
+from public.beta_access b
+join public.users u on lower(u.github_login) = b.github_login and u.deletion_started_at is not null
+where b.used_at is null;
+```
+
 ### Invite again
 
 Frees a used row (`used_at` and `used_by` become empty). It does not change the user. A row disappears together with the account (deleting the account deletes the row): for a person who deleted the account, add the login again with "Add the invited testers"; a new sign-in is `waiting` unless the row is free.
+
+In the reverse collision (see "Caveats") the control query in "Open access for a tester who is already signed in" shows the freed row afterwards: a free row whose login belongs to the live account U. This is expected; do not bind the row to U.
 
 ```sql
 select private.beta_reinvite(lower(btrim('<login>')));
@@ -240,6 +267,8 @@ After each wave look at the rows nobody took and delete the extra ones. A typo i
 ```sql
 select github_login, wave, created_at from public.beta_access where used_at is null order by wave, github_login;
 ```
+
+Accounts with `deletion_started_at` are covered by the second control query above; delete the free row of such a login by hand with the command below.
 
 Delete one unused row (a used row goes away with the account; to free it use "Invite again"):
 
