@@ -1,4 +1,5 @@
 import { dashboardCopy } from "@/lib/copy"
+import { betaTelegramUrl } from "@/lib/dashboard/beta-telegram"
 import { getDashboardSession } from "@/lib/dashboard/session"
 import { feedEvents, FEED_LIMIT } from "@/lib/dashboard/feed"
 import { errorLine } from "@/lib/tickets/errors"
@@ -37,7 +38,7 @@ export default async function HomePage() {
   if (view) {
     const current = currentTicket(view.tickets)
     const report = current ? currentReport(current) : null
-    const signals = current ? await reviewSignals(current) : { approved: false, reviewGaveUp: false }
+    const signals = current ? await reviewSignals(session.userId, current) : { approved: false, reviewGaveUp: false }
     progress = {
       sprintPosition: view.run.sprint_position,
       sprintDone: view.run.completed_at !== null,
@@ -61,7 +62,7 @@ export default async function HomePage() {
   return (
     <div className="flex max-w-ticket flex-col gap-6">
       <PageTitle>{dashboardCopy.nav.home}</PageTitle>
-      <NextStepCard accessStatus={session.accessStatus} run={run} progress={progress} />
+      <NextStepCard accessStatus={session.accessStatus} run={run} progress={progress} telegramUrl={betaTelegramUrl()} />
       {view && run && meta ? (
         <ProjectCard
           sprint={{ position: view.run.sprint_position, title: meta.title, goal: meta.goal, day: view.run.current_day }}
@@ -76,9 +77,9 @@ export default async function HomePage() {
 }
 
 /** Home must not break on the review table: on an error there is simply no approve and no gave-up line. A PR is open while it is linked and the ticket is not done. */
-async function reviewSignals(ticket: TicketItem) {
+async function reviewSignals(userId: string, ticket: TicketItem) {
   try {
-    const review = await currentReview(createSupabaseReviewStore(), ticket)
+    const review = await currentReview(createSupabaseReviewStore(), userId, ticket)
     return homeSignals(review, ticket.pr_number !== null && ticket.status !== "done")
   } catch (error) {
     console.error(errorLine("review load failed", error, "reviews"))

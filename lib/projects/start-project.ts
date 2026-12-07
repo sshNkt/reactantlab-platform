@@ -45,7 +45,7 @@ export type StartStore = {
    */
   reserveRun(row: { user_id: string; sprint_id: string; repo: string }): Promise<{ run: RunRecord } | { conflict: true }>
   /** Marks setup as finished: stores the GitHub repo id and the invite status. */
-  completeRun(runId: string, data: { repo_id: number; invite_status: InviteStatus; invited_at: string }): Promise<RunView>
+  completeRun(userId: string, runId: string, data: { repo_id: number; invite_status: InviteStatus; invited_at: string }): Promise<RunView>
   /** The invite belongs to the repository, so every run of this user with this repo is updated. */
   setInviteStatus(userId: string, repoId: number, status: InviteStatus, opts?: { invitedAt?: string }): Promise<void>
   /** Records that GitHub was asked about the invite (throttle for the /app check). */
@@ -243,7 +243,7 @@ export async function startProject(userId: string, deps: StartDeps): Promise<Sta
 
     let completed: RunView
     try {
-      completed = await store.completeRun(run.id, {
+      completed = await store.completeRun(userId, run.id, {
         repo_id: Number(repo.id),
         invite_status,
         invited_at: new Date().toISOString(),

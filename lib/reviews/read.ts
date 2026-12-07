@@ -48,9 +48,9 @@ export function toCurrentReview(row: ReviewViewRow, ticket: Pick<TicketView, "te
 }
 
 /** The review of the ticket at its current head commit (only the columns of ReviewViewRow are selected); null without a head or a record. Screens never start a review. */
-export async function currentReview(store: Pick<ReviewStore, "findForHead">, ticket: TicketView): Promise<CurrentReview | null> {
+export async function currentReview(store: Pick<ReviewStore, "findForHead">, userId: string, ticket: TicketView): Promise<CurrentReview | null> {
   if (ticket.head_sha === null) return null
-  const row = await store.findForHead(ticket.id, ticket.head_sha)
+  const row = await store.findForHead(userId, ticket.id, ticket.head_sha)
   return row ? toCurrentReview(row, ticket) : null
 }
 
@@ -65,9 +65,9 @@ export const EARLIER_LIMIT = 10
  * What the ticket screen needs of the reviews (server only, narrow selects): the card state of the current head, and the earlier finished
  * reviews of the same ticket run with an analysis of their own (not copies: the current review and the one it was copied from are left out). The comment of the PR is never loaded here.
  */
-export async function loadReviewScreen(store: Pick<ReviewStore, "findForHead" | "listEarlierAnalyses">, ticket: TicketView): Promise<ReviewScreen> {
-  const current = await currentReview(store, ticket)
-  const rows = await store.listEarlierAnalyses(ticket.id, [current?.id, current?.reusedFrom].filter((id): id is string => typeof id === "string"), EARLIER_LIMIT)
+export async function loadReviewScreen(store: Pick<ReviewStore, "findForHead" | "listEarlierAnalyses">, userId: string, ticket: TicketView): Promise<ReviewScreen> {
+  const current = await currentReview(store, userId, ticket)
+  const rows = await store.listEarlierAnalyses(userId, ticket.id, [current?.id, current?.reusedFrom].filter((id): id is string => typeof id === "string"), EARLIER_LIMIT)
   const earlier = rows.flatMap((r): EarlierReview[] => {
     const detail = toReviewDetail(r.rubricScores)
     return detail ? [{ id: r.id, at: r.updatedAt, detail }] : []

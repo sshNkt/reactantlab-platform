@@ -298,6 +298,8 @@ export const dashboardCopy = {
   nextStep: {
     title: "Next step",
     waiting: "Your access isn't open yet. We'll let you know when it opens.",
+    waitingWithGroup: "Your access isn't open yet. We'll post in the beta Telegram group when it opens.",
+    joinTelegram: "Join the Telegram group",
     startIntro: "You're the new junior developer at Slotly, a booking app for salons.",
     startSprint: "Sprint 1 · First booking, end to end",
     standup: "Your team is waiting at standup.",

@@ -22,8 +22,8 @@ import { getDashboardSession } from "@/lib/dashboard/session"
 import { loadRun } from "@/lib/projects/load-run"
 
 /**
- * RL-39 (B1): `loadRun`, the session and the gate read with the client of the SESSION (the browser's role), without a filter by user:
- * their isolation is the row level security. The proof of the RLS is the SQL smoke test supabase/tests/rl39_isolation_smoke.sql (in CI,
+ * RL-39 (B1): `loadRun`, the session and the gate read with the client of the SESSION (the browser's role):
+ * their isolation is the row level security (loadRun also filters by user since RL-50: the two tests with a session client that lets every row through). The proof of the RLS is the SQL smoke test supabase/tests/rl39_isolation_smoke.sql (in CI,
  * job `migrations`, on a real database, including the exact query shape of `loadRun` in both orders of the runs). Here:
  *  - the read really goes through the session client, not the secret-key client (otherwise the RLS would not matter),
  *  - what the code does with the rows the policy lets through.
@@ -59,6 +59,28 @@ describe("loadRun, the session and the gate read with the session client", () =>
     expect(session.journal.filter((e) => e.table === "sprint_runs" && e.op === "select")).toHaveLength(1)
     // the admin client never reads the runs here (it only writes the invite status of the user's own run)
     expect(admin.journal.filter((e) => e.table === "sprint_runs" && e.op === "select")).toEqual([])
+  })
+
+  // RL-50: the filter by user in the query itself, a second guard next to the policy. The session fake here lets EVERY row through (as if the
+  // RLS were off, or the entry point were handed to the secret-key client): without the filter the oldest run (A's) would come back for B.
+  it.each(["a-older", "b-older"] as const)("loadRun (%s) with a session client that does not apply the RLS: still only the run of the user", async (order) => {
+    const w = buildWorld({ order })
+    h.admin = w.fake
+    h.session = new FakeSupabase(structuredClone(w.fake.tables))
+    h.user = w.B.user
+    const run = await loadRun(w.B.user, 1002, "bravologin")
+    expect(run?.id).toBe(w.B.run)
+    for (const e of (h.session as FakeSupabase).journal) for (const row of e.matched) expect(ownerOf(e.table, row)).toBe(w.B.user)
+  })
+
+  it("loadRun CANARY: with the user filter switched off in the fake, the same call returns A's run (so the test above can fail)", async () => {
+    const w = buildWorld({ order: "a-older" })
+    h.admin = w.fake
+    const session = new FakeSupabase(structuredClone(w.fake.tables))
+    session.canary = true
+    h.session = session
+    h.user = w.B.user
+    expect((await loadRun(w.B.user, 1002, "bravologin"))?.id).toBe(w.A.run)
   })
 
   it("loadRun as A returns A's run (positive control)", async () => {

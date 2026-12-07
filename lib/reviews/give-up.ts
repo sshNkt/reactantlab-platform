@@ -16,7 +16,7 @@ const isFinished = (o: ReviewRow["ai_outcome"]): boolean => o === "ok" || o === 
  */
 async function lastApprove(deps: ReviewDeps, row: ReviewRow, token: string): Promise<"done" | "failed"> {
   try {
-    const ticket = await deps.store.loadTicket(row.ticket_run_id)
+    const ticket = await deps.store.loadTicket(row.user_id, row.ticket_run_id)
     const target = await currentTarget(deps, row, ticket)
     if (!target || !ticket) {
       // false = a new grade reset the row: nothing is left to close, the same result either way.
@@ -46,7 +46,7 @@ async function lastApprove(deps: ReviewDeps, row: ReviewRow, token: string): Pro
  */
 async function approvedAlready(deps: ReviewDeps, row: ReviewRow, token: string): Promise<boolean> {
   try {
-    const ticket = await deps.store.loadTicket(row.ticket_run_id)
+    const ticket = await deps.store.loadTicket(row.user_id, row.ticket_run_id)
     const target = await currentTarget(deps, row, ticket)
     if (!target || !ticket) return false
     const reviewId = await findOwnApprove(deps, row, target)

@@ -89,22 +89,22 @@ export interface ReviewStore {
    * Finished reviews with Ana's own text (ai_outcome ok; a reused row is a copy of an analysis that is listed or current) of the ticket run,
    * newest first, except `excludeIds`: only id, time and rubric_scores.
    */
-  listEarlierAnalyses(ticketRunId: string, excludeIds: readonly string[], limit: number): Promise<EarlierAnalysis[]>
+  listEarlierAnalyses(userId: string, ticketRunId: string, excludeIds: readonly string[], limit: number): Promise<EarlierAnalysis[]>
   /** Pushes `lease_until` (the pause before the next claim); guarded like `update` by id, lease_token and status = 'pending'. False = no row matched. */
   setLeaseUntil(id: string, leaseToken: string, until: Date): Promise<boolean>
   /** Another review of the same ticket run with this diff hash, finished by the AI (ok or reused) with a comment. */
-  findReusable(ticketRunId: string, diffHash: string, excludeId: string): Promise<ReviewRow | null>
+  findReusable(userId: string, ticketRunId: string, diffHash: string, excludeId: string): Promise<ReviewRow | null>
   /** RL-38: another review of the same ticket run (any commit) with `ai_outcome` "error" that keeps the id of a paid call (`ai_call_id` set) for this diff hash. */
-  findPaidError(ticketRunId: string, diffHash: string, excludeId: string): Promise<boolean>
-  loadTicket(ticketRunId: string): Promise<ReviewTicket | null>
+  findPaidError(userId: string, ticketRunId: string, diffHash: string, excludeId: string): Promise<boolean>
+  loadTicket(userId: string, ticketRunId: string): Promise<ReviewTicket | null>
   /** Pending rows with an expired or empty lease, oldest first. */
   listPendingIds(limit: number): Promise<string[]>
   /** The content of the ticket of this run for the prompt (code, text, criteria, internal reviewer notes). Null if the run or ticket is missing. */
-  loadTicketContent(ticketRunId: string): Promise<TicketContent | null>
+  loadTicketContent(userId: string, ticketRunId: string): Promise<TicketContent | null>
   /** Ana's last finished review of this ticket run (ok or reused, with a summary), except `excludeId`. Null if there is none. */
-  findPreviousAnalysis(ticketRunId: string, excludeId: string): Promise<PreviousReview | null>
+  findPreviousAnalysis(userId: string, ticketRunId: string, excludeId: string): Promise<PreviousReview | null>
   /** The row of the ticket run at this head, only the columns of ReviewViewRow. */
-  findForHead(ticketRunId: string, headSha: string): Promise<ReviewViewRow | null>
+  findForHead(userId: string, ticketRunId: string, headSha: string): Promise<ReviewViewRow | null>
 }
 
 export type EarlierAnalysis = { id: string; updatedAt: string; rubricScores: unknown }

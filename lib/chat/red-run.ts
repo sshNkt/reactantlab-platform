@@ -14,7 +14,7 @@ export const isRedRun = (r: { passed: number; total: number; status: string | nu
  * No AI, not counted in the limit of 15. True = this call added the message.
  */
 export async function offerHelpAfterSecondRed(store: Pick<ChatStore, "recentTestRuns" | "addKaiNote">, ticketRunId: string, userId: string): Promise<boolean> {
-  const runs = await store.recentTestRuns(ticketRunId, 2)
+  const runs = await store.recentTestRuns(userId, ticketRunId, 2)
   if (runs.length < 2 || !runs.every((r) => !r.blocked && isRedRun(r))) return false
   return store.addKaiNote({ userId, ticketRunId, text: dashboardCopy.ticket.twoRedRuns, dedupeKey: TWO_RED_RUNS_KEY })
 }
