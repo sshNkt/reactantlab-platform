@@ -1,4 +1,5 @@
 import { dashboardCopy } from "@/lib/copy"
+import { betaTelegramUrl } from "@/lib/dashboard/beta-telegram"
 import { getDashboardSession } from "@/lib/dashboard/session"
 import { feedEvents, FEED_LIMIT } from "@/lib/dashboard/feed"
 import { errorLine } from "@/lib/tickets/errors"
@@ -61,7 +62,7 @@ export default async function HomePage() {
   return (
     <div className="flex max-w-ticket flex-col gap-6">
       <PageTitle>{dashboardCopy.nav.home}</PageTitle>
-      <NextStepCard accessStatus={session.accessStatus} run={run} progress={progress} />
+      <NextStepCard accessStatus={session.accessStatus} run={run} progress={progress} telegramUrl={betaTelegramUrl()} />
       {view && run && meta ? (
         <ProjectCard
           sprint={{ position: view.run.sprint_position, title: meta.title, goal: meta.goal, day: view.run.current_day }}

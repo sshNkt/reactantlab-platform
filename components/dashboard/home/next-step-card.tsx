@@ -5,19 +5,29 @@ import { repoUrlOf } from "@/lib/projects/repo-url"
 import { LinkButton } from "@/components/dashboard/shared/link-button"
 import { ResendInviteButton } from "@/app/app/resend-invite-button"
 import { StartProjectButton } from "@/app/app/start-project-button"
+import { linkClass } from "@/components/dashboard/shared/inline-text"
 
 const { nextStep } = dashboardCopy
 
-type Props = { accessStatus: string; run: RunView | null; progress?: NextStepInput["progress"] }
+/** `telegramUrl`: the validated address of the beta group (already checked on the server); null/absent = not set. */
+type Props = { accessStatus: string; run: RunView | null; progress?: NextStepInput["progress"]; telegramUrl?: string | null }
 
 type View = { lines: ReadonlyArray<string>; action: React.ReactNode }
 
 const ticketLink = (code: string, label: string) => <LinkButton href={`/app/ticket?ticket=${code}`}>{label}</LinkButton>
 
-function view(step: NextStep, repoUrl: string | null): View {
+function view(step: NextStep, repoUrl: string | null, telegramUrl: string | null): View {
   switch (step.key) {
     case "waiting":
-      return { lines: [nextStep.waiting], action: null }
+      if (!telegramUrl) return { lines: [nextStep.waiting], action: null }
+      return {
+        lines: [nextStep.waitingWithGroup],
+        action: (
+          <a href={telegramUrl} target="_blank" rel="noopener noreferrer" className={linkClass}>
+            {nextStep.joinTelegram}
+          </a>
+        ),
+      }
     case "start":
       return { lines: [nextStep.startIntro, nextStep.startSprint], action: <StartProjectButton /> }
     case "accept-invite":
@@ -82,9 +92,9 @@ function view(step: NextStep, repoUrl: string | null): View {
 }
 
 /** Home "Next step" block: always at most one button. State 8 (approved, not merged) links to the PR on GitHub. */
-export function NextStepCard({ accessStatus, run, progress }: Props) {
+export function NextStepCard({ accessStatus, run, progress, telegramUrl = null }: Props) {
   const step = pickNextStep({ accessStatus, inviteStatus: run?.invite_status ?? null, progress })
-  const { lines, action } = view(step, repoUrlOf(run))
+  const { lines, action } = view(step, repoUrlOf(run), telegramUrl)
   return (
     <section aria-labelledby="next-step-title" className="flex flex-col gap-4 rounded-md border border-border bg-surface p-4">
       <h2 id="next-step-title" className="text-h3 text-ink">

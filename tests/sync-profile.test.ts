@@ -4,11 +4,11 @@ import { syncProfile } from "@/lib/auth/sync-profile"
 import type { GithubProfile } from "@/lib/auth/profile"
 
 const maybeSingle = vi.fn()
-const upsert = vi.fn()
+const rpc = vi.fn()
 const updateEq = vi.fn()
 const update = vi.fn(() => ({ eq: updateEq }))
 const selectEq = vi.fn(() => ({ maybeSingle }))
-const db = { from: () => ({ select: () => ({ eq: selectEq }), upsert, update }) } as unknown as SupabaseClient
+const db = { from: () => ({ select: () => ({ eq: selectEq }), update }), rpc } as unknown as SupabaseClient
 
 const profile: GithubProfile = {
   id: "u1",
@@ -21,8 +21,9 @@ const profile: GithubProfile = {
 beforeEach(() => {
   vi.clearAllMocks()
   vi.spyOn(console, "error").mockImplementation(() => {})
+  vi.spyOn(console, "info").mockImplementation(() => {})
   maybeSingle.mockResolvedValue({ data: { id: "u1" }, error: null })
-  upsert.mockResolvedValue({ error: null })
+  rpc.mockResolvedValue({ data: { created: true, access_status: "waiting" }, error: null })
   updateEq.mockResolvedValue({ error: null })
 })
 
@@ -34,15 +35,46 @@ describe("syncProfile", () => {
     const [changes] = update.mock.calls[0] as unknown as [Record<string, unknown>]
     expect(Object.keys(changes).sort()).toEqual(["avatar_url", "github_login", "updated_at"])
     expect(changes).toMatchObject({ github_login: "octo-new", avatar_url: profile.avatar_url })
-    expect(upsert).not.toHaveBeenCalled()
+    expect(rpc).not.toHaveBeenCalled()
   })
 
-  it("creates a new user without access_status", async () => {
+  it("creates a new user through the capture function, without writing access_status", async () => {
     maybeSingle.mockResolvedValue({ data: null, error: null })
     expect(await syncProfile(db, profile)).toBe("ok")
-    const [row] = upsert.mock.calls[0]
-    expect(row).toMatchObject({ id: "u1", github_id: 42, github_login: "octo-new" })
-    expect(row).not.toHaveProperty("access_status")
+    expect(rpc).toHaveBeenCalledWith("beta_claim_signup", {
+      p_id: "u1",
+      p_github_id: 42,
+      p_login: "octo-new",
+      p_email: "a@b.co",
+      p_avatar_url: profile.avatar_url,
+    })
+    expect(update).not.toHaveBeenCalled()
+  })
+
+  it("does not call the capture function for an existing user (the status is never touched)", async () => {
+    await syncProfile(db, profile)
+    expect(rpc).not.toHaveBeenCalled()
+  })
+
+  it("a parallel sign-in that created the row first is not a failure", async () => {
+    maybeSingle.mockResolvedValue({ data: null, error: null })
+    rpc.mockResolvedValue({ data: { created: false, access_status: null }, error: null })
+    expect(await syncProfile(db, profile)).toBe("ok")
+  })
+
+  it("fails when the capture function fails, and logs only the error code", async () => {
+    maybeSingle.mockResolvedValue({ data: null, error: null })
+    rpc.mockResolvedValue({ data: null, error: { code: "XX000", message: "octo-new leaked" } })
+    expect(await syncProfile(db, profile)).toBe("failed")
+    expect(console.error).toHaveBeenCalledWith("sync profile: user create failed", "XX000")
+  })
+
+  it("logs the fact and the status of a new user, never the login", async () => {
+    maybeSingle.mockResolvedValue({ data: null, error: null })
+    rpc.mockResolvedValue({ data: { created: true, access_status: "active" }, error: null })
+    await syncProfile(db, profile)
+    expect(console.info).toHaveBeenCalledWith("sync profile: new user created", "active")
+    expect(JSON.stringify(vi.mocked(console.info).mock.calls)).not.toContain("octo-new")
   })
 
   it("skips an invalid login and keeps a missing avatar out of the update", async () => {
@@ -60,7 +92,7 @@ describe("syncProfile", () => {
   it("does not create a user with an invalid login", async () => {
     maybeSingle.mockResolvedValue({ data: null, error: null })
     expect(await syncProfile(db, { ...profile, github_login: "a b" })).toBe("failed")
-    expect(upsert).not.toHaveBeenCalled()
+    expect(rpc).not.toHaveBeenCalled()
   })
 
   it("does not break the sign-in when the refresh fails", async () => {

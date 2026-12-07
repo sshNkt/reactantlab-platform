@@ -40,7 +40,7 @@
 - motion для анимаций, lucide для иконок, шрифты Geist и Geist Mono через `next/font`.
 - React Bits — только на лендинге, не больше трёх компонентов на странице (сейчас: FaultyTerminal, MagicBento).
 - Supabase: Postgres, вход через GitHub. Таблицы `waitlist` нет — лист ожидания отменён; модель данных — в «План MVP.md».
-- PostHog для аналитики — запланировано (RL-18).
+- PostHog для аналитики — запланировано (RL-22).
 - Дашборд: GitHub App (`@octokit/app`, `@octokit/rest`), вебхуки с проверкой подписи HMAC SHA-256 на `node:crypto` (`lib/github/webhook.ts`; `@octokit/webhooks-methods` — только для подписи тестовых доставок в `scripts/`), ИИ — `@anthropic-ai/sdk`. Чат Kai — свой компонент (`components/dashboard/ticket/kai-chat.tsx`); assistant-ui не используется.
 
 ## Правила
@@ -57,6 +57,7 @@
    - Имена переменных — в этом разделе и в коде (`process.env.…`); `.env.local` и `.env.example` не читать (инструмент Read закрыт в `.claude/settings.json`, остальное — правило 1). Новую переменную владелец добавляет сам — агент называет только имя. Приватный ключ GitHub App читается из переменной `GITHUB_APP_PRIVATE_KEY` (содержимое PEM, не путь; на Vercel только так — файла `.pem` там нет); локально допустим fallback на файл по пути `GITHUB_APP_PRIVATE_KEY_PATH` — только путь вне репозитория: код отклоняет путь внутри проекта, файла ключа в репозитории быть не должно. Значения ключа и секретов не выводить в логи, отчёты и сообщения — только имена переменных.
    - Права GitHub App: Contents — Read and write (нужно для PR от Kai); полный набор — в «План MVP.md».
    - Supabase: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (браузер), `SUPABASE_SECRET_KEY` (только сервер, модули с `import "server-only"`).
+   - `BETA_TELEGRAM_URL` — адрес Telegram-группы беты (`https://t.me/…`) для экрана `waiting` (RL-18). Только сервер, без `NEXT_PUBLIC_`; неверный или пустой — ссылка не показывается; значение не логировать.
    - `SITE_URL` — origin сайта для `redirectTo` при входе через GitHub (локально `http://localhost:3000`, на Vercel — боевой домен). Только сервер, без `NEXT_PUBLIC_`; заголовки `host`/`x-forwarded-*` для этого не использовать. `${SITE_URL}/auth/callback` должен быть в Redirect URLs Supabase.
    - Миграции — `supabase/migrations/`, применяет пользователь (`supabase db push --remote`); агенты не применяют и не делают `migration repair`. Локальный dev работает с облачной базой Supabase, поэтому порядок зависит от вида миграции (владелец, 03.12.2026, RL-16):
      - **только добавляет** (колонки, таблицы, новые функции рядом со старыми) и совместима со старым кодом — владелец применяет **до слияния** PR (после APPROVE reviewer и аудита, чтобы файл больше не менялся), затем ручная проверка и merge; иначе новый код на базе без миграции ломается (редиректы, 500 вебхука). Применённую миграцию не правят — любые изменения новой миграцией; PR с применённой миграцией закрыт без слияния — откат делает владелец;

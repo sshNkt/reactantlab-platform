@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest"
  */
 const ROOT = process.cwd()
 const SKIP = [join("lib", "reviews", "eval")]
-const NAMES = "repo|repoName|repo_name|login|githubLogin|github_login|userLogin|github_id|githubId|email|full_name|fullName|owner"
+const NAMES = "repo|repoName|repo_name|login|githubLogin|github_login|userLogin|github_id|githubId|email|full_name|fullName|owner|baseRef|headRef"
 const FORBIDDEN = new RegExp(`\\b(${NAMES})\\b`)
 /** A bare error value or its text: `e`, `err`, `error`, `cause`, `fooError`, `x.message`, `x.stack`. Wrapped in codeText/errorLine/safeDetail it is a call, not bare. */
 const BARE_ERROR = /^(?:e|err|error|cause|exception|\w*Error)$|\.(?:message|stack)$/
@@ -93,6 +93,8 @@ describe("console calls in lib and app", () => {
     expect(risky("console.error(`x ${pr.fullName}`)")).not.toEqual([])
     expect(risky("console.error('x', githubLogin)")).not.toEqual([])
     expect(risky("console.error(`x ${owner}`)")).not.toEqual([])
+    expect(risky("console.error(`x ${pr.baseRef}`)")).not.toEqual([])
+    expect(risky("console.error(`x ${pr.headRef}`)")).not.toEqual([])
     expect(risky("console.error(`x ${repo.full_name}`)")).not.toEqual([])
     expect(risky("console.error('x', error)")).not.toEqual([])
     expect(risky("console.error('x', e)")).not.toEqual([])

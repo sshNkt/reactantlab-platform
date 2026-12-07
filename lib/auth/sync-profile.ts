@@ -13,12 +13,12 @@ export type SyncResult = "ok" | "failed"
 
 /**
  * Runs on every sign-in with the secret-key client (server only).
- * The row is matched by github_id, not by login. A new user gets a full row (access_status keeps the column
- * default). An existing user only gets login, avatar and updated_at refreshed: access_status and every other
- * column are untouched. Invalid values are skipped, and a failed refresh is logged (error code only, no personal
- * data) and does not block the sign-in; only a failed creation does.
- * Supabase JS: select/update/upsert https://supabase.com/docs/reference/javascript/select
- * https://supabase.com/docs/reference/javascript/update https://supabase.com/docs/reference/javascript/upsert
+ * The row is matched by github_id, not by login. A new user is created by the database function beta_claim_signup (RL-18):
+ * `active` only if an unused invitation of the login exists, otherwise `waiting` (the column default). An existing user only
+ * gets login, avatar and updated_at refreshed: access_status and every other column are untouched. Invalid values are skipped,
+ * and a failed refresh is logged (error code only, no personal data) and does not block the sign-in; only a failed creation does.
+ * Supabase JS: select/update/rpc https://supabase.com/docs/reference/javascript/select
+ * https://supabase.com/docs/reference/javascript/update https://supabase.com/docs/reference/javascript/rpc
  */
 export async function syncProfile(db: SupabaseClient, profile: GithubProfile): Promise<SyncResult> {
   const { data: existing, error: lookupError } = await db
@@ -36,21 +36,22 @@ export async function syncProfile(db: SupabaseClient, profile: GithubProfile): P
       console.error("sync profile: invalid login format, user not created")
       return "failed"
     }
-    const { error } = await db.from("users").upsert(
-      {
-        id: profile.id,
-        github_id: profile.github_id,
-        github_login: profile.github_login,
-        email: profile.email,
-        avatar_url: profile.avatar_url,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "id" },
-    )
+    // One transaction in the database (RL-18): insert the user; only if this call inserted it, take the invitation of the login;
+    // only then `active`. The server never writes access_status itself. The login and the contact are not logged.
+    const { data, error } = await db.rpc("beta_claim_signup", {
+      p_id: profile.id,
+      p_github_id: profile.github_id,
+      p_login: profile.github_login,
+      p_email: profile.email,
+      p_avatar_url: profile.avatar_url,
+    })
     if (error) {
       console.error("sync profile: user create failed", error.code)
       return "failed"
     }
+    const result = data as { created?: unknown; access_status?: unknown } | null
+    // Only the fact and the resulting status: no login, no contact. `created: false` = a parallel sign-in created the row first.
+    if (result?.created === true) console.info("sync profile: new user created", result.access_status === "active" ? "active" : "waiting")
     return "ok"
   }
 
