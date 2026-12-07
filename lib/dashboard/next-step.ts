@@ -56,6 +56,11 @@ export type NextStep =
 /** The sprint after which the beta ends (ТЗ: two sprints). */
 export const LAST_SPRINT_POSITION = 2
 
+/** States 9 and 10, shared with the ticket finale (RL-55): the sprint is done -> retro; the last sprint -> both done. */
+export function sprintEndStep(sprintPosition: number): Extract<NextStep, { key: "retro" | "done" }> {
+  return sprintPosition >= LAST_SPRINT_POSITION ? { key: "done" } : { key: "retro", sprint: sprintPosition }
+}
+
 /**
  * The single "next step" of Home (ТЗ дашборд, states 1-10).
  *   5 (standup unread, ticket has no test results yet): "Your team is waiting at standup." / Join standup.   8: the bot approved the current head, the PR is not merged -> "Ana approved SLOT-NNN. You can merge." / Merge on GitHub.
@@ -70,9 +75,7 @@ export function pickNextStep({ accessStatus, inviteStatus, progress }: NextStepI
   if (inviteStatus === "expired") return { key: "resend-invite" }
   if (inviteStatus === null) return { key: accessStatus === "active" ? "start" : "waiting" }
   if (!progress) return { key: "none" }
-  if (progress.sprintDone) {
-    return progress.sprintPosition >= LAST_SPRINT_POSITION ? { key: "done" } : { key: "retro", sprint: progress.sprintPosition }
-  }
+  if (progress.sprintDone) return sprintEndStep(progress.sprintPosition)
   const { ticket } = progress
   if (!ticket) return { key: "none" }
   // State 5: a new day (the ticket just opened), the standup is unread. Once the ticket has test results the user is past it.

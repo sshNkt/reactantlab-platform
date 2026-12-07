@@ -5,6 +5,7 @@ import { repoUrlOf } from "@/lib/projects/repo-url"
 import { LinkButton } from "@/components/dashboard/shared/link-button"
 import { ResendInviteButton } from "@/app/app/resend-invite-button"
 import { StartProjectButton } from "@/app/app/start-project-button"
+import { sprintEndView } from "@/components/dashboard/shared/sprint-end-view"
 import { linkClass } from "@/components/dashboard/shared/inline-text"
 
 const { nextStep } = dashboardCopy
@@ -76,16 +77,10 @@ function view(step: NextStep, repoUrl: string | null, telegramUrl: string | null
         action: <LinkButton href={`/app/ticket?ticket=${step.code}`}>{nextStep.seeResults}</LinkButton>,
       }
     case "retro":
-      return { lines: [nextStep.sprintDone(step.sprint)], action: <LinkButton href="/app/retro">{nextStep.openRetro}</LinkButton> }
-    case "done":
-      return {
-        lines: [nextStep.allDone],
-        action: repoUrl ? (
-          <LinkButton href={repoUrl} external>
-            {nextStep.viewWork}
-          </LinkButton>
-        ) : null,
-      }
+    case "done": {
+      const { line, action } = sprintEndView(step, repoUrl)
+      return { lines: [line], action }
+    }
     case "none":
       return { lines: [], action: null }
   }

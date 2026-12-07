@@ -408,6 +408,11 @@ export const dashboardCopy = {
     emptyBefore: "No ticket yet. Start your project on ",
     emptyLink: "Home",
     emptyAfter: " to get your first one.",
+    // RL-55 (ТЗ дашборд, «Тикет», финал тикета): a Done ticket; `ticket` is its code. The sprint-end variants reuse `nextStep`.
+    finale: {
+      done: (ticket: string) => `${ticket} is done.`,
+      next: (ticket: string) => `Next ticket → ${ticket}`,
+    },
     steps: { read: "Read", branch: "Branch", push: "Push", pr: "PR", tests: "Tests", merge: "Merge" },
     branchHint: "Create the ticket branch:",
     // Hints of the current step (ТЗ дашборд, «Дополнения P6, вторая порция»). Push shows the command below the text.

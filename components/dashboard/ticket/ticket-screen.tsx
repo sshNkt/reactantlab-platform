@@ -6,6 +6,9 @@ import type { TicketItem } from "@/lib/dashboard/load-sprint"
 import { currentReport, currentStepKey, isHardBlock, stepsOf, testsStateOf, typeKeyOf, uiStatusOf } from "@/lib/dashboard/ticket-view"
 import { repoUrlFromName } from "@/lib/projects/repo-url"
 import type { ReviewScreen } from "@/lib/reviews/read"
+import { LinkButton } from "@/components/dashboard/shared/link-button"
+import { sprintEndView } from "@/components/dashboard/shared/sprint-end-view"
+import type { TicketFinale } from "@/lib/dashboard/ticket-finale"
 import { AiTip } from "./ai-tip"
 import { Commands } from "./commands"
 import { Criteria } from "./criteria"
@@ -30,10 +33,23 @@ type Props = {
   review?: ReviewScreen
   /** The time of the render, for the relative times. */
   now?: Date
+  /** RL-55: what to show under the steps of a Done ticket (`pickTicketFinale`); null/absent = nothing. */
+  finale?: TicketFinale | null
+}
+
+/** Line and button of the finale; the sprint-end variants are the same as on Home. */
+function finaleView(finale: TicketFinale, repoUrl: string | null): { line: string; action: React.ReactNode } {
+  if (finale.key === "next-ticket") {
+    return {
+      line: dashboardCopy.ticket.finale.done(finale.done),
+      action: <LinkButton href={`/app/ticket?ticket=${encodeURIComponent(finale.next)}`}>{dashboardCopy.ticket.finale.next(finale.next)}</LinkButton>,
+    }
+  }
+  return sprintEndView(finale, repoUrl)
 }
 
 /** Ticket screen: wide left column, sticky right column (AI tip when set, Commands). One column on mobile. */
-export function TicketScreen({ ticket, opensAfter, repo, ticketPrefix, chat, review, now = new Date() }: Props) {
+export function TicketScreen({ ticket, opensAfter, repo, ticketPrefix, chat, review, now = new Date(), finale = null }: Props) {
   const locked = ticket.status === "locked"
   const repoUrl = repoUrlFromName(repo)
   const report = currentReport(ticket)
@@ -61,7 +77,7 @@ export function TicketScreen({ ticket, opensAfter, repo, ticketPrefix, chat, rev
             </p>
           ) : null
         ) : (
-          <ProgressSteps steps={steps} hint={hint} />
+          <ProgressSteps steps={steps} hint={hint} finale={finale ? finaleView(finale, repoUrl) : null} />
         )}
         <Criteria
           description={ticket.description}
