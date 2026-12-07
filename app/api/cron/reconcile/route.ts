@@ -25,7 +25,7 @@ export async function POST(request: Request): Promise<Response> {
   const startedAt = Date.now()
   return handleCron(request, {
     isPaused: () => pause.isPaused(),
-    // RL-16: while paused, deletions that need no GitHub and the blanking of orphan payloads still run.
+    // RL-16: while paused, deletions that need no GitHub, the blanking of orphan payloads and of payloads past the retention term still run.
     whilePaused: async () => {
       await runDeletionSweep()
     },

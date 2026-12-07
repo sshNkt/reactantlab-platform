@@ -11,7 +11,7 @@ function setup(ids: string[], opts: { paused?: boolean; failIds?: string[]; budg
   const clock = { t: 0 }
   const deleted: string[] = []
   const sweep = sweepDeletions({
-    store: { listPending, redactOrphans },
+    store: { listPending, redactOrphans, redactExpired: vi.fn(async () => 0) },
     isPaused: async () => opts.paused ?? false,
     budgetMs: opts.budgetMs,
     now: () => clock.t,
@@ -31,7 +31,7 @@ describe("sweepDeletions", () => {
     const redactOrphans = vi.fn(async () => 2)
     const seen: string[] = []
     const counts = await sweepDeletions({
-      store: { listPending, redactOrphans },
+      store: { listPending, redactOrphans, redactExpired: vi.fn(async () => 0) },
       isPaused: async () => false,
       deleteDeps: () => {
         // the store of the user being handled: deleteAccount asks getUser(id) first, so pick by the call order
@@ -60,7 +60,7 @@ describe("sweepDeletions", () => {
       const w = fakeDeletionStore({ user: userOf({ id: "x", deletion_started_at: OLD }), runs: [] })
       return deleteDeps(w.store, fakeGithub([]).gh)
     })
-    const counts = await sweepDeletions({ store: { listPending: async () => ids, redactOrphans: async () => 0 }, isPaused: async () => false, now: () => clock.t, deleteDeps: deleteFn })
+    const counts = await sweepDeletions({ store: { listPending: async () => ids, redactOrphans: async () => 0, redactExpired: async () => 0 }, isPaused: async () => false, now: () => clock.t, deleteDeps: deleteFn })
     expect(counts.checked).toBe(1)
   })
 
@@ -68,7 +68,7 @@ describe("sweepDeletions", () => {
     const clock = { t: 0 }
     let guard: (() => boolean) | undefined
     await sweepDeletions({
-      store: { listPending: async () => ["a"], redactOrphans: async () => 0 },
+      store: { listPending: async () => ["a"], redactOrphans: async () => 0, redactExpired: async () => 0 },
       isPaused: async () => false,
       now: () => clock.t,
       budgetMs: 30_000,
@@ -86,7 +86,7 @@ describe("sweepDeletions", () => {
     const st = fakeDeletionStore({ user: userOf({ deletion_started_at: OLD }), runs: [{ repo: `${ORG}/r`, repo_id: 5, created_at: OLD }] })
     const gh = fakeGithub([repoOf("r", 6)])
     vi.spyOn(console, "warn").mockImplementation(() => undefined)
-    const counts = await sweepDeletions({ store: { listPending: async () => ["u1"], redactOrphans: async () => 0 }, isPaused: async () => false, deleteDeps: () => deleteDeps(st.store, gh.gh) })
+    const counts = await sweepDeletions({ store: { listPending: async () => ["u1"], redactOrphans: async () => 0, redactExpired: async () => 0 }, isPaused: async () => false, deleteDeps: () => deleteDeps(st.store, gh.gh) })
     expect(counts.pending).toBe(1)
     expect(st.state.user?.deletion_needs_owner_at).not.toBeNull()
   })

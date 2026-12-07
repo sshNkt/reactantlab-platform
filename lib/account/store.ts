@@ -10,6 +10,7 @@ export const CRON_MIN_AGE_MINUTES = 10
 export function createSupabaseDeletionStore(db = createAdminClient()): DeletionStore & {
   listPending(limit: number, leaseSeconds: number, opts: { onlyWithoutRepos: boolean }): Promise<string[]>
   redactOrphans(limit: number): Promise<number>
+  redactExpired(olderThanDays: number, limit: number): Promise<number>
 } {
   return {
     async getUser(userId) {
@@ -101,6 +102,11 @@ export function createSupabaseDeletionStore(db = createAdminClient()): DeletionS
     async redactOrphans(limit) {
       const { data, error } = await db.rpc("github_events_redact_orphans", { p_limit: limit })
       if (error) throw new DbError("github_events_redact_orphans", error.message, error.code)
+      return Number(data) || 0
+    },
+    async redactExpired(olderThanDays, limit) {
+      const { data, error } = await db.rpc("github_events_redact_expired", { p_older_than_days: olderThanDays, p_limit: limit })
+      if (error) throw new DbError("github_events_redact_expired", error.message, error.code)
       return Number(data) || 0
     },
   }

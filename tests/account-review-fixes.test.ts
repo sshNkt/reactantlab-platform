@@ -180,7 +180,7 @@ describe("deletion polish", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined)
     vi.spyOn(console, "info").mockImplementation(() => undefined)
     const counts = await sweepDeletions({
-      store: { listPending: async () => ["u1"], redactOrphans: async () => 0 },
+      store: { listPending: async () => ["u1"], redactOrphans: async () => 0, redactExpired: async () => 0 },
       isPaused: async () => false,
       now: () => clock.t,
       deleteDeps: (canUnarchive, hasTime) => deleteDeps(st.store, gh.gh, { canUnarchive, hasTime }),
