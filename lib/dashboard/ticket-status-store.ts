@@ -23,20 +23,37 @@ const fail = (what: string, error: { message: string; code?: string }): never =>
 }
 
 /**
+ * RL-55: the run the ticket page shows. Active (lowest sprint position without completed_at); when none is active, the last completed one
+ * (highest sprint position), as `findRun` in load-sprint.ts: the merge of the last ticket completes the sprint, and the next run
+ * appears only when the student starts it after the retro (`start_next_sprint`). Filtered by the user id, like the other reads.
+ * Select: https://supabase.com/docs/reference/javascript/select
+ */
+async function lastFinishedRunId(db: Db, userId: string): Promise<string | null> {
+  const { data, error } = await db.from("sprint_runs").select("id, sprints!inner(position)").eq("user_id", userId).not("repo_id", "is", null).not("completed_at", "is", null)
+  if (error) fail("sprint_runs select", error)
+  const runs = (data ?? []).flatMap((r) => {
+    const s = r.sprints as { position: number } | { position: number }[] | null
+    const position = Array.isArray(s) ? s[0]?.position : s?.position
+    return typeof position === "number" ? [{ id: r.id as string, position }] : []
+  })
+  return runs.sort((a, b) => b.position - a.position)[0]?.id ?? null
+}
+
+/**
  * Read-only store of the status endpoint (service role, server only, every query scoped by the verified user id).
  * Select: https://supabase.com/docs/reference/javascript/select ; filter on an embedded table: https://supabase.com/docs/reference/javascript/using-filters
  */
 export function createTicketStatusStore(db: Db = createAdminClient()): TicketStatusStore {
   return {
     async findTicketRun(userId, code) {
-      // The same "active run" as the screens use (lowest sprint position without completed_at).
-      const sprintRun = await createSupabaseTicketStore(db).findActiveSprintRunForUser(userId)
-      if (!sprintRun) return null
+      // The same sprint run as the page shows (`findRun`): the active one, else the last completed one.
+      const sprintRunId = (await createSupabaseTicketStore(db).findActiveSprintRunForUser(userId))?.id ?? (await lastFinishedRunId(db, userId))
+      if (!sprintRunId) return null
       const { data, error } = await db
         .from("ticket_runs")
         .select(RUN_COLUMNS)
         .eq("user_id", userId)
-        .eq("sprint_run_id", sprintRun.id)
+        .eq("sprint_run_id", sprintRunId)
         .eq("tickets.code", code)
         .maybeSingle()
       if (error) fail("ticket_runs select", error)

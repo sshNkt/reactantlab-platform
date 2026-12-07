@@ -30,6 +30,8 @@ export type Case = {
   writes?: string
   /** RL-51: extra positive controls / expectations on the world after the run (the rows of the acting side that must have changed, and so on); returns violations. */
   check?: (w: World, side: Side) => string[]
+  /** The canary switches the user filters off only in the queries of these tables (default: in all). */
+  canaryTables?: readonly string[]
 }
 
 const other = (side: Side): Side => (side === "a" ? "b" : "a")
@@ -39,6 +41,7 @@ export async function violations(c: Case, side: Side, canary: boolean): Promise<
   const w = buildWorld(c.world)
   c.prep?.(w)
   w.fake.canary = canary
+  w.fake.canaryTables = c.canaryTables ?? null
   env.admin = w.fake
   env.sessionUser = side === "a" ? w.A.user : w.B.user
   const user = side === "a" ? w.A.user : w.B.user

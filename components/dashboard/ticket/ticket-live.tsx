@@ -4,13 +4,15 @@ import { useRouter } from "next/navigation"
 import { useCallback, useEffect, useRef, useState, useTransition } from "react"
 import { dashboardCopy } from "@/lib/copy"
 import { reconcileTicketNow } from "@/app/app/actions"
-import { nextReconcileAnchor, POLL_INTERVAL_MS, pollDecision, reconcileDue, shouldCheckNow } from "@/lib/dashboard/poll-plan"
+import { nextReconcileAnchor, POLL_INTERVAL_MS, pollDecision, pollModeOf, reconcileDueIn, shouldCheckNow, shouldRefresh, type PollMode } from "@/lib/dashboard/poll-plan"
 import { parseTicketStatus, type TicketStatus } from "@/lib/dashboard/ticket-status"
 
 type Props = {
   code: string
   /** Computed on the server with the same functions as the endpoint: no request on load. */
   initialWaiting: boolean
+  /** RL-55: the Merge step is current (see `isAwaitingMerge`). */
+  initialAwaitingMerge: boolean
   initialFingerprint: string
 }
 
@@ -26,21 +28,22 @@ async function fetchStatus(code: string, signal?: AbortSignal): Promise<TicketSt
 }
 
 /**
- * RL-31: keeps the ticket page current. While a result is awaited it asks `/api/ticket-status` every POLL_INTERVAL_MS; when the
+ * RL-31: keeps the ticket page current. While a result is awaited (or, RL-55, a merge: polling only, no reconcile with GitHub) it asks `/api/ticket-status` every POLL_INTERVAL_MS; when the
  * fingerprint changes it calls `router.refresh()` (server components re-render, client state such as the Kai chat is kept).
  * No polling in a background tab; on return to the tab or on window focus one check runs at once. Renders only a visually hidden live region.
  * Page Visibility API: https://developer.mozilla.org/en-US/docs/Web/API/Page_Visibility_API
  * window focus event: https://developer.mozilla.org/en-US/docs/Web/API/Window/focus_event
  * router.refresh: https://nextjs.org/docs/app/api-reference/functions/use-router#routerrefresh
  */
-export function TicketLive({ code, initialWaiting, initialFingerprint }: Props) {
+export function TicketLive({ code, initialWaiting, initialAwaitingMerge, initialFingerprint }: Props) {
   const router = useRouter()
-  const [waiting, setWaiting] = useState(initialWaiting)
+  const initialMode = pollModeOf({ waiting: initialWaiting, awaitingMerge: initialAwaitingMerge })
+  const [mode, setMode] = useState<PollMode>(initialMode)
   // Changes when the page is reloaded with a new server answer (adjusting state while rendering, not in an effect).
-  const [seenInitial, setSeenInitial] = useState(initialWaiting)
-  if (seenInitial !== initialWaiting) {
-    setSeenInitial(initialWaiting)
-    setWaiting(initialWaiting)
+  const [seenInitial, setSeenInitial] = useState<PollMode>(initialMode)
+  if (seenInitial !== initialMode) {
+    setSeenInitial(initialMode)
+    setMode(initialMode)
   }
   // Restarts the loop (and its 15-minute count) after a return to the tab.
   const [epoch, setEpoch] = useState(0)
@@ -65,20 +68,20 @@ export function TicketLive({ code, initialWaiting, initialFingerprint }: Props) 
 
   const apply = useCallback(
     (status: TicketStatus) => {
-      if (status.fingerprint !== lastFingerprint.current) {
+      if (shouldRefresh(lastFingerprint.current, status.fingerprint)) {
         lastFingerprint.current = status.fingerprint
         setAnnouncePending(true)
         startRefresh(() => router.refresh())
       }
-      setWaiting(status.waiting)
+      setMode(pollModeOf(status))
     },
     [router],
   )
 
   // The polling loop: one request at a time, the next tick is scheduled only after the previous answer.
   useEffect(() => {
-    reconcileAnchor.current = nextReconcileAnchor(reconcileAnchor.current, Date.now(), waiting)
-    if (!waiting) return
+    reconcileAnchor.current = nextReconcileAnchor(reconcileAnchor.current, Date.now(), mode === "result")
+    if (mode === "none") return
     const startedAt = Date.now()
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -92,7 +95,7 @@ export function TicketLive({ code, initialWaiting, initialFingerprint }: Props) 
       if (inFlight.current) return schedule()
       inFlight.current = true
       const now = Date.now()
-      if (reconcileDue({ visible: true, waiting: true, elapsedMs: now - startedAt, sinceLastMs: now - (reconcileAnchor.current ?? now) })) {
+      if (reconcileDueIn(mode, { visible: true, elapsedMs: now - startedAt, sinceLastMs: now - (reconcileAnchor.current ?? now) })) {
         reconcileAnchor.current = now
         // Failure is not an error for the user: the status check below runs anyway.
         await reconcileTicketNow().catch(() => null)
@@ -106,7 +109,7 @@ export function TicketLive({ code, initialWaiting, initialFingerprint }: Props) 
       if (controller.signal.aborted) return
       if (status) {
         apply(status)
-        if (!status.waiting) return
+        if (pollModeOf(status) === "none") return
       }
       schedule()
     }
@@ -115,7 +118,7 @@ export function TicketLive({ code, initialWaiting, initialFingerprint }: Props) 
       controller.abort()
       clearTimeout(timer)
     }
-  }, [waiting, epoch, code, apply])
+  }, [mode, epoch, code, apply])
 
   // Back on the tab or the window got focus (the terminal is next to the browser, the tab is never hidden): one check at once, so a push
   // made while nothing was awaited is noticed; if a result is awaited, polling starts anew. focus + visibilitychange in a row make one check.
@@ -130,7 +133,7 @@ export function TicketLive({ code, initialWaiting, initialFingerprint }: Props) 
       inFlight.current = false
       if (controller.signal.aborted || !status) return
       apply(status)
-      if (status.waiting) setEpoch((n) => n + 1)
+      if (pollModeOf(status) !== "none") setEpoch((n) => n + 1)
     }
     document.addEventListener("visibilitychange", check)
     window.addEventListener("focus", check)

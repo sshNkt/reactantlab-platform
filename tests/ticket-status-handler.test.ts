@@ -79,7 +79,7 @@ describe("ticket status handler", () => {
     expect(res.status).toBe(200)
     expect(res.headers.get("cache-control")).toBe("no-store")
     const body = await res.json()
-    expect(Object.keys(body).sort()).toEqual(["fingerprint", "waiting"])
+    expect(Object.keys(body).sort()).toEqual(["awaitingMerge", "fingerprint", "waiting"])
     expect(body).toEqual(ticketStatusOf(baseRun, { kind: "pending" }))
     expect(body.waiting).toBe(true)
     expect(calls.review).toHaveBeenCalledWith("u-1", "tr-1", HEAD)
@@ -91,6 +91,18 @@ describe("ticket status handler", () => {
     expect(missing.waiting).toBe(true)
     const done = await (await handleTicketStatus(req(), setup({ run: green, review: { kind: "approved", at: "t", detail: null, note: null } }).deps)).json()
     expect(done.waiting).toBe(false)
+  })
+
+  it("green and approved, not merged: waiting false, awaitingMerge true; done: both false (also with a finished sprint, the store decides which run)", async () => {
+    const green = { ...baseRun, tests_result: { version: 1, status: "passed", error_kind: null, block_reason: null, passed: 1, total: 1, head_sha: HEAD, pr_number: 4, ticket: "SLOT-101", run: { id: 1, attempt: 1, url: null, completed_at: "t" }, criteria: [] } satisfies TestsResult }
+    const approved = { kind: "approved", at: "t", detail: null, note: null } as const
+    const open = await (await handleTicketStatus(req(), setup({ run: green, review: approved }).deps)).json()
+    expect(open).toMatchObject({ waiting: false, awaitingMerge: true })
+    const gaveUp = await (await handleTicketStatus(req(), setup({ run: green, review: { kind: "gave-up" } }).deps)).json()
+    expect(gaveUp).toMatchObject({ waiting: false, awaitingMerge: true })
+    const done = await (await handleTicketStatus(req(), setup({ run: { ...green, status: "done" }, review: approved }).deps)).json()
+    expect(done).toMatchObject({ waiting: false, awaitingMerge: false })
+    expect(done.fingerprint).not.toBe(open.fingerprint)
   })
 
   it("done ticket: waiting false, the review is read for its head", async () => {

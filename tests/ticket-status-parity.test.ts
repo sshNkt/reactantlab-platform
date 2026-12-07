@@ -53,8 +53,8 @@ const reviewRow = (over: Row = {}): Row => ({
 })
 
 /** The fingerprint the page computes (app/app/ticket/page.tsx) and the one the endpoint answers, over the same rows. */
-async function both(run: Row, reviews: Row[]) {
-  const db = stubDb({ sprint_runs: [sprintRun], ticket_runs: [run], reviews })
+async function both(run: Row, reviews: Row[], sprintRuns: Row[] = [sprintRun]) {
+  const db = stubDb({ sprint_runs: sprintRuns, ticket_runs: [run], reviews })
   const [tr] = await createSupabaseTicketStore(db).listTicketRuns("sr1")
   const ticket = { ...tr, tests_result: asTestsResult(tr.tests_result) } as TicketItem
   const review = ticket.status !== "locked" && ticket.pr_number !== null ? await loadReviewScreen(createSupabaseReviewStore(db), USER, ticket) : undefined
@@ -64,23 +64,39 @@ async function both(run: Row, reviews: Row[]) {
 }
 
 const green = testsResult()
-const cases: Array<[string, Row, Row[], boolean]> = [
-  ["no PR", runRow({ pr_number: null, head_sha: null }), [], false],
-  ["PR, not run yet", runRow(), [], true],
-  ["report of an older commit", runRow({ tests_result: testsResult({ head_sha: "ef".repeat(20) }) }), [], true],
-  ["red report", runRow({ tests_result: testsResult({ status: "failed" }) }), [reviewRow({ status: "done", verdict: "changes_requested", block_reason: "tests_failed" })], false],
-  ["green, review pending", runRow({ tests_result: green }), [reviewRow()], true],
-  ["green, no review row yet", runRow({ tests_result: green }), [], true],
-  ["green, review approved", runRow({ tests_result: green, status: "in_review" }), [reviewRow({ status: "done", ai_outcome: "ok", comment: "c", github_review_id: 9 })], false],
-  ["done", runRow({ tests_result: green, status: "done" }), [reviewRow({ status: "done", ai_outcome: "stub" })], false],
-  ["locked", runRow({ status: "locked", pr_number: null, head_sha: null }), [], false],
+const cases: Array<[string, Row, Row[], boolean, boolean]> = [
+  ["no PR", runRow({ pr_number: null, head_sha: null }), [], false, false],
+  ["PR, not run yet", runRow(), [], true, false],
+  ["report of an older commit", runRow({ tests_result: testsResult({ head_sha: "ef".repeat(20) }) }), [], true, false],
+  ["red report", runRow({ tests_result: testsResult({ status: "failed" }) }), [reviewRow({ status: "done", verdict: "changes_requested", block_reason: "tests_failed" })], false, false],
+  ["green, review pending", runRow({ tests_result: green }), [reviewRow()], true, true],
+  ["green, no review row yet", runRow({ tests_result: green }), [], true, true],
+  ["green, review approved", runRow({ tests_result: green, status: "in_review" }), [reviewRow({ status: "done", ai_outcome: "ok", comment: "c", github_review_id: 9 })], false, true],
+  ["done", runRow({ tests_result: green, status: "done" }), [reviewRow({ status: "done", ai_outcome: "stub" })], false, false],
+  ["locked", runRow({ status: "locked", pr_number: null, head_sha: null }), [], false, false],
 ]
 
 describe("page and status endpoint agree on the same rows", () => {
-  it.each(cases)("%s", async (_name, run, reviews, waiting) => {
+  it.each(cases)("%s", async (_name, run, reviews, waiting, awaitingMerge) => {
     const { page, endpoint, status } = await both(run, reviews)
     expect(status).toBe(200)
     expect(endpoint).toEqual(page)
     expect(page.waiting).toBe(waiting)
+    expect(page.awaitingMerge).toBe(awaitingMerge)
+  })
+
+  it("finished sprint (merge of the last ticket completed it, no active run): the endpoint finds the ticket in the last completed run, as the page", async () => {
+    const finishedRun: Row = { ...sprintRun, completed_at: "2027-01-13T10:00:00Z" }
+    const older: Row = { ...sprintRun, id: "sr0", completed_at: "2027-01-01T10:00:00Z", sprints: { position: 0, projects: { ticket_prefix: "SLOT" } } }
+    const { page, endpoint, status } = await both(runRow({ tests_result: green, status: "done" }), [reviewRow({ status: "done", ai_outcome: "stub" })], [older, finishedRun])
+    expect(status).toBe(200)
+    expect(endpoint).toEqual(page)
+    expect(page.awaitingMerge).toBe(false)
+  })
+
+  it("no run at all: 404", async () => {
+    const db = stubDb({ sprint_runs: [], ticket_runs: [], reviews: [] })
+    const res = await handleTicketStatus(new Request("https://x.test/api/ticket-status?ticket=SLOT-101"), { getUserId: async () => USER, store: createTicketStatusStore(db) })
+    expect(res.status).toBe(404)
   })
 })

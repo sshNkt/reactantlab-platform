@@ -34,16 +34,17 @@ export default async function TicketPage({ searchParams }: Props) {
   const chat = chatEnabled() && ticket.status !== "locked" ? await loadChat(session.userId, ticket.id) : undefined
   const review = ticket.status !== "locked" && ticket.pr_number !== null ? await loadReview(session.userId, ticket) : undefined
   // RL-31: the same functions as the status endpoint, so the client starts without a request. Locked and done tickets are not followed.
+  // RL-55: the client polls while a result is awaited (with reconcile) or while the PR can be merged (polling only, until the ticket is done).
   const status = ticketStatusOf(ticket, review?.state ?? { kind: "none" }, review?.recorded ?? true)
   const followed = ticket.status !== "locked" && ticket.status !== "done"
   // Known gap, accepted (RL-31 review): if `loadReview` fails the page counts the review as "none, recorded", while the endpoint may see
   // "pending", so polling may not start (under-polling) until the next load or tab return. It never loops: the client compares polls only with polls.
   return (
     <>
-      {/* Invariant: `key` is the ticket run id. `TicketLive` keeps its state (last fingerprint, waiting, in-flight check) per ticket, so
+      {/* Invariant: `key` is the ticket run id. `TicketLive` keeps its state (last fingerprint, mode, in-flight check) per ticket, so
           moving between tickets (`/app/ticket?ticket=...`) must remount it; without the key the old ticket's state would carry over
           (a false refresh and "Results updated", or the new ticket not polled). */}
-      {followed ? <TicketLive key={ticket.id} code={ticket.code} initialWaiting={status.waiting} initialFingerprint={status.fingerprint} /> : null}
+      {followed ? <TicketLive key={ticket.id} code={ticket.code} initialWaiting={status.waiting} initialAwaitingMerge={status.awaitingMerge} initialFingerprint={status.fingerprint} /> : null}
       <TicketScreen ticket={ticket} opensAfter={opensAfter} repo={view.run.repo} ticketPrefix={view.run.ticket_prefix} chat={chat} review={review} now={new Date()} />
     </>
   )
