@@ -92,17 +92,18 @@ describe("login notice", () => {
 describe("syncProfile and the deletion mark", () => {
   it("sign-in again never touches the mark; a deleted user gets a new row with the default access", async () => {
     const update = vi.fn(() => ({ eq: async () => ({ error: null }) }))
-    const upsert = vi.fn(async () => ({ error: null }))
+    const rpc = vi.fn(async () => ({ data: { created: true, access_status: "waiting" }, error: null }))
     let existing: { id: string } | null = { id: "u1" }
-    const db = { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: existing, error: null }) }) }), update, upsert }) } as unknown as SupabaseClient
+    const db = { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: existing, error: null }) }) }), update }), rpc } as unknown as SupabaseClient
     const profile = { id: "u1", github_id: 42, github_login: "octo", email: null, avatar_url: null }
     await syncProfile(db, profile)
     const changes = (update.mock.calls[0] as unknown as [Record<string, unknown>])[0]
     expect(Object.keys(changes)).not.toContain("deletion_started_at")
     existing = null
     await syncProfile(db, { ...profile, id: "u2" })
-    const row = (upsert.mock.calls[0] as unknown as [Record<string, unknown>])[0]
-    expect(row).not.toHaveProperty("access_status")
-    expect(row).not.toHaveProperty("deletion_started_at")
+    // The new row comes from the capture function: the app sends no access_status and no deletion mark.
+    const [name, args] = rpc.mock.calls[0] as unknown as [string, Record<string, unknown>]
+    expect(name).toBe("beta_claim_signup")
+    expect(Object.keys(args).sort()).toEqual(["p_avatar_url", "p_email", "p_github_id", "p_id", "p_login"])
   })
 })
