@@ -159,6 +159,8 @@ export class FakeSupabase {
   readonly tables: Tables
   readonly journal: JournalEntry[] = []
   canary = false
+  /** When set, the canary switches the user filters off only in queries of these tables (RL-55: one filter of a multi-query read). */
+  canaryTables: readonly string[] | null = null
   private seq = 0
   constructor(tables: Tables, private readonly rpcs: Record<string, RpcHandler> = {}) {
     this.tables = tables
@@ -323,7 +325,7 @@ class Query implements PromiseLike<Result> {
     const inner = embeds.filter((e) => e.inner).map((e) => e.name)
     return rows.filter((row) =>
       this.filters.every((f) => {
-        if (this.fake.canary && f.userFilter) return true
+        if (this.fake.canary && f.userFilter && (this.fake.canaryTables === null || this.fake.canaryTables.includes(this.table))) return true
         const dot = f.col.indexOf(".")
         // A filter on an embed that is not `!inner` does not drop the parent (PostgREST): it only empties the embed.
         if (dot > 0 && !inner.includes(f.col.slice(0, dot))) return true

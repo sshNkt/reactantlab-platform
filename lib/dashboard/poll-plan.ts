@@ -49,3 +49,25 @@ export function nextReconcileAnchor(anchor: number | null, now: number, waiting:
   if (!waiting) return null
   return anchor ?? now
 }
+
+/**
+ * RL-55: what the page waits for. result = the grade or Ana's review (polling plus the reconcile with GitHub); merge = a green, reviewed
+ * (or not) PR that the student can merge (polling only: a lost webhook is healed by the cron, GitHub API calls must not grow);
+ * none = nothing. A result wins over a merge.
+ */
+export type PollMode = "result" | "merge" | "none"
+
+export function pollModeOf(input: { waiting: boolean; awaitingMerge: boolean }): PollMode {
+  if (input.waiting) return "result"
+  return input.awaitingMerge ? "merge" : "none"
+}
+
+/** Reconcile with GitHub only in the "result" mode; the other conditions are those of `reconcileDue`. */
+export function reconcileDueIn(mode: PollMode, input: { visible: boolean; elapsedMs: number; sinceLastMs: number }): boolean {
+  return reconcileDue({ ...input, waiting: mode === "result" })
+}
+
+/** The page is refreshed when the fingerprint of an answer differs from the last one seen. */
+export function shouldRefresh(lastFingerprint: string, fingerprint: string): boolean {
+  return lastFingerprint !== fingerprint
+}

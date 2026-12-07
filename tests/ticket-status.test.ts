@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
-import { fingerprintOf, isWaiting, parseTicketStatus, ticketStatusOf, type TicketStatusRun } from "@/lib/dashboard/ticket-status"
-import { CHECK_DEBOUNCE_MS, POLL_INTERVAL_MS, POLL_MAX_MS, pollDecision, shouldCheckNow } from "@/lib/dashboard/poll-plan"
+import { fingerprintOf, isAwaitingMerge, isWaiting, parseTicketStatus, ticketStatusOf, type TicketStatusRun } from "@/lib/dashboard/ticket-status"
+import { CHECK_DEBOUNCE_MS, POLL_INTERVAL_MS, POLL_MAX_MS, pollDecision, pollModeOf, reconcileDueIn, shouldCheckNow, shouldRefresh } from "@/lib/dashboard/poll-plan"
 import type { ReviewCardState } from "@/lib/reviews/screen"
 import type { TestsResult } from "@/lib/tickets/types"
 
@@ -87,6 +87,62 @@ describe("isWaiting", () => {
   })
 })
 
+describe("isAwaitingMerge (RL-55)", () => {
+  const green = () => run({ tests_result: report() })
+  it("green report on the head, approved or not reviewed or gave up: awaiting the merge", () => {
+    expect(isAwaitingMerge(green())).toBe(true)
+    expect(isWaiting(green(), { kind: "approved", at: "t", detail: null, note: null })).toBe(false)
+  })
+  it("done and locked: not awaiting", () => {
+    expect(isAwaitingMerge(run({ status: "done", tests_result: report() }))).toBe(false)
+    expect(isAwaitingMerge(run({ status: "locked", pr_number: null, head_sha: null }))).toBe(false)
+  })
+  it("no PR, no report, a report of an older commit, red or blocked report: not awaiting", () => {
+    expect(isAwaitingMerge(run({ pr_number: null, head_sha: null, tests_result: report() }))).toBe(false)
+    expect(isAwaitingMerge(run())).toBe(false)
+    expect(isAwaitingMerge(run({ tests_result: report({ head_sha: OLD }) }))).toBe(false)
+    expect(isAwaitingMerge(run({ tests_result: report({ status: "failed" }) }))).toBe(false)
+    expect(isAwaitingMerge(run({ tests_result: report({ block_reason: "tests_or_ci_modified" }) }))).toBe(false)
+  })
+  it("merged without passing tests (PR unlinked) or this very head already merged but not done: not awaiting", () => {
+    expect(isAwaitingMerge(run({ pr_number: null, head_sha: null, merged_head_sha: OLD, merged_pr_number: 5 }))).toBe(false)
+    expect(isAwaitingMerge(run({ tests_result: report(), merged_head_sha: NEW, merged_pr_number: 7 }))).toBe(false)
+  })
+  it("the status carries the flag, and the fingerprint changes when the ticket becomes done", () => {
+    const open = ticketStatusOf(green(), none)
+    const done = ticketStatusOf(run({ status: "done", tests_result: report() }), none)
+    expect(open.awaitingMerge).toBe(true)
+    expect(done.awaitingMerge).toBe(false)
+    expect(done.fingerprint).not.toBe(open.fingerprint)
+    expect(shouldRefresh(open.fingerprint, done.fingerprint)).toBe(true)
+    expect(shouldRefresh(open.fingerprint, open.fingerprint)).toBe(false)
+  })
+  it("parseTicketStatus requires the flag", () => {
+    expect(parseTicketStatus({ waiting: false, awaitingMerge: true, fingerprint: "x" })).toEqual({ waiting: false, awaitingMerge: true, fingerprint: "x" })
+    expect(parseTicketStatus({ waiting: false, fingerprint: "x" })).toBeNull()
+    expect(parseTicketStatus({ waiting: false, awaitingMerge: "yes", fingerprint: "x" })).toBeNull()
+  })
+})
+
+describe("poll mode (RL-55)", () => {
+  it("a result wins over a merge; merge; none", () => {
+    expect(pollModeOf({ waiting: true, awaitingMerge: true })).toBe("result")
+    expect(pollModeOf({ waiting: false, awaitingMerge: true })).toBe("merge")
+    expect(pollModeOf({ waiting: false, awaitingMerge: false })).toBe("none")
+  })
+  it("merge mode never reconciles with GitHub, result mode does", () => {
+    const due = { visible: true, elapsedMs: 200_000, sinceLastMs: 200_000 }
+    expect(reconcileDueIn("merge", due)).toBe(false)
+    expect(reconcileDueIn("none", due)).toBe(false)
+    expect(reconcileDueIn("result", due)).toBe(true)
+  })
+  it("merge mode stops at POLL_MAX_MS and pauses on a hidden tab", () => {
+    expect(pollDecision({ visible: true, waiting: true, elapsedMs: POLL_MAX_MS - 1 })).toBe("poll")
+    expect(pollDecision({ visible: true, waiting: true, elapsedMs: POLL_MAX_MS })).toBe("stop")
+    expect(pollDecision({ visible: false, waiting: true, elapsedMs: 1000 })).toBe("pause")
+  })
+})
+
 describe("fingerprint", () => {
   const base = run({ tests_result: report() })
   const fp = (r: TicketStatusRun, review: ReviewCardState = none) => fingerprintOf(r, review)
@@ -124,14 +180,14 @@ describe("fingerprint", () => {
     expect(fp(base).length).toBeLessThan(200)
   })
   it("ticketStatusOf combines both", () => {
-    expect(ticketStatusOf(run(), none)).toEqual({ waiting: true, fingerprint: fp(run()) })
+    expect(ticketStatusOf(run(), none)).toEqual({ waiting: true, awaitingMerge: false, fingerprint: fp(run()) })
   })
 })
 
 describe("parseTicketStatus", () => {
   it("accepts the documented shape only", () => {
-    expect(parseTicketStatus({ waiting: true, fingerprint: "x" })).toEqual({ waiting: true, fingerprint: "x" })
-    for (const bad of [null, "x", {}, { waiting: "yes", fingerprint: "x" }, { waiting: true }, { waiting: true, fingerprint: "" }, { waiting: true, fingerprint: "x".repeat(400) }]) {
+    expect(parseTicketStatus({ waiting: true, awaitingMerge: false, fingerprint: "x" })).toEqual({ waiting: true, awaitingMerge: false, fingerprint: "x" })
+    for (const bad of [null, "x", {}, { waiting: "yes", awaitingMerge: false, fingerprint: "x" }, { waiting: true, awaitingMerge: false }, { waiting: true, awaitingMerge: false, fingerprint: "" }, { waiting: true, awaitingMerge: false, fingerprint: "x".repeat(400) }]) {
       expect(parseTicketStatus(bad)).toBeNull()
     }
   })

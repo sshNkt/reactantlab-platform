@@ -10,7 +10,7 @@ export const TICKET_CODE = /^[A-Z]{2,10}-\d{1,4}$/
 
 /** Read-only by construction: no method writes, and none starts a reconcile. */
 export interface TicketStatusStore {
-  /** The ticket run with this code in the user's active sprint run, or null (not theirs, unknown, no active run). */
+  /** The ticket run with this code in the sprint run the page shows (active, else the last completed one), or null (not theirs, unknown, no run). */
   findTicketRun(userId: string, code: string): Promise<{ id: string; run: TicketStatusRun } | null>
   /** The card state of Ana's review of this head commit (narrow columns, never the text); null = no review row for this head yet. */
   reviewStateForHead(userId: string, ticketRunId: string, headSha: string): Promise<ReviewCardState | null>

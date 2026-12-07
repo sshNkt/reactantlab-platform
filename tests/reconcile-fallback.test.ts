@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { POLL_INTERVAL_MS, POLL_MAX_MS, RECONCILE_EVERY_MS, nextReconcileAnchor, reconcileDue } from "@/lib/dashboard/poll-plan"
+import { POLL_INTERVAL_MS, POLL_MAX_MS, RECONCILE_EVERY_MS, nextReconcileAnchor, pollDecision, reconcileDue, reconcileDueIn } from "@/lib/dashboard/poll-plan"
 
 const getUser = vi.hoisted(() => vi.fn())
 const reconcileForScreen = vi.hoisted(() => vi.fn())
@@ -49,6 +49,24 @@ describe("reconcileDue", () => {
   it("does not fire in a background tab", () => {
     expect(reconcileDue({ visible: false, waiting: true, elapsedMs: 200_000, sinceLastMs: 200_000 })).toBe(false)
     expect(simulate({ totalMs: 400_000, visible: false })).toEqual([])
+  })
+})
+
+describe("RL-55: waiting for the merge never plans a reconcile", () => {
+  it("no call to GitHub in 15 minutes of the merge mode, while the polling itself keeps going until the limit", () => {
+    let calls = 0
+    let polls = 0
+    for (let t = POLL_INTERVAL_MS; t <= POLL_MAX_MS + 60_000; t += POLL_INTERVAL_MS) {
+      if (pollDecision({ visible: true, waiting: true, elapsedMs: t }) === "poll") polls++
+      if (reconcileDueIn("merge", { visible: true, elapsedMs: t, sinceLastMs: t })) calls++
+    }
+    expect(calls).toBe(0)
+    expect(polls).toBeGreaterThan(100)
+  })
+  it("the result mode keeps its reconcile: the same as before", () => {
+    expect(reconcileDueIn("result", { visible: true, elapsedMs: RECONCILE_EVERY_MS, sinceLastMs: RECONCILE_EVERY_MS })).toBe(true)
+    expect(reconcileDueIn("result", { visible: false, elapsedMs: RECONCILE_EVERY_MS, sinceLastMs: RECONCILE_EVERY_MS })).toBe(false)
+    expect(reconcileDueIn("result", { visible: true, elapsedMs: POLL_MAX_MS, sinceLastMs: 500_000 })).toBe(false)
   })
 })
 

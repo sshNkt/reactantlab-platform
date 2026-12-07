@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { env, violations, type Case } from "./stubs/isolation-harness"
+import { env, leaks, violations, type Case } from "./stubs/isolation-harness"
 import { C } from "./stubs/two-users-world"
 
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => env.admin?.client }))
@@ -75,6 +75,7 @@ export const READ_CASES: Case[] = [
   { name: "start store: touchInviteChecked (repo id of the other user)", refuses: true, run: (db, u, _w, side) => createSupabaseStartStore(db as never).touchInviteChecked(u, side === "b" ? 101 : 102, "2027-02-01T00:00:00Z") },
   { name: "recordRead (code that both users have)", writes: "ticket_runs", prep: (w) => w.fake.tables.ticket_runs.forEach((r) => (r.read_at = null)), run: (_db, u) => recordRead(u, "SLOT-102", new Date("2027-01-13T00:00:00Z")) },
   { name: "status endpoint store: findTicketRun", run: (db, u) => createTicketStatusStore(db as never).findTicketRun(u, "SLOT-102") },
+  { name: "status endpoint store: findTicketRun (finished sprint: last completed run)", world: { a: "finished", b: "finished" }, run: (db, u) => createTicketStatusStore(db as never).findTicketRun(u, "SLOT-102") },
   { name: "chat store: getTicket (ticket run id of the other user as hostile input)", refuses: true, run: async (db, u, w, side) => (await createSupabaseChatStore(db as never).getTicket(u, (side === "b" ? w.A : w.B).tr[1])) ?? "none", scalar: { a: "none", b: "none" } },
   { name: "chat store: getTicket (own run)", noCanary: "the id of the own run alone decides", run: (db, u, w, side) => createSupabaseChatStore(db as never).getTicket(u, (side === "b" ? w.B : w.A).tr[1]) },
   { name: "account store: getUser", run: (db, u) => createSupabaseDeletionStore(db as never).getUser(u) },
@@ -113,6 +114,16 @@ describe("isolation of the reads and writes filtered by user", () => {
     logged.mockRestore()
     expect(out).toBe("failed")
     expect(w.fake.snapshot()).toEqual(before)
+  })
+
+  // RL-55: the finished-sprint case above is protected twice (the user filter of the sprint choice AND of ticket_runs), so its canary, which
+  // switches off all filters, would stay red even if the filter in lastFinishedRunId were lost. This case switches the filter off ONLY in
+  // the sprint_runs query: a leak then shows as a read of the other student's sprint_runs row in the journal.
+  it("findTicketRun (finished sprint): CANARY on the sprint_runs filter alone shows a real leak of the other student's run", async () => {
+    const c: Case = { name: "sprint choice", world: { a: "finished", b: "finished" }, canaryTables: ["sprint_runs"], run: (db, u) => createTicketStatusStore(db as never).findTicketRun(u, "SLOT-102") }
+    expect(await violations(c, "b", false)).toEqual([])
+    const found = await leaks(c, "b", true)
+    expect(found.some((v) => v.startsWith("journal: select sprint_runs matched a row of the other user"))).toBe(true)
   })
 
   it("the cases without a canary are few, each with a reason", () => {
