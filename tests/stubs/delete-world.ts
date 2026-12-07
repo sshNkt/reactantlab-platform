@@ -14,7 +14,7 @@ import { createSupabaseDeletionStore } from "@/lib/account/store"
  * MODELS, NOT PROOFS: `auth.admin.deleteUser` is the cascade `on delete cascade` of `public.users` (every row whose owner column is the user goes);
  * the rpc `users_claim_deletion` / `users_release_deletion` are the answers of tests/stubs/two-users-world.ts; `github_events_redact_orphans` blanks
  * the events of repository ids without a run. That the cascade really reaches every table, and what the SQL function blanks, is proved by the SQL
- * smoke tests and RL-52, not here. What is proved here: which user id and which repository ids, logins and invitation ids the application code
+ * smoke tests and RL-52, not here (the cascade of `beta_access.used_by`, `on delete cascade`, RL-18, is proved on the SQL side too). What is proved here: which user id and which repository ids, logins and invitation ids the application code
  * hands to the database and to GitHub.
  */
 export const ORG = "org"
@@ -67,6 +67,8 @@ export function prepareDeleteWorld(w: World, over: { marked?: Side[] } = {}): vo
     for (const e of orphans) Object.assign(e, { payload: {}, repo: null })
     return orphans.length
   })
+  // The sweep step that empties old payloads (RL-41): nothing to blank in this world.
+  w.fake.onRpc("github_events_redact_expired", () => 0)
 }
 
 /** The admin client with the model of `auth.admin.deleteUser` (the cascade): everything owned by the user goes; an unknown user is a 404. */

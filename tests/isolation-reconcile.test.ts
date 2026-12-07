@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { env, violations, type Case } from "./stubs/isolation-harness"
+import { env, leaks, violations, type Case } from "./stubs/isolation-harness"
 import { registerTicketRpcs } from "./stubs/ticket-rpc-models"
 import { buildWorld, type Side, type World } from "./stubs/two-users-world"
 import { githubOf, idsOf, makeHub, misrouted, NO_PR, NOW, patchBoth, pullOf, quiet, SHA_NEW, swapOf, ticketDeps, ticketRow } from "./stubs/webhook-world"
@@ -13,7 +13,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => env.admin?.cli
  * RL-51, scenario 1 (the reconcile): `reconcile(deps, userId)` and the sweep `reconcileAll` on the REAL ticket store over the fake database
  * with two students who have the same codes, PR numbers and states and different repositories. The run of the user is found by the USER
  * filter (findActiveSprintRunForUser), so these cases HAVE a canary: with the filter off, B's reconcile is handed A's run (the first one in the
- * table), and the case is red (the code has a second guard, `run.user_id !== userId`, so the red is the missing positive control, not a leak).
+ * table), and the case is red (the code has a second guard, `run.user_id !== userId`; the case is red only by a leak in the journal or in the rows, a thrown error or a missing positive control is not counted).
  * The sweep takes runs by repository and goes through the same function; there each student's rows are changed from that student's repository only.
  * THE SQL SIDE IS NOT PROVED HERE (minimal rpc models, tests/stubs/ticket-rpc-models.ts): see RL-52 and the SQL smoke tests.
  *
@@ -85,15 +85,15 @@ describe("reconcile on the real store, two students (RL-51)", () => {
     }
   })
 
-  // CANARY: the user filter of findActiveSprintRunForUser is off, B is handed A's run; the case must be red (a leak, or the missing positive control).
+  // CANARY: the user filter of findActiveSprintRunForUser is off, B is handed A's run; the case must be red by a leak (`leaks`: journal, result, rows, rpc ids), not by a thrown error or a failed check.
   it.each(RECONCILE_CASES.map((c) => [c.name, c] as const))("%s: CANARY - with the user filters off the case is red", async (_name, c) => {
-    expect((await violations(c, "b", true)).length).toBeGreaterThan(0)
+    expect((await leaks(c, "b", true)).length).toBeGreaterThan(0)
   })
 
   it.each(RECONCILE_CASES.map((c) => [c.name, c] as const))("%s: MIS-WIRED STORE (the other user's row ids) is caught", async (_name, c) => {
     const spec = RECONCILE_SPECS.find((x) => x.name === c.name) as Spec
     const bad = reconcileCase(spec, (w, side) => (real) => misrouted(real, swapOf(w, side)))
-    const found = (await violations(bad, "b", false)).filter((v) => !v.startsWith("positive control") && !v.startsWith("threw:"))
+    const found = await leaks(bad, "b", false)
     expect(found.length).toBeGreaterThan(0)
   })
 

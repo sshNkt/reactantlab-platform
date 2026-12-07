@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { env, violations, type Case } from "./stubs/isolation-harness"
+import { env, leaks, violations, type Case } from "./stubs/isolation-harness"
 import { buildWorld, type Side } from "./stubs/two-users-world"
 import { ctxOf, deletedViolations, deleteCase, deleteDeps, githubCalls, githubViolations, loginOf, prepareDeleteWorld, REPO_ID, unchanged } from "./stubs/delete-world"
 import { deleteAccount } from "@/lib/account/delete-account"
@@ -105,9 +105,9 @@ describe("deleteAccount and the deletion sweep on the real store, two students (
     expect(await violations(c, "a", false)).toEqual([])
   })
 
-  // CANARY: with the user filters off the first read (getUser) matches both students and the call breaks, or the reads reach the other student: the case is red.
+  // CANARY: with the user filters off the first read (getUser) matches both students; the case is red only by a leak (`leaks`: the reads or writes reach the other student); a thrown error or a failed check is not counted.
   it.each(DELETE_CASES.filter((c) => c.noCanary === undefined).map((c) => [c.name, c] as const))("%s: CANARY - with the user filters off the case is red", async (_name, c) => {
-    expect((await violations(c, "b", true)).length).toBeGreaterThan(0)
+    expect((await leaks(c, "b", true)).length).toBeGreaterThan(0)
   })
 
   it("the cron deletes two students in one pass, each from its own repository", async () => {

@@ -75,3 +75,11 @@ export async function violations(c: Case, side: Side, canary: boolean): Promise<
   out.push(...(c.check?.(w, side) ?? []))
   return out
 }
+
+/** The kinds of violation that prove a leak (the texts `violations` writes above); `check()` lines, thrown errors and positive controls are not among them. */
+const LEAK_KINDS = [/^journal: .* matched a row of the other user/, /^result contains "/, /^rows of the other user changed$/, /^rpc \S+ for another user$/, /^rpc \S+ got an id of the other user in /]
+
+/** The violations that prove a leak (a white list): a thrown error, a missing positive control and a failed `check()` prove nothing (RL-39 audit, condition B1). */
+export async function leaks(c: Case, side: Side, canary: boolean): Promise<string[]> {
+  return (await violations(c, side, canary)).filter((v) => LEAK_KINDS.some((k) => k.test(v)))
+}

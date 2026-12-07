@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { env, violations, type Case } from "./stubs/isolation-harness"
+import { env, leaks, violations, type Case } from "./stubs/isolation-harness"
 import { C, type Side, type World } from "./stubs/two-users-world"
 import { feed, HEAD, idsOf, misrouted, NO_PR, passedResult, patchBoth, pullEvent, pullOf, pushEvent, quiet, SHA_NEW, swapOf, ticketRow, webhookCase, type WebhookSpec } from "./stubs/webhook-world"
 
@@ -229,7 +229,7 @@ describe("webhook push and pull_request events on the real store, two students (
   // The cases can fail: the same case with a store that hands the id of the OTHER user's row to the database (the mistake of a refactoring) is red.
   it.each(WEBHOOK_SPECS.filter((s) => s.writes !== undefined).map((s) => [s.name, s] as const))("%s: MIS-WIRED STORE (the other user's row ids) is caught", async (_name, s) => {
     const bad = webhookCase(s, (w, side) => (real) => misrouted(real, swapOf(w, side)))
-    const found = (await violations(bad, "b", false)).filter((v) => !v.startsWith("positive control") && !v.startsWith("threw:"))
+    const found = await leaks(bad, "b", false)
     expect(found.length).toBeGreaterThan(0)
   })
 })

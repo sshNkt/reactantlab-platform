@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { env, violations, type Case } from "./stubs/isolation-harness"
+import { env, leaks, violations, type Case } from "./stubs/isolation-harness"
 import type { Side, World } from "./stubs/two-users-world"
 import { feed, HEAD, idsOf, misrouted, NO_PR, pullOf, quiet, reportOf, repoOf, swapOf, ticketRow, webhookCase, workflowEvent, patchBoth, type WebhookSpec } from "./stubs/webhook-world"
 
@@ -123,7 +123,7 @@ describe("webhook workflow_run (grade) on the real store, two students (RL-51)",
 
   it.each(GRADE_SPECS.filter((s) => s.writes !== undefined).map((s) => [s.name, s] as const))("%s: MIS-WIRED STORE (the other user's row ids) is caught", async (_name, s) => {
     const bad = webhookCase(s, (w, side) => (real) => misrouted(real, swapOf(w, side)))
-    const found = (await violations(bad, "b", false)).filter((v) => !v.startsWith("positive control") && !v.startsWith("threw:"))
+    const found = await leaks(bad, "b", false)
     expect(found.length).toBeGreaterThan(0)
   })
 
