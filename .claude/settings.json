@@ -1,16 +1,16 @@
 {
   "permissions": {
     "additionalDirectories": [
-      "/Users/admin/Documents/Obsidian_Work/Проекты/ReactantLab"
+      "~/Documents/Obsidian_Work/Проекты/ReactantLab"
     ],
     "deny": [
        "Bash(*.secrets*)",
       "Edit(/.git/config)",
-      "Read(//Users/admin/.secrets/**)",
+      "Read(~/.secrets/**)",
       "Read(//**/*.pem)",
       "Edit(/.githooks/**)",
       "Edit(/.gitleaks.toml)",
-      "Read(//Users/admin/Documents/Obsidian_Work/Проекты/ReactantLab/Доступы.md)",
+      "Read(~/Documents/Obsidian_Work/Проекты/ReactantLab/Доступы.md)",
       "Read(**/Доступы.md)",
       "Read(./.env*)",
       "Read(**/.env*)",
