@@ -25,7 +25,7 @@ The answer is immediate because pg_net cuts a request after `timeout_millisecond
 
 ## 1. Secret
 
-Generate a long random value (for example `openssl rand -base64 32`) and set it as `CRON_SECRET` in the Vercel project
+Generate a long random value (for example `openssl rand -hex 32`) and set it as `CRON_SECRET` in the Vercel project
 environment variables (Production). Redeploy so the route sees it. Do not paste the value into chats, tickets or this file.
 The route compares the secret after `.trim()`, so put it into Vault without a trailing newline or spaces (or the header will not match what Vercel holds).
 
