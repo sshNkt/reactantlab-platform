@@ -2,6 +2,7 @@ import { getDashboardSession } from "@/lib/dashboard/session"
 import { currentTicket, loadSprintView, reconcileForScreen, type TicketItem } from "@/lib/dashboard/load-sprint"
 import { TicketScreen } from "@/components/dashboard/ticket/ticket-screen"
 import { TicketLive } from "@/components/dashboard/ticket/ticket-live"
+import { pickTicketFinale } from "@/lib/dashboard/ticket-finale"
 import { ticketStatusOf } from "@/lib/dashboard/ticket-status"
 import { TicketEmpty } from "@/components/dashboard/ticket/ticket-empty"
 import { errorLine } from "@/lib/tickets/errors"
@@ -39,13 +40,20 @@ export default async function TicketPage({ searchParams }: Props) {
   const followed = ticket.status !== "locked" && ticket.status !== "done"
   // Known gap, accepted (RL-31 review): if `loadReview` fails the page counts the review as "none, recorded", while the endpoint may see
   // "pending", so polling may not start (under-polling) until the next load or tab return. It never loops: the client compares polls only with polls.
+  // RL-55: no new reads; the same sprint view as above. Not for a ticket merged without passing tests (it is not Done).
+  const finale = pickTicketFinale({
+    ticket,
+    current: currentTicket(view.tickets),
+    sprintPosition: view.run.sprint_position,
+    sprintDone: view.run.completed_at !== null,
+  })
   return (
     <>
       {/* Invariant: `key` is the ticket run id. `TicketLive` keeps its state (last fingerprint, mode, in-flight check) per ticket, so
           moving between tickets (`/app/ticket?ticket=...`) must remount it; without the key the old ticket's state would carry over
           (a false refresh and "Results updated", or the new ticket not polled). */}
       {followed ? <TicketLive key={ticket.id} code={ticket.code} initialWaiting={status.waiting} initialAwaitingMerge={status.awaitingMerge} initialFingerprint={status.fingerprint} /> : null}
-      <TicketScreen ticket={ticket} opensAfter={opensAfter} repo={view.run.repo} ticketPrefix={view.run.ticket_prefix} chat={chat} review={review} now={new Date()} />
+      <TicketScreen ticket={ticket} opensAfter={opensAfter} repo={view.run.repo} ticketPrefix={view.run.ticket_prefix} chat={chat} review={review} now={new Date()} finale={finale} />
     </>
   )
 }
