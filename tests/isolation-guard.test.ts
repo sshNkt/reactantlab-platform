@@ -25,6 +25,7 @@ const INVENTORY: Record<string, Klass> = {
   "lib/account/store.ts|from:sprint_runs": "user",
   "lib/account/store.ts|from:projects": "content",
   "lib/account/store.ts|from:github_events": "system",
+  "lib/account/store.ts|rpc:github_events_redact_expired": "system",
   "lib/account/store.ts|rpc:github_events_redact_orphans": "system",
   "lib/account/user-gone-server.ts|from:sprint_runs": "id-only",
   "lib/account/user-gone.ts|from:users": "user",
@@ -32,6 +33,7 @@ const INVENTORY: Record<string, Klass> = {
   "lib/ai/store.ts|rpc:finish_ai_call": "system",
   "lib/ai/store.ts|rpc:ai_month_spend": "system",
   "lib/auth/sync-profile.ts|from:users": "system",
+  "lib/auth/sync-profile.ts|rpc:beta_claim_signup": "system",
   "lib/chat/store.ts|from:ticket_runs": "user",
   "lib/chat/store.ts|from:personas": "content",
   "lib/chat/store.ts|from:chat_messages": "user",
@@ -98,7 +100,7 @@ const INVENTORY: Record<string, Klass> = {
 }
 /** How many times each place occurs (a new query on the same table in the same file is a new place). */
 const COUNTS: Record<string, number> = {
-  "lib/account/store.ts|from:users": 5, "lib/auth/sync-profile.ts|from:users": 3, "lib/retro/store.ts|from:sprint_runs": 2, "lib/account/store.ts|from:sprint_runs": 2, "lib/chat/store.ts|from:chat_messages": 3, "lib/chat/store.ts|from:ai_calls": 2,
+  "lib/account/store.ts|from:users": 5, "lib/auth/sync-profile.ts|from:users": 2, "lib/retro/store.ts|from:sprint_runs": 2, "lib/account/store.ts|from:sprint_runs": 2, "lib/chat/store.ts|from:chat_messages": 3, "lib/chat/store.ts|from:ai_calls": 2,
   "lib/github/event-store.ts|from:github_events": 2, "lib/github/event-store.ts|from:sprint_runs": 3, "lib/memory/store.ts|from:memories": 3, "lib/projects/store.ts|from:sprint_runs": 5,
   "lib/reviews/supabase-store.ts|from:reviews": 8, "lib/reviews/supabase-store.ts|from:ticket_runs": 2, "lib/standup/store.ts|from:standups": 4, "lib/standup/store.ts|from:activity": 2,
   "lib/tickets/supabase-store.ts|from:sprint_runs": 5, "lib/tickets/supabase-store.ts|from:ticket_runs": 8, "lib/tickets/supabase-store.ts|from:activity": 2,

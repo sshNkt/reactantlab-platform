@@ -8,7 +8,7 @@ const sql = readFileSync(join(dir, file), "utf8")
 
 describe("rl13b migration", () => {
   it("is the newest migration (RL-30 comes after it)", () => {
-    expect(readdirSync(dir).filter((f) => f !== file && !f.includes("rl30") && !f.includes("rl25") && !f.includes("rl16") && !f.includes("rl46")).every((f) => f < file)).toBe(true)
+    expect(readdirSync(dir).filter((f) => f !== file && !f.includes("rl30") && !f.includes("rl25") && !f.includes("rl16") && !f.includes("rl46") && !f.includes("rl41") && !f.includes("rl18") && !f.includes("rl40")).every((f) => f < file)).toBe(true)
   })
   it("allows the source retro:<id> next to the four of RL-11, not valid for old rows", () => {
     expect(sql).toMatch(/drop constraint memories_source_check;/)

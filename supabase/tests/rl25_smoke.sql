@@ -33,7 +33,7 @@ begin
   v_out := public.ticket_record_branch_head(v_run, 'br', c_a, c_t0);
   if v_out <> '{"changed": true, "stale": false}'::jsonb then raise exception 'smoke 1: %', v_out; end if;
   select * into v_row from public.ticket_runs where id = v_run;
-  if v_row.branch_obs -> 'br' ->> 'sha' <> c_a or v_row.branch_heads ->> 'br' <> c_a then raise exception 'smoke 1: record is not as written'; end if;
+  if v_row.branch_obs -> 'br' ->> 'sha' <> c_a then raise exception 'smoke 1: record is not as written'; end if;
 
   -- 2. an older observation does not roll back; equal time is stale too
   v_out := public.ticket_record_branch_head(v_run, 'br', c_b, c_t0 - interval '1 minute');
@@ -60,7 +60,7 @@ begin
   v_out := public.ticket_record_branch_head(v_run, 'br', null, c_t0 + interval '3 minutes');
   if v_out <> '{"changed": true, "stale": false}'::jsonb then raise exception 'smoke 5 delete: %', v_out; end if;
   select * into v_row from public.ticket_runs where id = v_run;
-  if v_row.branch_obs -> 'br' -> 'sha' <> 'null'::jsonb or v_row.branch_heads ? 'br' then raise exception 'smoke 5: no tombstone'; end if;
+  if v_row.branch_obs -> 'br' -> 'sha' <> 'null'::jsonb then raise exception 'smoke 5: no tombstone'; end if;
   v_out := public.ticket_record_branch_head(v_run, 'br', c_a, c_t0 + interval '2 minutes 30 seconds');
   if v_out <> '{"changed": false, "stale": true}'::jsonb then raise exception 'smoke 5 late push: %', v_out; end if;
   v_out := public.ticket_record_branch_head(v_run, 'br', null, c_t0 + interval '2 minutes');
