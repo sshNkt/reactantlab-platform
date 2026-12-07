@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { env, violations, type Case } from "./stubs/isolation-harness"
+import { env, leaks, violations, type Case } from "./stubs/isolation-harness"
 import { DIFF_HASH, HEAD } from "./stubs/two-users-world"
 
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => env.admin?.client }))
@@ -65,8 +65,7 @@ describe("RL-50: reads by a ticket run id also filter by user", () => {
   })
 
   it.each(GUARDED_CASES.filter((c) => c.noCanary === undefined).map((c) => [c.name, c] as const))("%s: CANARY - with the user filters off the assertions fail", async (_name, c) => {
-    const found = (await violations(c, "b", true)).filter((v) => !v.startsWith("positive control") && !v.startsWith("threw:"))
-    expect(found.length).toBeGreaterThan(0)
+    expect((await leaks(c, "b", true)).length).toBeGreaterThan(0)
   })
 
   it("every hostile case has an own-id twin (the positive control)", () => {

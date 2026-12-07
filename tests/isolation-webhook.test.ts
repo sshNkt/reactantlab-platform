@@ -18,7 +18,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => env.admin?.cli
  * (Kai), an unknown branch of a locked ticket), pull_request opened / opened by Kai / synchronize / closed merged / closed unmerged with another open PR /
  * hostile title, an unknown repository.
  * Not covered here: `reopened` and `edited` (the same function as opened and synchronize), the other actions of pull_request (ignored by a list, no database
- * call), the PR that the reconcile creates for Kai (`ensureKaiPulls`, needs the GitHub write stub), the review and memory hooks (their deps are absent),
+ * call), the PR that the reconcile creates for Kai (`ensureKaiPulls`: tests/isolation-kai-pr.test.ts, RL-53), the review and memory hooks (their deps are absent),
  * the SQL side (RL-52).
  */
 const own = (w: World, side: Side) => ({ row: ticketRow(w, side, 1), ids: idsOf(w, side) })

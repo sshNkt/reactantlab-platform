@@ -20,7 +20,8 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => env.admin?.cli
  * PR 12 is used: the world has a `merged_unpassed` feed line of PR 8 for both students, which the reconcile remembers and skips.
  * Covered: the PR whose events were lost is found and linked (listRecentPulls, listUnpassedMerges, listUnpassedPrNumbers), a sprint left unsettled
  * is settled (sprint_settle), the throttle (claimReconcile), a run id of the other student as hostile input, the sweep over both users, one of them in deletion.
- * Not covered: Kai's PR created by the reconcile (ensureKaiPulls needs the GitHub write stub), the late pass (reconcileUnpassedMerges,
+ * Kai's PR created by the reconcile (ensureKaiPulls, with the GitHub write stub): tests/isolation-kai-pr.test.ts (RL-53).
+ * Not covered: the late pass (reconcileUnpassedMerges,
  * the same processMergedGradeRun as the webhook case in tests/isolation-webhook-grade.test.ts), the memory and the reviews (their deps are absent).
  */
 const fail = (ok: boolean, text: string): string[] => (ok ? [] : [text])

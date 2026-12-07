@@ -106,6 +106,7 @@ describe("deleteAccount and the deletion sweep on the real store, two students (
   })
 
   // CANARY: with the user filters off the first read (getUser) matches both students; the case is red only by a leak (`leaks`: the reads or writes reach the other student); a thrown error or a failed check is not counted.
+  // Limit: the canary goes red from that FIRST read, the same way for every case. It shows the sensitivity of the stand, not that the later reads and writes depend on the filter (the ordinary test above catches those through the journal).
   it.each(DELETE_CASES.filter((c) => c.noCanary === undefined).map((c) => [c.name, c] as const))("%s: CANARY - with the user filters off the case is red", async (_name, c) => {
     expect((await leaks(c, "b", true)).length).toBeGreaterThan(0)
   })
