@@ -33,6 +33,10 @@ export type NotifyContext = {
   repo: string | null
 }
 
+export type UnsentCandidate = { id: string; repo_id: number; by_student: boolean; created_at: number }
+
+export type RecentCounts = { rows: number; messages: number }
+
 export type IncidentStore = {
   /** The owner of the repository among ALL sprint runs (also a finished run, a student between sprints); a user whose deletion was confirmed is not returned. */
   findOwner(repoId: number): Promise<IncidentOwner | null>
@@ -40,8 +44,18 @@ export type IncidentStore = {
   record(incident: NewIncident): Promise<RecordedIncident>
   getNotifyContext(id: string): Promise<NotifyContext | null>
   markNotified(id: string): Promise<void>
-  /** Ids of incidents that are neither notified nor suppressed and are older than `minAgeSeconds` (the webhook has had its own try), oldest first. */
-  listUnsent(limit: number, minAgeSeconds: number): Promise<string[]>
+  /**
+   * The oldest `window` incidents that are neither notified nor suppressed, older than `minAgeSeconds` (the webhook has had its own try),
+   * oldest first; rows of an account whose deletion was confirmed are left out. The fair choice of the few to send is `pickFairly`.
+   */
+  listUnsent(window: number, minAgeSeconds: number): Promise<UnsentCandidate[]>
+  /**
+   * What one repository (one `by_student` bucket) has had since `sinceMs`: `rows` = all rows, `messages` = rows that count against the
+   * message limit (not `github_run`, not suppressed). Reads at most `cap` rows. Not atomic with `record` (see the limits in incident.ts).
+   */
+  countRecent(repoId: number, byStudent: boolean, sinceMs: number, cap: number): Promise<RecentCounts>
+  /** Marks an unsent incident as suppressed (over the message limit): nobody sends it. */
+  suppress(id: string): Promise<void>
   /** `repo_incidents_redact_expired`: blanks the path of old rows; returns the number of rows changed. */
   redactExpired(olderThanDays: number, limit: number): Promise<number>
 }

@@ -1,7 +1,7 @@
 import "server-only"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { DbError } from "@/lib/tickets/errors"
-import type { IncidentKind, IncidentStore } from "./types"
+import type { IncidentKind, IncidentStore, UnsentCandidate } from "./types"
 
 const KINDS: readonly IncidentKind[] = ["foreign_workflow", "github_run", "modified_grade"]
 const fail = (what: string, error: { message: string; code?: unknown }): never => {
@@ -57,9 +57,10 @@ export function createSupabaseIncidentStore(db = createAdminClient()): IncidentS
       const repoId = num(data.repo_id)
       const runId = num(data.run_id)
       if (repoId === null || runId === null || !KINDS.includes(data.kind as IncidentKind)) return unexpected("repo_incidents select")
-      const user = await db.from("users").select("github_login").eq("id", data.user_id).maybeSingle()
+      const user = await db.from("users").select("github_login, deletion_started_at").eq("id", data.user_id).maybeSingle()
       if (user.error) fail("users select", user.error)
-      if (!user.data) return null
+      // No login and no link go out for an account whose deletion was confirmed; the row stays (the cascade of the deletion erases it).
+      if (!user.data || user.data.deletion_started_at !== null) return null
       const run = await db.from("sprint_runs").select("repo").eq("user_id", data.user_id).eq("repo_id", repoId).not("repo", "is", null).limit(1)
       if (run.error) fail("sprint_runs select", run.error)
       return {
@@ -78,18 +79,45 @@ export function createSupabaseIncidentStore(db = createAdminClient()): IncidentS
       const { error } = await db.from("repo_incidents").update({ notified_at: new Date().toISOString() }).eq("id", id).is("notified_at", null)
       if (error) fail("repo_incidents update", error)
     },
-    async listUnsent(limit, minAgeSeconds) {
+    async listUnsent(window, minAgeSeconds) {
       const before = new Date(Date.now() - minAgeSeconds * 1000).toISOString()
+      // Filter on the embedded table (the same as findOwner): https://supabase.com/docs/reference/javascript/using-filters
       const { data, error } = await db
         .from("repo_incidents")
-        .select("id")
+        .select("id, repo_id, by_student, created_at, users!inner(deletion_started_at)")
         .is("notified_at", null)
         .is("suppressed_at", null)
+        .is("users.deletion_started_at", null)
         .lt("created_at", before)
         .order("created_at", { ascending: true })
-        .limit(Math.max(1, Math.floor(limit)))
+        .limit(Math.max(1, Math.floor(window)))
       if (error) fail("repo_incidents select", error)
-      return (data ?? []).map((r) => r.id as string)
+      const out: UnsentCandidate[] = []
+      for (const r of data ?? []) {
+        const repoId = num(r.repo_id)
+        const at = Date.parse(String(r.created_at))
+        if (typeof r.id !== "string" || repoId === null || !Number.isFinite(at)) return unexpected("repo_incidents select")
+        out.push({ id: r.id, repo_id: repoId, by_student: r.by_student === true, created_at: at })
+      }
+      return out
+    },
+    async countRecent(repoId, byStudent, sinceMs, cap) {
+      // Uses the index (repo_id, kind, created_at) for the repository part: https://supabase.com/docs/reference/javascript/using-filters
+      const { data, error } = await db
+        .from("repo_incidents")
+        .select("kind, suppressed_at")
+        .eq("repo_id", repoId)
+        .eq("by_student", byStudent)
+        .gte("created_at", new Date(sinceMs).toISOString())
+        .limit(Math.max(1, Math.floor(cap)))
+      if (error) fail("repo_incidents select", error)
+      const rows = data ?? []
+      return { rows: rows.length, messages: rows.filter((r) => r.kind !== "github_run" && r.suppressed_at === null).length }
+    },
+    async suppress(id) {
+      // https://supabase.com/docs/reference/javascript/update ; a row that was already told about is left as it is.
+      const { error } = await db.from("repo_incidents").update({ suppressed_at: new Date().toISOString() }).eq("id", id).is("notified_at", null).is("suppressed_at", null)
+      if (error) fail("repo_incidents update", error)
     },
     async redactExpired(olderThanDays, limit) {
       const { data, error } = await db.rpc("repo_incidents_redact_expired", { p_older_than_days: olderThanDays, p_limit: limit })

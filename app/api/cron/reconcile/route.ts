@@ -2,6 +2,7 @@
 import { after } from "next/server"
 import { runDeletionSweep } from "@/lib/account/server"
 import { handleCron } from "@/lib/tickets/cron"
+import { logAndContinue } from "@/lib/tickets/errors"
 import { hasTimeForReviewDrain } from "@/lib/tickets/cron-budget"
 import { reconcileAll } from "@/lib/tickets/reconcile-all"
 import { getInstallationClient } from "@/lib/github/server"
@@ -29,14 +30,15 @@ export async function POST(request: Request): Promise<Response> {
     isPaused: () => pause.isPaused(),
     // RL-16: while paused, deletions that need no GitHub, the blanking of orphan payloads and of payloads past the retention term still run.
     whilePaused: async () => {
-      await runDeletionSweep().catch(() => undefined)
+      await runDeletionSweep().catch(logAndContinue("deletion sweep failed", "cron"))
       await runIncidentSweep()
     },
     secret: process.env.CRON_SECRET?.trim(),
     defer: (task) => after(task),
     sweep: async () => {
       // RL-16: unfinished account deletions first, with their own budget and user limit; a failure there never stops the sweep below.
-      await runDeletionSweep().catch(() => undefined)
+      // The same log as while paused (the line was `() => undefined` before RL-17, an error was swallowed; the behaviour stays: the next step runs).
+      await runDeletionSweep().catch(logAndContinue("deletion sweep failed", "cron"))
       // RL-17: unsent messages about workflows that are not grade.yml (never throws).
       await runIncidentSweep()
       // One client per sweep (not per GitHub call); the installation token lives about an hour, a sweep at most 60 s.

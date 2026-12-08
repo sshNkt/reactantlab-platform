@@ -107,7 +107,7 @@ const INVENTORY: Record<string, Klass> = {
 /** How many times each place occurs (a new query on the same table in the same file is a new place). */
 const COUNTS: Record<string, number> = {
   "lib/account/store.ts|from:users": 5, "lib/auth/sync-profile.ts|from:users": 2, "lib/retro/store.ts|from:sprint_runs": 2, "lib/account/store.ts|from:sprint_runs": 2, "lib/chat/store.ts|from:chat_messages": 3, "lib/chat/store.ts|from:ai_calls": 2,
-  "lib/incidents/store.ts|from:sprint_runs": 2, "lib/incidents/store.ts|from:repo_incidents": 3,
+  "lib/incidents/store.ts|from:sprint_runs": 2, "lib/incidents/store.ts|from:repo_incidents": 5,
   "lib/github/event-store.ts|from:github_events": 2, "lib/github/event-store.ts|from:sprint_runs": 3, "lib/memory/store.ts|from:memories": 3, "lib/projects/store.ts|from:sprint_runs": 5,
   "lib/reviews/supabase-store.ts|from:reviews": 8, "lib/reviews/supabase-store.ts|from:ticket_runs": 2, "lib/standup/store.ts|from:standups": 4, "lib/standup/store.ts|from:activity": 2,
   "lib/tickets/supabase-store.ts|from:sprint_runs": 5, "lib/tickets/supabase-store.ts|from:ticket_runs": 8, "lib/tickets/supabase-store.ts|from:activity": 2,

@@ -39,7 +39,7 @@ describe("workflow incidents (RL-17, PR 1)", () => {
     expect(text).toContain("student-a")
     expect(text).toContain("https://github.com/org/slotly-a")
     expect(text).toContain("https://github.com/org/slotly-a/actions/runs/5")
-    expect(text).toContain(FOREIGN)
+    expect(text).toContain("[.]github/workflows/evil[.]yml")
     expect(text).toContain("Started by the student from their own repository: yes")
     expect(text).toContain("Access was NOT revoked automatically")
   })
@@ -150,7 +150,10 @@ describe("workflow incidents (RL-17, PR 1)", () => {
   it("the cron takes at most 5 incidents per call and honours its time budget", async () => {
     const w = incidentWorld(OWNERS)
     w.state.failSend = true
-    for (let i = 1; i <= 7; i++) await feed(w, workflowRunPayload({ repoId: 900, runId: i, path: FOREIGN }))
+    for (let i = 1; i <= 7; i++) {
+      await feed(w, workflowRunPayload({ repoId: 900, runId: i, path: FOREIGN }))
+      w.clock.now += 61 * 60 * 1000 // an hour apart: the message limit of one hour is not in play here
+    }
     w.state.failSend = false
     w.clock.now += 5 * 60 * 1000
     expect(await sweepIncidents(w.incidents)).toMatchObject({ checked: 5, sent: 5 })
