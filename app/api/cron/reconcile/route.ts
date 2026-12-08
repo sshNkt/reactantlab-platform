@@ -12,9 +12,11 @@ import { drainPendingReviews } from "@/lib/reviews/drain"
 import { createReviewRecorder, createReviewWorkerDeps } from "@/lib/reviews/deps"
 import { createKaiDeps } from "@/lib/tickets/kai-deps"
 import { createSupabaseTicketStore } from "@/lib/tickets/supabase-store"
+import { runIncidentSweep } from "@/lib/incidents/server"
 
 // The answer is 202 at once; the sweep runs in `after`, inside this limit too: https://nextjs.org/docs/app/api-reference/functions/after#duration
-// The deletion sweep of RL-16 (DELETION_SWEEP_BUDGET_MS = 30 s, up to 5 users) comes first, then the sweep budget (SWEEP_BUDGET_MS = 45 s), then the review
+// The deletion sweep of RL-16 (DELETION_SWEEP_BUDGET_MS = 30 s, up to 5 users) comes first, then the incident step of RL-17 (INCIDENT_SWEEP_BUDGET_MS = 8 s, hard: a message is not started if its 5 s timeout could pass the budget,
+// so the step ends within about 8 s; up to 5 to the owner; it needs no GitHub, so it also runs during the pause), then the sweep budget (SWEEP_BUDGET_MS = 45 s), then the review
 // drain (RL-09: a Sonnet call of up to 62 s plus GitHub calls per review). 30 + 45 + 62 s would not fit with the GitHub calls, so the drain starts only
 // if at least REVIEW_DRAIN_MIN_LEFT_MS (75 s) of this limit is left, measured from the start of the request; otherwise the reviews wait for the next sweep:
 // https://nextjs.org/docs/app/api-reference/file-conventions/route-segment-config/maxDuration
@@ -27,13 +29,16 @@ export async function POST(request: Request): Promise<Response> {
     isPaused: () => pause.isPaused(),
     // RL-16: while paused, deletions that need no GitHub, the blanking of orphan payloads and of payloads past the retention term still run.
     whilePaused: async () => {
-      await runDeletionSweep()
+      await runDeletionSweep().catch(() => undefined)
+      await runIncidentSweep()
     },
     secret: process.env.CRON_SECRET?.trim(),
     defer: (task) => after(task),
     sweep: async () => {
       // RL-16: unfinished account deletions first, with their own budget and user limit; a failure there never stops the sweep below.
       await runDeletionSweep().catch(() => undefined)
+      // RL-17: unsent messages about workflows that are not grade.yml (never throws).
+      await runIncidentSweep()
       // One client per sweep (not per GitHub call); the installation token lives about an hour, a sweep at most 60 s.
       const client = await getInstallationClient()
       // Reviews created by the sweep stay pending (no schedule): the drain below, and later sweeps, run them.

@@ -13,6 +13,7 @@ import { withFreshPull } from "./observed"
 import { applyPullState } from "./sync-pull"
 import { ensureStandupsSafe } from "./standups"
 import { int, obj, str, type Obj } from "./payload"
+import { handleWorkflowIncident } from "@/lib/incidents/incident"
 
 /**
  * Entry point for the repository events of a user's sprint repository: push, pull_request, workflow_run.
@@ -21,6 +22,9 @@ import { int, obj, str, type Obj } from "./payload"
  */
 export async function handleTicketEvent(deps: TicketDeps, event: string, action: string | null, payload: Obj): Promise<void> {
   if (event !== "push" && event !== "pull_request" && event !== "workflow_run") return
+  // RL-17: a workflow other than grade.yml is recorded and the owner is told, BEFORE the pause and before the active-run lookup: it needs no GitHub
+  // and the repository may belong to a finished run. It never throws and does not change what follows.
+  if (event === "workflow_run" && deps.incidents) await handleWorkflowIncident(deps.incidents, action, payload)
   // RL-25: during the pause after the GitHub rate limit the event is not handled and GitHub is not asked: the delivery counts as handled
   // (the webhook is only a signal, nothing is written from the payload) and the reconcile after the pause catches the state up.
   if (await deps.pause?.isPaused()) {

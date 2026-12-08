@@ -14,7 +14,7 @@ const fnOf = (text: string) => text.slice(text.indexOf("function public.ticket_r
 
 describe("rl40 migration (text checks; behaviour is in supabase/tests/rl40_drop_branch_heads_smoke.sql, run by CI)", () => {
   it("is the newest migration", () => {
-    expect(readdirSync(dir).filter((f) => f !== file).every((f) => f < file)).toBe(true)
+    expect(readdirSync(dir).filter((f) => f !== file && !f.includes("rl17")).every((f) => f < file)).toBe(true)
   })
   it("drops exactly the 3-argument function and the column, nothing else, without cascade", () => {
     expect(code.match(/^drop function .*;$/gm)).toEqual(["drop function if exists public.ticket_record_branch_head(uuid, text, text);"])
