@@ -1,21 +1,23 @@
-import { isGradeWorkflowPath } from "@/lib/tickets/grade"
-import { codeText } from "@/lib/tickets/errors"
+import { toRateLimit } from "@/lib/tickets/errors"
 import { int, obj, str, type Obj } from "@/lib/tickets/payload"
+import { compareGradeFile } from "./grade-file"
+import { logFailure } from "./log"
 import { buildIncidentMessage } from "./message"
+import { classifyRunPath } from "./path"
+import { tryRevoke } from "./revoke"
 import { pickFairly } from "./select"
 import { TELEGRAM_TIMEOUT_MS } from "./telegram"
-import { NotifyError, type IncidentDeps, type IncidentKind, type RecentCounts } from "./types"
+import { isRevokable, type IncidentDeps, type IncidentKind, type IncidentOwner, type RecentCounts } from "./types"
 
 /** workflow_run actions that record an incident: `requested` is the first sign of a run, `completed` is the safety net (the unique key stops a repeat). */
 const RECORD_ACTIONS = ["requested", "completed"]
-/** Runs made by GitHub itself (Dependabot, Pages, CodeQL) have a path that starts like this. */
-const GITHUB_RUN_PREFIX = "dynamic/"
 
 /** null = not an incident (the grade workflow, or no usable path). https://docs.github.com/en/webhooks/webhook-events-and-payloads#workflow_run (`path`) */
 export function classifyRun(run: Obj): IncidentKind | null {
   const path = str(run.path)
-  if (path === null || isGradeWorkflowPath(path)) return null
-  return path.startsWith(GITHUB_RUN_PREFIX) ? "github_run" : "foreign_workflow"
+  if (path === null) return null
+  const kind = classifyRunPath(path)
+  return kind === "grade" ? null : kind === "github_run" ? "github_run" : "foreign_workflow"
 }
 
 /** The window of the limits below (a sliding hour). */
@@ -29,10 +31,16 @@ export const INCIDENT_MESSAGES_PER_HOUR = 3
 /** Row limit (audit S1): when the repository already has this many rows (any kind) in the window, a new run is not recorded at all. Apart for `by_student` too. */
 export const INCIDENT_ROWS_PER_HOUR = 50
 
-const logNotify = (where: string, error: unknown): void => {
-  // A NotifyError carries a fixed reason; anything else is reduced to a code by codeText. Never the text of an error (the URL holds the bot token).
-  const detail = error instanceof NotifyError ? `reason=${error.reason}` : codeText(error)
-  console.error(`[incidents] ${where} ${detail}`)
+/** A message about one incident: the third (last) message of the hour says that the next ones are suppressed. */
+async function isLastMessage(deps: IncidentDeps, c: { repo_id: number; by_student: boolean; kind: IncidentKind }): Promise<boolean> {
+  if (c.kind === "github_run") return false
+  try {
+    const since = (deps.now ?? Date.now)() - INCIDENT_LIMIT_WINDOW_MS
+    return (await deps.store.countNotified(c.repo_id, c.by_student, since, INCIDENT_MESSAGES_PER_HOUR)) + 1 >= INCIDENT_MESSAGES_PER_HOUR
+  } catch (error) {
+    logFailure("notified count failed", error)
+    return false
+  }
 }
 
 /**
@@ -47,57 +55,154 @@ export async function notifyIncident(deps: IncidentDeps, id: string): Promise<bo
     }
     const context = await deps.store.getNotifyContext(id)
     if (context === null) return false
-    await deps.notifier.send(buildIncidentMessage(context))
+    const last = await isLastMessage(deps, context)
+    await deps.notifier.send(buildIncidentMessage(context, { last, accessConfigured: deps.access !== undefined }))
     await deps.store.markNotified(id)
     return true
   } catch (error) {
-    logNotify("notify failed", error)
+    logFailure("notify failed", error)
     return false
   }
 }
 
-/**
- * RL-17 (PR 1): the webhook step for `workflow_run`. A run of a workflow other than grade.yml in a repository of any sprint run
- * (finished ones and a student between sprints included) is recorded once; the owner is told. Access is NOT touched here.
- * It runs before the pause after the GitHub rate limit and never asks GitHub (the database and Telegram only), so it works during the pause.
- * It never throws: a failure is logged with a code (no payload, no login, no repository name) and the normal handling of the event goes on.
- */
-export async function handleWorkflowIncident(deps: IncidentDeps, action: string | null, payload: Obj): Promise<void> {
-  if (action === null || !RECORD_ACTIONS.includes(action)) return
-  const repoId = int(obj(payload.repository).id)
+/** What the handler needs of a `workflow_run` payload. */
+type RunInfo = {
+  repoId: number
+  repoFullName: string | null
+  runId: number
+  path: string
+  event: string | null
+  headSha: string | null
+  headRepoId: number | null
+  actorId: number | null
+  actorLogin: string | null
+}
+
+function readRun(payload: Obj): RunInfo | null {
+  const repository = obj(payload.repository)
   const run = obj(payload.workflow_run)
-  const kind = classifyRun(run)
+  const repoId = int(repository.id)
   const runId = int(run.id)
   const path = str(run.path)
-  if (repoId === null || kind === null || runId === null || path === null) return
-  let incidentId: string | null = null
-  try {
-    const owner = await deps.store.findOwner(repoId)
-    // An unknown repository (or a user whose deletion was confirmed) is ignored, as every other event of it.
-    if (owner === null) return
-    const fromOwnRepo = int(obj(run.head_repository).id) === repoId
-    const byStudent = fromOwnRepo && int(obj(run.actor).id) === owner.github_id
-    // The count and the write are not one transaction (no SQL change in this PR): two runs at the same moment may both pass, so the
-    // limits can be exceeded by a few, never the other way round: the count is read BEFORE the row is written and only the new row is
-    // suppressed, so the first messages of the hour are never lost. A failed count lets the incident through (record and tell, as before).
-    const recent = await countRecent(deps, repoId, byStudent)
-    if (recent !== null && recent.rows >= INCIDENT_ROWS_PER_HOUR) {
-      console.warn(`[incidents] row limit reached, run not recorded: rows=${recent.rows} limit=${INCIDENT_ROWS_PER_HOUR}`)
-      return
+  if (repoId === null || runId === null || path === null) return null
+  const actor = obj(run.actor)
+  return {
+    repoId,
+    repoFullName: str(repository.full_name),
+    runId,
+    path,
+    event: str(run.event),
+    headSha: str(run.head_sha),
+    headRepoId: int(obj(run.head_repository).id),
+    actorId: int(actor.id),
+    actorLogin: str(actor.login),
+  }
+}
+
+/**
+ * "The student's own run": the run is from the student's own repository (`head_repository.id` = the repository of the sprint run) AND `actor` is the
+ * student. `actor` is the user who started the run the first time (a re-run keeps it; `triggering_actor` is who pressed re-run and is not used: it could
+ * only turn a stranger's run into the student's). A fork run never counts, so it never takes access away.
+ * https://docs.github.com/en/webhooks/webhook-events-and-payloads#workflow_run (actor, triggering_actor, run_attempt, head_repository)
+ */
+const startedByStudent = (run: RunInfo, owner: IncidentOwner): boolean => run.headRepoId === run.repoId && run.actorId === owner.github_id
+
+const RECORD_ATTEMPTS = 3
+const RECORD_RETRY_MS = 250
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** The record is written with a few tries (a short database trouble must not lose an incident); the last error is thrown. */
+async function recordWithRetry(deps: IncidentDeps, incident: Parameters<IncidentDeps["store"]["record"]>[0]) {
+  const wait = deps.retryDelayMs ?? RECORD_RETRY_MS
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await deps.store.record(incident)
+    } catch (error) {
+      if (attempt >= RECORD_ATTEMPTS) throw error
+      logFailure(`record failed, try ${attempt}`, error)
+      if (wait > 0) await sleep(wait * attempt)
     }
-    const recorded = await deps.store.record({ user_id: owner.user_id, repo_id: repoId, run_id: runId, path, event: str(run.event), kind, by_student: byStudent })
-    let suppressed = recorded.suppressed
+  }
+}
+
+/**
+ * Records one incident, takes access away when the run is the student's own, then tells the owner (the message states what really happened).
+ * Throws only when the record itself could not be written (after the tries): the webhook frees the claim then, so a redelivery can record it.
+ * The decision to take access away does not depend on the limits: over the row limit the run is not recorded, but access is still taken away.
+ */
+async function processIncident(deps: IncidentDeps, run: RunInfo, kind: IncidentKind, owner: IncidentOwner, action: string): Promise<void> {
+  const byStudent = startedByStudent(run, owner)
+  const revokable = isRevokable({ kind, by_student: byStudent })
+  // The count and the write are not one transaction (no SQL change): runs that arrive at the same moment all see the same count, so a burst
+  // can pass the limits (see docs/ops/org-protection.md). The count is read BEFORE the row is written and only the new row is suppressed.
+  // A failed count lets the incident through (record and tell).
+  const recent = await countRecent(deps, run.repoId, byStudent)
+  if (recent !== null && recent.rows >= INCIDENT_ROWS_PER_HOUR) {
+    console.warn(`[incidents] row limit reached, run not recorded: rows=${recent.rows} limit=${INCIDENT_ROWS_PER_HOUR}`)
+    if (revokable) await tryRevoke(deps, run.repoId, owner)
+    return
+  }
+  const recorded = await recordWithRetry(deps, { user_id: owner.user_id, repo_id: run.repoId, run_id: run.runId, path: run.path, event: run.event, kind, by_student: byStudent })
+  let suppressed = recorded.suppressed
+  try {
     if (recorded.created && !suppressed && recorded.id !== null && kind !== "github_run" && recent !== null && recent.messages >= INCIDENT_MESSAGES_PER_HOUR) {
       await deps.store.suppress(recorded.id)
       suppressed = true
     }
-    if (recorded.created && !suppressed) incidentId = recorded.id
-    console.info(`[incidents] workflow_run ${action}: kind=${kind} created=${recorded.created} suppressed=${suppressed}`)
   } catch (error) {
-    logNotify("record failed", error)
-    return
+    logFailure("suppress failed", error)
   }
-  if (incidentId !== null) await notifyIncident(deps, incidentId)
+  console.info(`[incidents] workflow_run ${action}: kind=${kind} created=${recorded.created} suppressed=${suppressed}`)
+  // Also for a repeated event (created = false): `tryRevoke` does nothing once the repository is revoked, and finishes what an earlier try left.
+  if (revokable) await tryRevoke(deps, run.repoId, owner)
+  if (recorded.created && !suppressed && recorded.id !== null) await notifyIncident(deps, recorded.id)
+}
+
+/**
+ * grade.yml of the run's commit against grade.yml on main of the same repository (any event: a pull request, a push or a dispatch of a changed file
+ * from a branch without a PR). Only runs from the repository itself (`head_repository.id`); a fork run is not compared (the grade does not trust it either).
+ * A run started by OUR App (Kai's PR) is never an incident. In the pause nothing is asked of GitHub; the `completed` delivery is the second try.
+ * It never throws and never changes the grading: any failure (404, 403, a limit, the database) is logged with a code and the run goes on.
+ */
+async function handleGradeRun(deps: IncidentDeps, run: RunInfo, action: string): Promise<void> {
+  try {
+    if (!deps.github || run.headSha === null || run.headRepoId !== run.repoId) return
+    const owner = await deps.store.findOwner(run.repoId)
+    if (owner === null) return
+    const repoName = run.repoFullName ?? owner.repo
+    if (repoName === null) return
+    if (deps.isOurBot && (await deps.isOurBot({ id: run.actorId, login: run.actorLogin }))) return
+    if (await deps.pause?.isPaused()) {
+      console.info("[incidents] grade.yml not compared: GitHub paused after the rate limit")
+      return
+    }
+    const state = await compareGradeFile(deps.github, repoName, run.headSha)
+    if (state === "changed") await processIncident(deps, run, "modified_grade", owner, action)
+  } catch (error) {
+    const limit = toRateLimit(error)
+    if (limit) await deps.pause?.remember(limit)
+    logFailure("grade.yml check failed", error)
+  }
+}
+
+/**
+ * RL-17: the webhook step for `workflow_run`. A run of a workflow other than grade.yml in a repository of any sprint run (finished ones and a
+ * student between sprints included) is recorded once; if the student started it from their own repository access is taken away; the owner is told.
+ * A grade.yml run is compared with main (`handleGradeRun`). It runs before the pause after the GitHub rate limit; the record and the message need no GitHub.
+ * A failure of the record of another workflow is thrown (the claim of the delivery is freed); every other failure is logged with a code
+ * (no payload, no login, no repository name) and the normal handling of the event goes on.
+ */
+export async function handleWorkflowIncident(deps: IncidentDeps, action: string | null, payload: Obj): Promise<void> {
+  if (action === null || !RECORD_ACTIONS.includes(action)) return
+  const run = readRun(payload)
+  if (run === null) return
+  const pathKind = classifyRunPath(run.path)
+  if (pathKind === "grade") return handleGradeRun(deps, run, action)
+  const kind: IncidentKind = pathKind === "github_run" ? "github_run" : "foreign_workflow"
+  const owner = await deps.store.findOwner(run.repoId)
+  // An unknown repository (or a user whose deletion was confirmed) is ignored, as every other event of it.
+  if (owner === null) return
+  await processIncident(deps, run, kind, owner, action)
 }
 
 /** Null when the count failed (logged with a code): the caller goes on without limits. */
@@ -106,7 +211,7 @@ async function countRecent(deps: IncidentDeps, repoId: number, byStudent: boolea
     const since = (deps.now ?? Date.now)() - INCIDENT_LIMIT_WINDOW_MS
     return await deps.store.countRecent(repoId, byStudent, since, INCIDENT_ROWS_PER_HOUR)
   } catch (error) {
-    logNotify("count failed, limits skipped", error)
+    logFailure("count failed, limits skipped", error)
     return null
   }
 }
@@ -140,7 +245,7 @@ export async function sweepIncidents(deps: IncidentDeps): Promise<IncidentSweepC
         else counts.failed += 1
       }
     } catch (error) {
-      logNotify("sweep failed", error)
+      logFailure("sweep failed", error)
     }
   } else {
     console.info("[incidents] telegram not configured, unsent incidents wait")
@@ -148,7 +253,7 @@ export async function sweepIncidents(deps: IncidentDeps): Promise<IncidentSweepC
   try {
     counts.redacted = await deps.store.redactExpired(INCIDENT_RETENTION_DAYS, REDACT_BATCH)
   } catch (error) {
-    logNotify("redact failed", error)
+    logFailure("redact failed", error)
   }
   console.info(`[incidents] cron checked=${counts.checked} sent=${counts.sent} failed=${counts.failed} redacted=${counts.redacted}`)
   return counts

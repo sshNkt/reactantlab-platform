@@ -19,6 +19,8 @@ export type SprintRunCtx = {
   completed_at: string | null
   /** `sprint_runs.created_at`: when this run started (the "only open PR" rule ignores PRs created before it). */
   created_at: string
+  /** RL-17: set when access to the repository was taken away (workflow incident). The reconcile and the review worker leave such a run alone. Absent = not set. */
+  access_revoked_at?: string | null
 }
 
 export type SprintTicket = { id: string; code: string; position: number }

@@ -7,13 +7,29 @@ import { toRow, toViewRow } from "./row"
 import type { ReviewStore, ReviewTicket } from "./types"
 
 type Db = ReturnType<typeof createAdminClient>
+type RunPart = { repo: string | null; repo_id: number | null; access_revoked_at?: string | null }
+
+/** At most this many marked sprint runs / ticket runs are left out of one listing (a few cases in the beta; the worker closes any other it meets). */
+const REVOKED_RUNS_CAP = 50
+const REVOKED_TICKET_RUNS_CAP = 500
+
+/** RL-17: ticket runs of the sprint runs that carry `access_revoked_at`. Reads: https://supabase.com/docs/reference/javascript/not , https://supabase.com/docs/reference/javascript/in */
+async function revokedTicketRunIds(db: Db): Promise<string[]> {
+  const runs = await db.from("sprint_runs").select("id").not("access_revoked_at", "is", null).limit(REVOKED_RUNS_CAP)
+  if (runs.error) throw new DbError("sprint_runs select", runs.error.message, runs.error.code)
+  const runIds = (runs.data ?? []).map((r) => r.id as string)
+  if (runIds.length === 0) return []
+  const tickets = await db.from("ticket_runs").select("id").in("sprint_run_id", runIds).limit(REVOKED_TICKET_RUNS_CAP)
+  if (tickets.error) throw new DbError("ticket_runs select", tickets.error.message, tickets.error.code)
+  return (tickets.data ?? []).map((t) => t.id as string)
+}
 
 const ROW_COLUMNS =
   "id, user_id, ticket_run_id, head_sha, grade_run_id, grade_run_attempt, status, ai_outcome, diff_hash, reused_from, comment, rubric_scores, verdict, block_reason, github_review_id, close_reason, ai_call_id, attempts, lease_until, lease_token, updated_at, created_at"
 /** The columns the screens read: no lease, hash or user id. */
 const VIEW_COLUMNS = "id, head_sha, grade_run_id, grade_run_attempt, status, verdict, block_reason, ai_outcome, comment, rubric_scores, github_review_id, close_reason, updated_at, reused_from"
 const CONTENT_COLUMNS = "tickets!inner(code, title, description, acceptance_criteria, review_notes)"
-const TICKET_COLUMNS = "id, user_id, sprint_run_id, status, pr_number, head_sha, tests_result, tickets!inner(code), sprint_runs!inner(repo, repo_id)"
+const TICKET_COLUMNS = "id, user_id, sprint_run_id, status, pr_number, head_sha, tests_result, tickets!inner(code), sprint_runs!inner(repo, repo_id, access_revoked_at)"
 
 const fail = (what: string, error: { message: string; code?: string }): never => {
   throw new DbError(what, error.message, error.code)
@@ -137,7 +153,7 @@ export function createSupabaseReviewStore(db: Db = createAdminClient(), now: () 
         head_sha: string | null
         tests_result: TestsResult | null
         tickets: { code: string } | { code: string }[]
-        sprint_runs: { repo: string | null; repo_id: number | null } | { repo: string | null; repo_id: number | null }[]
+        sprint_runs: RunPart | RunPart[]
       }
       const ticket: ReviewTicket = {
         id: raw.id,
@@ -150,17 +166,24 @@ export function createSupabaseReviewStore(db: Db = createAdminClient(), now: () 
         testsResult: raw.tests_result,
         repo: one(raw.sprint_runs)?.repo ?? null,
         repoId: one(raw.sprint_runs)?.repo_id ?? null,
+        accessRevoked: Boolean(one(raw.sprint_runs)?.access_revoked_at),
       }
       return ticket
     },
     async listPendingIds(limit) {
+      // RL-17: a repository whose access was taken away is archived; its reviews are not worked on (and the worker closes one it meets anyway).
+      // Two plain reads instead of a nested embedded filter: the marked sprint runs, then their ticket runs, left out with `not ... in`
+      // (https://supabase.com/docs/reference/javascript/not). The set is small (the owner deals with each case).
+      const left = await revokedTicketRunIds(db)
       // Values inside .or(...) are double-quoted: https://docs.postgrest.org/en/stable/references/api/tables_views.html#reserved-characters
-      const { data, error } = await db
+      let query = db
         .from("reviews")
         // RL-16: the reviews of a user whose deletion was confirmed are not worked on.
         .select("id, users!inner(deletion_started_at)")
         .is("users.deletion_started_at", null)
         .eq("status", "pending")
+      if (left.length > 0) query = query.not("ticket_run_id", "in", `(${left.join(",")})`)
+      const { data, error } = await query
         .or(`lease_until.is.null,lease_until.lt."${now().toISOString()}"`)
         .order("updated_at", { ascending: true })
         .limit(Math.max(1, Math.floor(limit)))

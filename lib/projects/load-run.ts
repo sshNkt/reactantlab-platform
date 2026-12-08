@@ -19,7 +19,7 @@ export const loadRun = cache(async (userId: string, githubId: number, login: str
   // Filters: https://supabase.com/docs/reference/javascript/eq
   const { data } = await supabase
     .from("sprint_runs")
-    .select("id, repo, repo_id, invite_status, invited_at, invite_checked_at")
+    .select("id, repo, repo_id, invite_status, invited_at, invite_checked_at, access_revoked_at")
     .eq("user_id", userId)
     .order("created_at", { ascending: true })
     .limit(1)
@@ -35,6 +35,8 @@ export const loadRun = cache(async (userId: string, githubId: number, login: str
     invited_at: data.invited_at,
     invite_checked_at: data.invite_checked_at,
   }
+  // RL-17: access was taken away and the repository is archived (GitHub answers 403): the invite is not asked about again, the stored state is shown.
+  if (data.access_revoked_at) return current
   const store = createSupabaseStartStore(createAdminClient())
   const invite_status = await reconcileInvite(current, { id: githubId, login }, {
     getGh: () => getInstallationClient(),

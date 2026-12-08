@@ -67,6 +67,8 @@ export type ReviewTicket = {
   repo: string | null
   /** `sprint_runs.repo_id`: the id of the learner's repository; with it a PR from a fork is told from an own one (isOwnPull). */
   repoId: number | null
+  /** RL-17: `sprint_runs.access_revoked_at` is set (access taken away, repository archived): no AI call and no write to GitHub. Absent = not set. */
+  accessRevoked?: boolean
 }
 
 /** The columns the screens may read (no lease, no hashes, no user id). */

@@ -68,6 +68,8 @@ export async function reconcile(deps: TicketDeps, userId: string, options: Recon
     if (await deps.pause?.isPaused()) return { ran: false }
     const run = options.runId ? await deps.store.getSprintRun(options.runId) : await deps.store.findActiveSprintRunForUser(userId)
     if (!run || run.completed_at !== null || run.repo_id === null || run.user_id !== userId) return { ran: false }
+    // RL-17: access to this repository was taken away and it is archived; GitHub answers 403 there, which must not read as "user gone".
+    if (run.access_revoked_at) return { ran: false }
     const first = await loadLoop(deps, run)
     if (!first) return { ran: false }
     if (!(first.tickets.some(needsCheck) || needsSettle(first.tickets, run.current_day))) {

@@ -85,7 +85,10 @@ describe("review queue skips users with the deletion mark", () => {
     const chain: Record<string, unknown> = {}
     for (const m of ["select", "is", "eq", "or", "order"]) chain[m] = (...a: unknown[]) => (calls.push([m, a]), chain)
     chain.limit = async () => ({ data: [{ id: "r1" }], error: null })
-    const store = createSupabaseReviewStore({ from: () => chain } as never)
+    const none: Record<string, unknown> = {}
+    for (const m of ["select", "not", "in"]) none[m] = () => none
+    none.limit = async () => ({ data: [], error: null })
+    const store = createSupabaseReviewStore({ from: (t: string) => (t === "reviews" ? chain : none) } as never)
     expect(await store.listPendingIds(5)).toEqual(["r1"])
     expect(calls).toContainEqual(["is", ["users.deletion_started_at", null]])
     expect((calls.find((c) => c[0] === "select")![1][0] as string)).toContain("users!inner(deletion_started_at)")
@@ -119,6 +122,7 @@ describe("startProject general catch", () => {
       paginate: base.gh.paginate,
     }
     const store = {
+      hasRevokedAccess: async () => false,
       getUser: async () => (live ? { github_login: "octo", access_status: "active", github_id: 42, deletion_started_at: null } : null),
       getSprint: async () => ({ id: "s", projectName: "Slotly", templateRepo: TEMPLATE }),
       findRun: async () => null,

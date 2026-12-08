@@ -9,6 +9,7 @@ type Db = ReturnType<typeof createAdminClient>
 /** Writes go through the secret key; callers are server actions. */
 export function createSupabaseRetroStore(db: Db = createAdminClient()): FeedbackStore & {
   startNext(userId: string): Promise<StartNextOutcome>
+  hasRevokedAccess(userId: string): Promise<boolean>
   lastFinishedRun(userId: string): Promise<{ id: string; position: number } | null>
 } {
   return {
@@ -21,6 +22,11 @@ export function createSupabaseRetroStore(db: Db = createAdminClient()): Feedback
       // https://supabase.com/docs/reference/javascript/upsert: ignoreDuplicates keeps the first answer for the run.
       const { error } = await db.from("retro_feedback").upsert(row, { onConflict: "sprint_run_id", ignoreDuplicates: true })
       if (error) throw new DbError("retro_feedback insert", error.message, error.code)
+    },
+    async hasRevokedAccess(userId) {
+      const { data, error } = await db.from("sprint_runs").select("id").eq("user_id", userId).not("access_revoked_at", "is", null).limit(1)
+      if (error) throw new DbError("sprint_runs select", error.message, error.code)
+      return (data ?? []).length > 0
     },
     async lastFinishedRun(userId) {
       // The finished run with the highest sprint position (the one `start_next_sprint` continues from).

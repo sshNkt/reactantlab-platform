@@ -59,7 +59,7 @@ describe.each([
   it("retro: work on next before the sprint starts", async () => {
     gone.value = isGone
     const s = spies()
-    await startNextSprint({ saveWorkOnNext: async () => { throw fk() }, startNext: async () => ({ ok: false }) as never, ensureTicketRuns: async () => undefined }, "u")
+    await startNextSprint({ hasRevokedAccess: async () => false, saveWorkOnNext: async () => { throw fk() }, startNext: async () => ({ ok: false }) as never, ensureTicketRuns: async () => undefined }, "u")
     check(s)
   })
 

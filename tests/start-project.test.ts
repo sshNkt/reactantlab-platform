@@ -50,6 +50,7 @@ type Row = RunRecord & { user_id: string; sprint_id: string }
 function fakeStore(access = "active", login = "Octo-Cat", rows: Row[] = []) {
   const runs = rows
   const store: StartStore = {
+    hasRevokedAccess: async () => false,
     getUser: async () => ({ github_login: login, access_status: access }),
     getSprint: async () => ({ id: "sprint-1", projectName: "Slotly", templateRepo: "slotly-template-p1" }),
     findRun: async (u, s) => runs.find((r) => r.user_id === u && r.sprint_id === s) ?? null,

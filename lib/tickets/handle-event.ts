@@ -23,7 +23,8 @@ import { handleWorkflowIncident } from "@/lib/incidents/incident"
 export async function handleTicketEvent(deps: TicketDeps, event: string, action: string | null, payload: Obj): Promise<void> {
   if (event !== "push" && event !== "pull_request" && event !== "workflow_run") return
   // RL-17: a workflow other than grade.yml is recorded and the owner is told, BEFORE the pause and before the active-run lookup: it needs no GitHub
-  // and the repository may belong to a finished run. It never throws and does not change what follows.
+  // and the repository may belong to a finished run. A grade.yml run never throws out of it; the record of another workflow throws when it could not be
+  // written (the claim of the delivery is then freed, see handleWorkflowIncident). It does not change what follows.
   if (event === "workflow_run" && deps.incidents) await handleWorkflowIncident(deps.incidents, action, payload)
   // RL-25: during the pause after the GitHub rate limit the event is not handled and GitHub is not asked: the delivery counts as handled
   // (the webhook is only a signal, nothing is written from the payload) and the reconcile after the pause catches the state up.
@@ -49,6 +50,11 @@ async function processTicketEvent(deps: TicketDeps, event: string, action: strin
     console.info(`[tickets] ${event}: no active sprint run for this repository`)
     return
   }
+  // RL-17: access to this repository was taken away and it is archived. The event is still counted (grade, blocks, XP: the rules are not touched), but nothing
+  // that asks GitHub to write or an AI to answer is started: no review record (so no Ana, no AI call), no Kai PR.
+  const revoked = Boolean(run.access_revoked_at)
+  if (revoked) console.info(`[tickets] ${event}: access revoked for this repository, no review and no write to GitHub`)
+  deps = revoked ? { ...deps, reviews: undefined, kai: undefined } : deps
   const loop = await loadLoop(deps, run, str(repository.full_name))
   if (!loop) return
 
@@ -56,7 +62,7 @@ async function processTicketEvent(deps: TicketDeps, event: string, action: strin
   if (event === "pull_request") await handlePullRequestEvent(deps, loop, action, obj(payload.pull_request))
   else await handleWorkflowRun(deps, loop, action, obj(payload.workflow_run))
   // A merge (or a late green run) may have opened a code_review ticket: Kai opens his PR there (idempotent, a no-op without one to open).
-  await ensureKaiPulls(deps, loop)
+  if (!revoked) await ensureKaiPulls(deps, loop)
   // A merge opened the next ticket: its standup (idempotent). A failure must not fail the event.
   await ensureStandupsSafe(deps, loop.run.id)
 }

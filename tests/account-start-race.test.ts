@@ -31,6 +31,7 @@ function startWorld(userAt: (step: string) => "live" | "marked" | "gone") {
   }
   const runs: (RunRecord & { user_id: string; sprint_id: string })[] = []
   const store: StartStore = {
+    hasRevokedAccess: async () => false,
     getUser: async () => {
       const s = userAt(step)
       if (s === "gone") return null
@@ -105,6 +106,7 @@ describe("resendInvite and the deletion", () => {
   it("refuses a marked user and does not send", async () => {
     const calls: string[] = []
     const store = {
+      hasRevokedAccess: async () => false,
       getUser: async () => ({ github_login: "octo", access_status: "active", github_id: 42, deletion_started_at: "x" }),
       getSprint: async () => null,
       findRun: async () => null,

@@ -92,6 +92,7 @@ describe("startNextSprint", () => {
   it("calls the function, then ensureTicketRuns for the new run", async () => {
     const order: string[] = []
     const deps = {
+      hasRevokedAccess: async () => false,
       startNext: vi.fn(async (): Promise<StartNextOutcome> => (order.push("rpc"), { ok: true, created: true, sprintRunId: "run-2" })),
       ensureTicketRuns: vi.fn(async () => void order.push("ensure")),
     }
@@ -102,6 +103,7 @@ describe("startNextSprint", () => {
   })
   it("a double click finds the same run and repeats only the idempotent steps", async () => {
     const deps = {
+      hasRevokedAccess: async () => false,
       startNext: vi.fn(async (): Promise<StartNextOutcome> => ({ ok: true, created: false, sprintRunId: "run-2" })),
       ensureTicketRuns: vi.fn(async () => undefined),
     }
@@ -109,14 +111,14 @@ describe("startNextSprint", () => {
     expect(await startNextSprint(deps, "u1")).toEqual({ ok: true, sprintRunId: "run-2" })
   })
   it("without a retro answer the database function says no_feedback and nothing else happens", async () => {
-    const deps = { startNext: vi.fn(async (): Promise<StartNextOutcome> => ({ ok: false, reason: "no_feedback" })), ensureTicketRuns: vi.fn() }
+    const deps = { hasRevokedAccess: async () => false, startNext: vi.fn(async (): Promise<StartNextOutcome> => ({ ok: false, reason: "no_feedback" })), ensureTicketRuns: vi.fn() }
     expect(await startNextSprint(deps, "u1")).toEqual({ ok: false })
     expect(deps.startNext).toHaveBeenCalledWith("u1")
     expect(deps.ensureTicketRuns).not.toHaveBeenCalled()
   })
   it("does nothing more when the function refuses", async () => {
     for (const reason of ["no_run", "not_completed", "last_sprint", "no_feedback"] as const) {
-      const deps = { startNext: vi.fn(async (): Promise<StartNextOutcome> => ({ ok: false, reason })), ensureTicketRuns: vi.fn(async () => undefined) }
+      const deps = { hasRevokedAccess: async () => false, startNext: vi.fn(async (): Promise<StartNextOutcome> => ({ ok: false, reason })), ensureTicketRuns: vi.fn(async () => undefined) }
       expect(await startNextSprint(deps, "u1")).toEqual({ ok: false })
       expect(deps.ensureTicketRuns).not.toHaveBeenCalled()
     }

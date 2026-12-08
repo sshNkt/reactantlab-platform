@@ -41,7 +41,8 @@ describe("workflow incidents (RL-17, PR 1)", () => {
     expect(text).toContain("https://github.com/org/slotly-a/actions/runs/5")
     expect(text).toContain("[.]github/workflows/evil[.]yml")
     expect(text).toContain("Started by the student from their own repository: yes")
-    expect(text).toContain("Access was NOT revoked automatically")
+    expect(text).toContain("Access: REVOKED")
+    expect(text).not.toContain("NOT revoked")
   })
 
   it("requested, completed and a redelivery of the same run: no duplicate record and no second message", async () => {
@@ -191,18 +192,20 @@ describe("workflow incidents (RL-17, PR 1)", () => {
     expect((await sweepIncidents(w.incidents)).sent).toBe(1)
   })
 
-  it("a failed record does not stop the normal handling and is logged with a code only (no detail)", async () => {
+  it("a failed record is tried again, then thrown so that the claim is freed; the log holds a code only (no detail)", async () => {
     const err = vi.spyOn(console, "error").mockImplementation(() => undefined)
     const w = incidentWorld(OWNERS)
     w.store.record = async () => {
       throw new DbError("rpc repo_incident_record", "secret detail org/secret-name student-a", "23503")
     }
-    const t = await feed(w, workflowRunPayload({ repoId: 900, runId: 5, path: FOREIGN }))
-    expect(t.deps.store.findActiveSprintRun).toHaveBeenCalled()
+    const t = incidentTicketDeps(w.incidents)
+    const payload = workflowRunPayload({ repoId: 900, runId: 5, path: FOREIGN })
+    await expect(handleTicketEvent(t.deps, "workflow_run", payload.action, payload)).rejects.toBeInstanceOf(DbError)
     const logged = err.mock.calls.flat().join(" ")
     expect(logged).toContain("record failed")
     expect(logged).toContain("code=23503")
     expect(logged).not.toMatch(/secret|student-a/)
+    expect(w.revokeCalls).toHaveLength(0)
   })
 
   it("an error of the normal handling does not undo the record", async () => {

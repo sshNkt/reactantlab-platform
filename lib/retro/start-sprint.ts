@@ -8,6 +8,8 @@ export type StartNextOutcome =
   | { ok: false; reason: "no_run" | "not_completed" | "last_sprint" | "no_feedback" }
 
 export type StartSprintDeps = {
+  /** RL-17: access to a repository of this user was taken away (`sprint_runs.access_revoked_at`): the next sprint is not started (`start_next_sprint` does not know the mark). */
+  hasRevokedAccess(userId: string): Promise<boolean>
   /**
    * Writes Work on next of the last finished sprint into the team memory (`ensureWorkOnNext`), so that the standup of the new sprint can read it.
    * Optional; idempotent. It runs BEFORE the new sprint run and its standups are created. A failure is logged and the start goes on.
@@ -23,6 +25,9 @@ export type StartSprintResult = { ok: true; sprintRunId: string } | { ok: false 
 
 /** Idempotent: a second click finds the run created by the first and repeats only the idempotent `ensureTicketRuns`. */
 export async function startNextSprint(deps: StartSprintDeps, userId: string): Promise<StartSprintResult> {
+  // Before anything is written (the note of the team memory included). Not atomic with `start_next_sprint`: a start that passed this check in the
+  // same instant as the revoke creates a run without the mark; the window is accepted: that run is reconciled against an archived repository (errors are logged, nothing is written to GitHub) until the next `markRevoked` of the repository or the owner's SQL (docs/ops/org-protection.md) marks it.
+  if (await deps.hasRevokedAccess(userId)) return { ok: false }
   // A note that was not written must not keep the student from the next sprint: the retro screen has already tried to write it, the standup just has no addendum.
   try {
     await deps.saveWorkOnNext?.(userId)

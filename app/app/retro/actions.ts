@@ -57,6 +57,7 @@ export async function startNextSprintAction(): Promise<RetroActionState> {
           const last = await store.lastFinishedRun(id)
           if (last) await ensureWorkOnNext(createSupabaseMemoryStore(), { userId: id, sprintRunId: last.id, sprintPosition: last.position })
         },
+        hasRevokedAccess: (id) => store.hasRevokedAccess(id),
         startNext: (id) => store.startNext(id),
         ensureTicketRuns: (runId) => ensureTicketRuns({ store: ticketStore, standups: createSupabaseStandupWriter() }, runId),
       },

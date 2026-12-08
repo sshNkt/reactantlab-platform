@@ -7,7 +7,7 @@ const incidents = vi.hoisted(() => vi.fn())
 
 vi.mock("next/server", () => ({ after: () => undefined }))
 vi.mock("@/lib/account/server", () => ({ runDeletionSweep: deletion }))
-vi.mock("@/lib/incidents/server", () => ({ runIncidentSweep: incidents }))
+vi.mock("@/lib/incidents/server", () => ({ runIncidentSweep: incidents, runRevokeSweep: async () => null }))
 vi.mock("@/lib/tickets/cron", () => ({
   handleCron: async (_r: Request, opts: { whilePaused: () => Promise<void>; sweep: () => Promise<unknown> }) => {
     captured.opts = opts
