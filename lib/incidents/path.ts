@@ -14,6 +14,8 @@ const REF_HEADS = "refs/heads/"
 export type RunPathKind = "grade" | "github_run" | "foreign" | "ambiguous" | "check"
 
 const WORKFLOW_FILE_END = /\.ya?ml$/
+/** A branch name that may be asked of GitHub as a file name: plain characters only (no `#`, `%`, `?`, `@`, space, non-ASCII: those could change the request). */
+const SAFE_FILE_BRANCH = /^[A-Za-z0-9._-]+\.ya?ml$/
 const REF_FORM = `${REF_MARK}refs/`
 
 /** What is left of `grade.yml@...` after a known ref was cut off and it is still not grade.yml: a file with a workflow name is foreign, anything else is unclear. */
@@ -29,7 +31,8 @@ const leftover = (rest: string): RunPathKind => (WORKFLOW_FILE_END.test(rest) ? 
  *  - the first `@refs/...` is cut (a ref such as `refs/pull/1/merge`): the rest is grade.yml = grade; anything else (`grade.yml@x.yml@refs/heads/main`) is
  *    a file with a workflow name = foreign, otherwise ambiguous;
  *  - the path ends with `@<headBranch>` (also given as `refs/heads/...`): the rest is grade.yml = grade, except a branch that looks like a workflow file
- *    name (no `/`, ends with .yml/.yaml): `check`, since `grade.yml@x.yml` may also be a real file; the rest is not grade.yml = foreign/ambiguous as above;
+ *    name (no `/`, ends with .yml/.yaml): `check` when the name has only letters, digits, `.`, `_`, `-` (`grade.yml@x.yml` may also be a real file),
+ *    `ambiguous` for any other name (`a#b.yml`, `a%23b.yml`, a space, `@`, non-ASCII: no request to GitHub is made for it); the rest is not grade.yml = foreign/ambiguous as above;
  *  - no known ref: a suffix with a `/` is a ref (a workflow file has no `/`) = grade; a suffix with .yml/.yaml is a file named `grade.yml@...` = foreign;
  *    an empty suffix or any other suffix is ambiguous;
  *  - any other path (`grade.yml.evil.yml`, `evil.yml@refs/heads/main`): foreign.
@@ -49,7 +52,8 @@ export function classifyRunPath(path: string, headBranch: string | null = null):
   if (branch !== "" && path.endsWith(tail)) {
     const rest = path.slice(0, path.length - tail.length)
     if (rest !== GRADE_WORKFLOW_PATH) return leftover(rest)
-    return !branch.includes("/") && WORKFLOW_FILE_END.test(branch) ? "check" : "grade"
+    if (branch.includes("/") || !WORKFLOW_FILE_END.test(branch)) return "grade"
+    return SAFE_FILE_BRANCH.test(branch) ? "check" : "ambiguous"
   }
   const suffix = path.slice(head.length)
   if (suffix.includes("/")) return "grade"

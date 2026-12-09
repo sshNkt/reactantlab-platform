@@ -136,7 +136,7 @@ export function createSupabaseIncidentStore(db = createAdminClient()): IncidentS
       if (error) fail("sprint_runs select", error)
       return (data ?? []).length > 0
     },
-    async markRevoked(repoId): Promise<MarkedRevoked> {
+    async markRevoked(repoId, exceptId = null): Promise<MarkedRevoked> {
       const at = new Date().toISOString()
       // https://supabase.com/docs/reference/javascript/update ; only rows that are not marked yet (the first time stays).
       const runs = await db.from("sprint_runs").update({ access_revoked_at: at }).eq("repo_id", repoId).is("access_revoked_at", null)
@@ -152,7 +152,7 @@ export function createSupabaseIncidentStore(db = createAdminClient()): IncidentS
         .select("id, notified_at, suppressed_at")
       if (rows.error) fail("repo_incidents update", rows.error)
       const changed = rows.data ?? []
-      return { rows: changed.length, needsNote: changed.some((r) => (r.notified_at ?? null) !== null || (r.suppressed_at ?? null) !== null) }
+      return { rows: changed.length, needsNote: changed.some((r) => r.id !== exceptId && ((r.notified_at ?? null) !== null || (r.suppressed_at ?? null) !== null)) }
     },
     async listPendingRevokes(window, sinceMs) {
       const { data, error } = await db

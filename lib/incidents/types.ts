@@ -43,7 +43,7 @@ export const isRevokable = (c: { kind: IncidentKind; by_student: boolean }): boo
 
 export type UnsentCandidate = { id: string; repo_id: number; by_student: boolean; created_at: number }
 
-/** What `markRevoked` changed: the incidents that got `revoked_at` now. `needsNote`: one of them was already told about ("NOT revoked yet") or is suppressed (never told), so the owner needs the short "access revoked" message. */
+/** What `markRevoked` changed: the incidents that got `revoked_at` now. `needsNote`: one of them (the incident of the caller excepted) was already told about ("NOT revoked yet") or is suppressed (never told), so the owner needs the short "access revoked" message. */
 export type MarkedRevoked = { rows: number; needsNote: boolean }
 
 /** An incident of a student's own run whose access is not taken away yet (`revoked_at` is null). */
@@ -75,8 +75,9 @@ export type IncidentStore = {
   /**
    * Access of this repository was taken away: `access_revoked_at` on EVERY sprint run with this `repo_id` (the repository is shared by both
    * sprints) and `revoked_at` on its incidents of the student's own runs. Idempotent; sets only what is not set yet and says what it set now.
+   * `exceptId`: the incident of the caller (it has its own message): it is marked too, but does not count for `needsNote`.
    */
-  markRevoked(repoId: number): Promise<MarkedRevoked>
+  markRevoked(repoId: number, exceptId?: string | null): Promise<MarkedRevoked>
   /**
    * The oldest `window` incidents of a student's own run (not `github_run`) with `revoked_at` null AND `created_at` not before `sinceMs` (older
    * ones are left to the owner, see REVOKE_SWEEP_MAX_AGE_MS); rows of an account whose deletion was confirmed are left out.

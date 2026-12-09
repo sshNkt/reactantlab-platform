@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { handleTicketEvent } from "@/lib/tickets/handle-event"
-import { classifyRun, handleWorkflowIncident, sweepIncidents, INCIDENT_MIN_AGE_SECONDS } from "@/lib/incidents/incident"
+import { classifyRunPath } from "@/lib/incidents/path"
+import { handleWorkflowIncident, sweepIncidents, INCIDENT_MIN_AGE_SECONDS } from "@/lib/incidents/incident"
 import { DbError } from "@/lib/tickets/errors"
 import { incidentTicketDeps, incidentWorld, workflowRunPayload, type FakeOwner } from "./stubs/incident-world"
 
@@ -16,14 +17,22 @@ const feed = (w: ReturnType<typeof incidentWorld>, payload: ReturnType<typeof wo
   return handleTicketEvent(t.deps, "workflow_run", payload.action, payload).then(() => t)
 }
 
-describe("classifyRun", () => {
-  it("grade.yml (also with a ref suffix) is no incident; dynamic/ is GitHub's; the rest is foreign; no path is nothing", () => {
-    expect(classifyRun({ path: ".github/workflows/grade.yml" })).toBeNull()
-    expect(classifyRun({ path: ".github/workflows/grade.yml@refs/heads/main" })).toBeNull()
-    expect(classifyRun({ path: "dynamic/dependabot/dependabot-updates" })).toBe("github_run")
-    expect(classifyRun({ path: FOREIGN })).toBe("foreign_workflow")
-    expect(classifyRun({ path: ".github/workflows/grade.yml.evil.yml" })).toBe("foreign_workflow")
-    expect(classifyRun({})).toBeNull()
+describe("classifyRunPath", () => {
+  it("grade.yml (also with a ref suffix) is grade; dynamic/ is GitHub's; the rest is foreign", () => {
+    expect(classifyRunPath(".github/workflows/grade.yml")).toBe("grade")
+    expect(classifyRunPath(".github/workflows/grade.yml@refs/heads/main")).toBe("grade")
+    expect(classifyRunPath("dynamic/dependabot/dependabot-updates")).toBe("github_run")
+    expect(classifyRunPath(FOREIGN)).toBe("foreign")
+    expect(classifyRunPath(".github/workflows/grade.yml.evil.yml")).toBe("foreign")
+  })
+  it("a branch that looks like a file name: plain name = check, any other characters = ambiguous", () => {
+    const p = (b: string) => classifyRunPath(`.github/workflows/grade.yml@${b}`, b)
+    expect(p("x.yml")).toBe("check")
+    expect(p("a#b.yml")).toBe("ambiguous")
+    expect(p("a%23b.yml")).toBe("ambiguous")
+    expect(p("a b.yml")).toBe("ambiguous")
+    expect(p("é.yml")).toBe("ambiguous")
+    expect(p("main")).toBe("grade")
   })
 })
 

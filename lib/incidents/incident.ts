@@ -12,15 +12,6 @@ import { isRevokable, type IncidentDeps, type IncidentKind, type IncidentOwner, 
 /** workflow_run actions that record an incident: `requested` is the first sign of a run, `completed` is the safety net (the unique key stops a repeat). */
 const RECORD_ACTIONS = ["requested", "completed"]
 
-/** null = not an incident (the grade workflow, or no usable path). https://docs.github.com/en/webhooks/webhook-events-and-payloads#workflow_run (`path`) */
-export function classifyRun(run: Obj): IncidentKind | null {
-  const path = str(run.path)
-  if (path === null) return null
-  const kind = classifyRunPath(path, str(run.head_branch))
-  // `check` (a branch that looks like a file name) needs GitHub: here it counts as not grade (the handler resolves it, `resolveCheckedPath`).
-  return kind === "grade" ? null : kind === "github_run" ? "github_run" : "foreign_workflow"
-}
-
 /** The window of the limits below (a sliding hour). */
 export const INCIDENT_LIMIT_WINDOW_MS = 60 * 60 * 1000
 /**
@@ -117,12 +108,12 @@ const startedByStudent = (run: RunInfo, owner: IncidentOwner): boolean =>
   run.headRepoId === run.repoId && run.actorId === owner.github_id && (run.triggeringActorId === null || run.triggeringActorId === owner.github_id)
 
 /**
- * The short "access revoked" message is due when THIS call took access away (`done`), or when the marks were completed now for OTHER rows (`own` = how many
- * of the marked rows are the incident of the caller itself, 0 or 1) that the owner was told about as "not revoked yet" or that are suppressed
+ * The short "access revoked" message is due when THIS call took access away (`done`), or when the marks were completed now for OTHER rows (the incident of
+ * the caller is not counted in `needsNote`: `revokeAttempt(..., exceptId)`) that the owner was told about as "not revoked yet" or that are suppressed
  * (`needsNote`, also with `already`: a mark that stopped halfway earlier). The rows get `revoked_at` once, so a later call has nothing to mark: one
  * message per repository. A failure of the send is not repeated: that needs a state to keep, i.e. a migration.
  */
-const revokedNoteDue = (attempt: RevokeAttempt, own: number): boolean => attempt.result === "done" || (attempt.needsNote && attempt.marked > own)
+const revokedNoteDue = (attempt: RevokeAttempt): boolean => attempt.result === "done" || attempt.needsNote
 
 /** The run comes from another repository than the one that got the event (`head_repository.id` differs); an unknown head repository is not a fork. */
 const isForkRun = (run: RunInfo): boolean => run.headRepoId !== null && run.headRepoId !== run.repoId
@@ -163,7 +154,7 @@ async function processIncident(deps: IncidentDeps, run: RunInfo, kind: IncidentK
   if (recent !== null && recent.rows >= INCIDENT_ROWS_PER_HOUR) {
     console.warn(`[incidents] row limit reached, run not recorded: rows=${recent.rows} limit=${INCIDENT_ROWS_PER_HOUR}`)
     // Not recorded, so "first time" cannot be told: the revoke is tried (the bucket of the student is full, which a real revoke has long answered).
-    if (revokable && revokedNoteDue(await revokeAttempt(deps, run.repoId, owner), 0)) await sendRevokedNote(deps, owner, run.repoId)
+    if (revokable && revokedNoteDue(await revokeAttempt(deps, run.repoId, owner))) await sendRevokedNote(deps, owner, run.repoId)
     return
   }
   const recorded = await recordWithRetry(deps, { user_id: owner.user_id, repo_id: run.repoId, run_id: run.runId, path: run.path, event: run.event, kind, by_student: byStudent })
@@ -180,8 +171,8 @@ async function processIncident(deps: IncidentDeps, run: RunInfo, kind: IncidentK
   // The incident message says what happened to the access (it is built after the revoke). When this incident sends no message of its own
   // (suppressed over the limit) a real revoke ("done") is told by the short message, so the owner always learns of a revoke.
   const tells = recorded.created && !suppressed && recorded.id !== null
-  const attempt = recorded.created && revokable ? await revokeAttempt(deps, run.repoId, owner) : null
-  if (attempt !== null && !tells && revokedNoteDue(attempt, 1)) await sendRevokedNote(deps, owner, run.repoId)
+  const attempt = recorded.created && revokable ? await revokeAttempt(deps, run.repoId, owner, undefined, recorded.id) : null
+  if (attempt !== null && !tells && revokedNoteDue(attempt)) await sendRevokedNote(deps, owner, run.repoId)
   if (tells && recorded.id !== null) await notifyIncident(deps, recorded.id)
 }
 

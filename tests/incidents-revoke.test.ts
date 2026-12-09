@@ -14,6 +14,7 @@ import { sweepRevokes, REVOKE_SWEEP_LIMIT, REVOKE_SWEEP_MAX_AGE_MS } from "@/lib
 import { INCIDENT_ROWS_PER_HOUR, sweepIncidents } from "@/lib/incidents/incident"
 import { buildIncidentMessage, LAST_MESSAGE_LINE } from "@/lib/incidents/message"
 import { classifyRunPath } from "@/lib/incidents/path"
+import { createGradeFileGithub, encodeContentsPath } from "@/lib/incidents/github"
 import { GithubRateLimitError } from "@/lib/tickets/errors"
 import { FakeSupabase } from "./stubs/fake-supabase"
 import { BOT_ID, incidentTicketDeps, incidentWorld, workflowRunPayload, type FakeOwner } from "./stubs/incident-world"
@@ -522,6 +523,56 @@ describe("grade.yml against main (RL-17, PR 2)", () => {
     }
     expect(paused.githubCalls).toHaveLength(0)
     expect(fork.githubCalls).toHaveLength(0)
+  })
+
+  it.each([["a#b.yml"], ["a%23b.yml"], ["a b.yml"]])("a branch %s (not a plain file name): no request to GitHub, a notice only, access is not taken away", async (branch) => {
+    quiet()
+    const w = incidentWorld(OWNERS)
+    await feed(w, workflowRunPayload({ repoId: 900, runId: 5, path: `${GRADE}@${branch}`, headBranch: branch, actorId: 42 }))
+    expect(w.githubCalls).toEqual([])
+    expect(w.rows).toHaveLength(1)
+    expect(w.rows[0]).toMatchObject({ kind: "foreign_workflow", by_student: false })
+    expect(w.revokeCalls).toHaveLength(0)
+    expect(w.sent).toHaveLength(1)
+  })
+
+  it("a plain branch x.yml: exactly one Contents read; a file that exists takes access away for the student's run, no file = grade", async () => {
+    quiet()
+    const found = incidentWorld(OWNERS)
+    found.files.literal.add(`${GRADE}@x.yml@head-sha`)
+    await feed(found, workflowRunPayload({ repoId: 900, runId: 5, path: `${GRADE}@x.yml`, headBranch: "x.yml", actorId: 42 }))
+    expect(found.githubCalls).toEqual([`file:${GRADE}@x.yml@head-sha`])
+    expect(found.rows[0]).toMatchObject({ kind: "foreign_workflow", by_student: true })
+    expect(found.revokeCalls).toHaveLength(1)
+    const missing = incidentWorld(OWNERS)
+    await feed(missing, workflowRunPayload({ repoId: 900, runId: 5, path: `${GRADE}@x.yml`, headBranch: "x.yml", actorId: 42 }))
+    expect(missing.githubCalls.filter((c) => c.startsWith("file:"))).toEqual([`file:${GRADE}@x.yml@head-sha`])
+    expect(missing.rows).toHaveLength(0)
+    expect(missing.revokeCalls).toHaveLength(0)
+  })
+
+  it("the path of the Contents request is encoded by segments, once: slashes stay, # % @ and spaces are escaped; grade.yml is unchanged", async () => {
+    expect(encodeContentsPath(GRADE)).toBe(GRADE)
+    expect(encodeContentsPath(`${GRADE}@a#b.yml`)).toBe(".github/workflows/grade.yml%40a%23b.yml")
+    expect(encodeContentsPath(`${GRADE}@a%23b.yml`)).toBe(".github/workflows/grade.yml%40a%2523b.yml")
+    expect(encodeContentsPath(".github/workflows/a b?.yml")).toBe(".github/workflows/a%20b%3F.yml")
+    const request = vi.fn(async () => ({ data: { type: "file", sha: "abc" } }))
+    const gh = createGradeFileGithub(async () => ({ request }) as never)
+    expect(await gh.fileBlobSha("org/repo", `${GRADE}@a#b.yml`, "sha1")).toBe("abc")
+    expect(request).toHaveBeenCalledWith("GET /repos/{owner}/{repo}/contents/{+path}", { owner: "org", repo: "repo", path: ".github/workflows/grade.yml%40a%23b.yml", ref: "sha1" })
+  })
+
+  it("the incident of the caller itself (suppressed over the limit) does not make an extra short message when the other marked row was never told about", async () => {
+    quiet()
+    const w = incidentWorld(OWNERS)
+    for (const runId of [1, 2, 3]) await feed(w, workflowRunPayload({ repoId: 900, runId, path: FOREIGN, actorId: 42 }))
+    expect(w.sent).toHaveLength(3)
+    // an unsent, unmarked row of the same student (the message is still to come), then a run that is suppressed by the limit
+    w.rows.push({ ...w.rows[0], id: "pending", run_id: 10, notified_at: null, suppressed_at: null, revoked_at: null })
+    await feed(w, workflowRunPayload({ repoId: 900, runId: 4, path: FOREIGN, actorId: 42 }))
+    expect(w.rows.at(-1)?.suppressed_at).not.toBeNull()
+    expect(w.rows.find((r) => r.id === "pending")?.revoked_at).not.toBeNull()
+    expect(w.sent).toHaveLength(3)
   })
 
   it("a rate limit during the literal file check is saved as a pause and the run is a notice", async () => {

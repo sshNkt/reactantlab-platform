@@ -19,17 +19,17 @@ export async function tryRevoke(deps: IncidentDeps, repoId: number, owner: Incid
   return (await revokeAttempt(deps, repoId, owner, canUnarchive)).result
 }
 
-/** `needsNote`: the rows that got `revoked_at` in THIS call include one the owner was told about as "not revoked yet" (or one that is suppressed). */
+/** `needsNote`: the rows that got `revoked_at` in THIS call, the incident of the caller itself NOT counted (`exceptId`), include one the owner was told about as "not revoked yet" (or one that is suppressed). */
 /** `marked`: how many incidents got `revoked_at` in THIS call (the incident of the caller itself included when it is a student's own run). */
 export type RevokeAttempt = { result: RevokeResult; needsNote: boolean; marked: number }
 
 /** `tryRevoke` with what the caller needs to decide on the short "access revoked" message (see `sendRevokedNote`). Never throws. */
-export async function revokeAttempt(deps: IncidentDeps, repoId: number, owner: IncidentOwner, canUnarchive?: () => boolean): Promise<RevokeAttempt> {
+export async function revokeAttempt(deps: IncidentDeps, repoId: number, owner: IncidentOwner, canUnarchive?: () => boolean, exceptId: string | null = null): Promise<RevokeAttempt> {
   if (!deps.access) return { result: "unavailable", needsNote: false, marked: 0 }
   try {
     if (await deps.store.isRevoked(repoId)) {
       // The repository is revoked already, but this incident (a second run, or a mark that stopped halfway) may not carry the mark yet: `markRevoked` is idempotent.
-      const marked = await deps.store.markRevoked(repoId)
+      const marked = await deps.store.markRevoked(repoId, exceptId)
       return { result: "already", needsNote: marked.needsNote, marked: marked.rows }
     }
     if (await deps.pause?.isPaused()) {
@@ -45,7 +45,7 @@ export async function revokeAttempt(deps: IncidentDeps, repoId: number, owner: I
       console.warn(`[incidents] revoke refused: code=${outcome.code}`)
       return { result: "failed", needsNote: false, marked: 0 }
     }
-    const marked = await deps.store.markRevoked(repoId)
+    const marked = await deps.store.markRevoked(repoId, exceptId)
     console.info("[incidents] access revoked and repository archived")
     return { result: "done", needsNote: marked.needsNote, marked: marked.rows }
   } catch (error) {

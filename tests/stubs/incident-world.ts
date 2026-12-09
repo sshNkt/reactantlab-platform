@@ -79,7 +79,7 @@ export function incidentWorld(owners: Record<number, FakeOwner>, clock: { now: n
     async isRevoked(repoId) {
       return marks.has(repoId)
     },
-    async markRevoked(repoId) {
+    async markRevoked(repoId, exceptId = null) {
       marks.add(repoId)
       if (state.failMarkRows) {
         state.failMarkRows = false
@@ -87,7 +87,7 @@ export function incidentWorld(owners: Record<number, FakeOwner>, clock: { now: n
       }
       const changed = rows.filter((r) => r.repo_id === repoId && r.by_student && r.kind !== "github_run" && r.revoked_at === null)
       for (const r of changed) r.revoked_at = clock.now
-      return { rows: changed.length, needsNote: changed.some((r) => r.notified_at !== null || r.suppressed_at !== null) }
+      return { rows: changed.length, needsNote: changed.some((r) => r.id !== exceptId && (r.notified_at !== null || r.suppressed_at !== null)) }
     },
     async listPendingRevokes(window, sinceMs) {
       return rows
