@@ -18,7 +18,6 @@ function split(fullName: string): { owner: string; repo: string } | null {
  * Real reads for the comparison of grade.yml (permission Contents: read, which the App has). Documentation:
  *  - get repository content: https://docs.github.com/en/rest/repos/contents#get-repository-content (`path` with its slashes, query `ref` = branch, tag or commit sha;
  *    a file answers an object with `type: "file"` and the git blob `sha`; a directory answers an array; a missing path or ref answers 404)
- *  - list commits: https://docs.github.com/en/rest/commits/commits#list-commits (query `sha` = branch or commit, `path`, `per_page`; each item has `sha`)
  *  - rate limit (403 / 429 with x-ratelimit-remaining: 0 or retry-after): https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#exceeding-the-rate-limit
  *    -> thrown as GithubRateLimitError (see lib/tickets/errors.ts).
  * A 404 of the content is `null`. Any other error is thrown, a 403 that is not a rate limit included (the caller logs it and goes on).
@@ -46,13 +45,6 @@ export function createGradeFileGithub(getClient: () => Promise<InstallationClien
         if (statusOf(e) === 404) return null
         throw e
       }
-    },
-    async fileCommits(repoFullName, path, branch, limit) {
-      const target = split(repoFullName)
-      if (target === null) return []
-      const { data } = await request("GET /repos/{owner}/{repo}/commits", { ...target, sha: branch, path, per_page: Math.max(1, Math.min(100, Math.floor(limit))) })
-      if (!Array.isArray(data)) return []
-      return data.flatMap((c) => (typeof (c as { sha?: unknown }).sha === "string" ? [(c as { sha: string }).sha] : []))
     },
   }
 }

@@ -4,8 +4,8 @@
  */
 export type IncidentKind = "foreign_workflow" | "github_run" | "modified_grade"
 
-/** `repo` = `<org>/<repo>` from sprint_runs.repo (needed to take access away); null if the run has no name. */
-export type IncidentOwner = { user_id: string; github_id: number; repo: string | null }
+/** `repo` = `<org>/<repo>` from sprint_runs.repo (needed to take access away); null if the run has no name. `login` = users.github_login (for the message about a revoke). */
+export type IncidentOwner = { user_id: string; github_id: number; repo: string | null; login: string | null }
 
 export type NewIncident = {
   user_id: string
@@ -43,6 +43,9 @@ export const isRevokable = (c: { kind: IncidentKind; by_student: boolean }): boo
 
 export type UnsentCandidate = { id: string; repo_id: number; by_student: boolean; created_at: number }
 
+/** What `markRevoked` changed: the incidents that got `revoked_at` now. `needsNote`: one of them was already told about ("NOT revoked yet") or is suppressed (never told), so the owner needs the short "access revoked" message. */
+export type MarkedRevoked = { rows: number; needsNote: boolean }
+
 /** An incident of a student's own run whose access is not taken away yet (`revoked_at` is null). */
 export type PendingRevoke = { id: string; repo_id: number; created_at: number }
 
@@ -71,11 +74,14 @@ export type IncidentStore = {
   isRevoked(repoId: number): Promise<boolean>
   /**
    * Access of this repository was taken away: `access_revoked_at` on EVERY sprint run with this `repo_id` (the repository is shared by both
-   * sprints) and `revoked_at` on its incidents of the student's own runs. Idempotent; sets only what is not set yet.
+   * sprints) and `revoked_at` on its incidents of the student's own runs. Idempotent; sets only what is not set yet and says what it set now.
    */
-  markRevoked(repoId: number): Promise<void>
-  /** The oldest `window` incidents of a student's own run (not `github_run`) with `revoked_at` null; rows of an account whose deletion was confirmed are left out. */
-  listPendingRevokes(window: number): Promise<PendingRevoke[]>
+  markRevoked(repoId: number): Promise<MarkedRevoked>
+  /**
+   * The oldest `window` incidents of a student's own run (not `github_run`) with `revoked_at` null AND `created_at` not before `sinceMs` (older
+   * ones are left to the owner, see REVOKE_SWEEP_MAX_AGE_MS); rows of an account whose deletion was confirmed are left out.
+   */
+  listPendingRevokes(window: number, sinceMs: number): Promise<PendingRevoke[]>
   /** Marks an unsent incident as suppressed (over the message limit): nobody sends it. */
   suppress(id: string): Promise<void>
   /** `repo_incidents_redact_expired`: blanks the path of old rows; returns the number of rows changed. */
@@ -107,12 +113,10 @@ export type AccessRevoker = {
   revoke(target: { repo: string; repoId: number }, githubId: number, canUnarchive?: () => boolean): Promise<RevokeOutcome>
 }
 
-/** Reads of GitHub for the comparison of grade.yml (Contents: read). Every method throws on an error except a 404, which is `null`. */
+/** Reads of GitHub for the comparison of grade.yml (Contents: read). Throws on an error except a 404, which is `null`. */
 export type GradeFileGithub = {
   /** Blob sha of the file at `ref` (a branch or a commit sha), `null` when the file or the ref is not found (404). */
   fileBlobSha(repoFullName: string, path: string, ref: string): Promise<string | null>
-  /** Shas of the commits of `branch` that changed `path`, newest first, at most `limit`. */
-  fileCommits(repoFullName: string, path: string, branch: string, limit: number): Promise<string[]>
 }
 
 export type PauseLike = { isPaused(): Promise<boolean>; remember(error: unknown): Promise<void> }

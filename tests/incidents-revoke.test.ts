@@ -8,11 +8,12 @@ import { createSupabaseIncidentStore } from "@/lib/incidents/store"
 import { createSupabaseStartStore } from "@/lib/projects/store"
 import { createSupabaseRetroStore } from "@/lib/retro/store"
 import { createSupabaseTicketStore } from "@/lib/tickets/supabase-store"
+import { createSupabaseChatStore } from "@/lib/chat/store"
 import { createSupabaseReviewStore } from "@/lib/reviews/supabase-store"
-import { sweepRevokes, REVOKE_SWEEP_LIMIT } from "@/lib/incidents/revoke"
-import { INCIDENT_ROWS_PER_HOUR } from "@/lib/incidents/incident"
+import { sweepRevokes, REVOKE_SWEEP_LIMIT, REVOKE_SWEEP_MAX_AGE_MS } from "@/lib/incidents/revoke"
+import { INCIDENT_ROWS_PER_HOUR, sweepIncidents } from "@/lib/incidents/incident"
 import { buildIncidentMessage, LAST_MESSAGE_LINE } from "@/lib/incidents/message"
-import { isGradeRunPath } from "@/lib/incidents/path"
+import { classifyRunPath } from "@/lib/incidents/path"
 import { GithubRateLimitError } from "@/lib/tickets/errors"
 import { FakeSupabase } from "./stubs/fake-supabase"
 import { BOT_ID, incidentTicketDeps, incidentWorld, workflowRunPayload, type FakeOwner } from "./stubs/incident-world"
@@ -176,7 +177,12 @@ describe("taking access away (RL-17, PR 2)", () => {
     w.state.failRevoke = false
     await feed(w, workflowRunPayload({ repoId: 900, runId: 5, path: FOREIGN, actorId: 42 }))
     expect(w.marks.has(900)).toBe(true)
-    expect(w.sent).toHaveLength(3)
+    // the run is suppressed (no message of its own), so the revoke that was really done is told by the short message (one)
+    expect(w.sent).toHaveLength(4)
+    expect(w.sent[3]).toContain("access revoked")
+    await sweepRevokes(w.incidents)
+    await sweepRevokes(w.incidents)
+    expect(w.sent).toHaveLength(4)
   })
 
   it("over the row limit the run is not recorded but access is still taken away (the student's own bucket is counted apart from strangers')", async () => {
@@ -195,6 +201,8 @@ describe("taking access away (RL-17, PR 2)", () => {
     await feed(x, workflowRunPayload({ repoId: 900, runId: 2000, path: FOREIGN, actorId: 42 }))
     expect(x.rows).toHaveLength(INCIDENT_ROWS_PER_HOUR)
     expect(x.marks.has(900)).toBe(true)
+    // no row, no message of its own: the revoke is told by the short message
+    expect(x.sent.at(-1)).toContain("access revoked")
   })
 
   it("a second incident after the revoke (one push with two workflows): both rows carry the mark, both messages say REVOKED, the cron has nothing to do and sends nothing", async () => {
@@ -217,12 +225,15 @@ describe("taking access away (RL-17, PR 2)", () => {
     await feed(w, workflowRunPayload({ repoId: 900, runId: 1, path: FOREIGN, actorId: 42 }))
     expect(w.rows[0].revoked_at).toBeNull()
     expect(w.revokeCalls).toHaveLength(1)
-    const before = w.sent.length
+    expect(w.sent[0]).toContain("NOT revoked yet")
     expect(await sweepRevokes(w.incidents)).toEqual({ checked: 1, revoked: 0, failed: 0 })
     expect(w.rows[0].revoked_at).not.toBeNull()
     expect(w.revokeCalls).toHaveLength(1)
-    expect(w.sent).toHaveLength(before)
+    // the owner was told "not revoked yet": the finishing sends the short message, once
+    expect(w.sent).toHaveLength(2)
+    expect(w.sent[1]).toContain("access revoked")
     expect((await sweepRevokes(w.incidents)).checked).toBe(0)
+    expect(w.sent).toHaveLength(2)
   })
 
   it("the third message of the hour warns that the next ones are suppressed; the first two do not", async () => {
@@ -264,6 +275,22 @@ describe("taking access away (RL-17, PR 2)", () => {
     expect((await sweepRevokes(slow)).checked).toBe(2)
   })
 
+  it("a revoke done by the cron for an incident that was never told about adds no second message: the incident message says REVOKED itself", async () => {
+    quiet()
+    const w = incidentWorld(OWNERS)
+    w.state.failRevoke = true
+    w.state.failSend = true
+    await feed(w, workflowRunPayload({ repoId: 900, runId: 5, path: FOREIGN, actorId: 42 }))
+    w.state.failSend = false
+    w.state.failRevoke = false
+    expect((await sweepRevokes(w.incidents)).revoked).toBe(1)
+    expect(w.sent).toHaveLength(0)
+    w.clock.now += 200_000
+    await sweepIncidents(w.incidents)
+    expect(w.sent).toHaveLength(1)
+    expect(w.sent[0]).toContain("Access: REVOKED")
+  })
+
   it("the cron does nothing in the pause", async () => {
     quiet()
     const w = incidentWorld(OWNERS)
@@ -301,16 +328,15 @@ describe("the record of an incident is not lost (RL-17, audit of PR 1)", () => {
 
 describe("grade.yml against main (RL-17, PR 2)", () => {
   const grade = (o: Partial<Parameters<typeof workflowRunPayload>[0]> = {}) => workflowRunPayload({ repoId: 900, runId: 7, path: GRADE, event: "pull_request", actorId: 42, headSha: "h1", ...o })
-  const world = (blobs: Record<string, string>, history: string[] = []) => {
+  const world = (blobs: Record<string, string>) => {
     const w = incidentWorld(OWNERS)
     w.files.blobs = blobs
-    w.files.history = history
     return w
   }
 
   it("a changed grade.yml on a pull request: an incident of its own kind and access is revoked", async () => {
     quiet()
-    const w = world({ h1: "evil", main: "good" }, ["c1"])
+    const w = world({ h1: "evil", main: "good" })
     await feed(w, grade())
     expect(w.rows).toHaveLength(1)
     expect(w.rows[0]).toMatchObject({ kind: "modified_grade", by_student: true })
@@ -321,7 +347,7 @@ describe("grade.yml against main (RL-17, PR 2)", () => {
   it("a changed grade.yml run by push or workflow_dispatch from a branch without a PR is compared too", async () => {
     quiet()
     for (const event of ["push", "workflow_dispatch"]) {
-      const w = world({ h1: "evil", main: "good" }, ["c1"])
+      const w = world({ h1: "evil", main: "good" })
       await feed(w, grade({ event }))
       expect(w.rows[0]?.kind).toBe("modified_grade")
       expect(w.revokeCalls).toHaveLength(1)
@@ -336,19 +362,13 @@ describe("grade.yml against main (RL-17, PR 2)", () => {
     expect(w.githubCalls).toEqual(["blob:h1", "blob:main"])
   })
 
-  it("an older version of main (a branch from before the template was updated) is not an incident", async () => {
+  it("any difference from main is a violation: a version that main had before (an old branch after a template update) is an incident, no history is read", async () => {
     quiet()
-    const w = world({ h1: "old", main: "new", c2: "old", c1: "new" }, ["c1", "c2"])
-    await feed(w, grade())
-    expect(w.rows).toHaveLength(0)
-  })
-
-  it("a file that is in no version of the history is an incident; the history is read only when the file differs", async () => {
-    quiet()
-    const w = world({ h1: "x", main: "new", c2: "old", c1: "new" }, ["c1", "c2"])
+    const w = world({ h1: "old", main: "new", c2: "old", c1: "new" })
     await feed(w, grade())
     expect(w.rows).toHaveLength(1)
-    expect(w.githubCalls).toContain("commits")
+    expect(w.rows[0].kind).toBe("modified_grade")
+    expect(w.githubCalls).toEqual(["blob:h1", "blob:main"])
   })
 
   it("a run started by the bot of our App (Kai's PR) is never an incident and GitHub is not asked", async () => {
@@ -367,12 +387,37 @@ describe("grade.yml against main (RL-17, PR 2)", () => {
     expect(w.revokeCalls).toHaveLength(0)
   })
 
-  it("a run from a fork is not compared", async () => {
+  it("a run from a fork with a changed grade.yml: recorded as modified_grade for the owner only, access is never taken away; the file is read through the base repository", async () => {
     quiet()
     const w = world({ h1: "evil", main: "good" })
+    await feed(w, grade({ headRepoId: 5555, actorId: 42 }))
+    expect(w.rows).toHaveLength(1)
+    expect(w.rows[0]).toMatchObject({ kind: "modified_grade", by_student: false })
+    expect(w.revokeCalls).toHaveLength(0)
+    expect(w.marks.size).toBe(0)
+    expect(w.githubRepos).toEqual(["org/secret-name", "org/secret-name"])
+    expect(w.sent).toHaveLength(1)
+    expect(w.sent[0]).toContain("Access: not touched")
+  })
+
+  it("a run from a fork with the same grade.yml: nothing", async () => {
+    quiet()
+    const w = world({ h1: "good", main: "good" })
     await feed(w, grade({ headRepoId: 5555 }))
-    expect(w.githubCalls).toHaveLength(0)
+    expect(w.githubCalls).toEqual(["blob:h1", "blob:main"])
     expect(w.rows).toHaveLength(0)
+  })
+
+  it("a run from a fork whose commit cannot be read (404 or an error): no incident, no revoke, no crash, the normal handling goes on", async () => {
+    quiet()
+    const missing = world({ main: "good" })
+    await feed(missing, grade({ headRepoId: 5555 }))
+    const broken = world({ h1: "evil", main: "good" })
+    broken.state.failGithub = true
+    const t = await feed(broken, grade({ headRepoId: 5555, action: "completed" }))
+    expect(t.deps.store.findActiveSprintRun).toHaveBeenCalled()
+    expect(missing.rows.length + broken.rows.length).toBe(0)
+    expect(missing.revokeCalls.length + broken.revokeCalls.length).toBe(0)
   })
 
   it("during the pause GitHub is not asked", async () => {
@@ -408,7 +453,7 @@ describe("grade.yml against main (RL-17, PR 2)", () => {
   it("a rate limit while comparing is saved as a pause", async () => {
     quiet()
     const w = world({ h1: "evil", main: "good" })
-    w.incidents.github = { fileBlobSha: async () => { throw new GithubRateLimitError(429, 30) }, fileCommits: async () => [] }
+    w.incidents.github = { fileBlobSha: async () => { throw new GithubRateLimitError(429, 30) } }
     await feed(w, grade())
     expect(w.pause.remember).toHaveBeenCalled()
     expect(w.rows).toHaveLength(0)
@@ -422,16 +467,50 @@ describe("grade.yml against main (RL-17, PR 2)", () => {
     expect(w.rows).toHaveLength(0)
   })
 
-  it("the path rule: a ref after `@` is grade.yml, a file called grade.yml@x.yml is not", () => {
-    expect(isGradeRunPath(GRADE)).toBe(true)
-    expect(isGradeRunPath(`${GRADE}@refs/heads/main`)).toBe(true)
-    expect(isGradeRunPath(`${GRADE}@refs/pull/1/merge`)).toBe(true)
-    expect(isGradeRunPath(`${GRADE}@main`)).toBe(true)
-    expect(isGradeRunPath(`${GRADE}@feature/x`)).toBe(true)
-    expect(isGradeRunPath(`${GRADE}@x.yml`)).toBe(false)
-    expect(isGradeRunPath(`${GRADE}@`)).toBe(false)
-    expect(isGradeRunPath(".github/workflows/grade.yml.evil.yml")).toBe(false)
-    expect(isGradeRunPath(".github/workflows/evil.yml@refs/heads/main")).toBe(false)
+  it("a branch called fix.yml: the run of grade.yml is grade, not a foreign workflow (no revoke)", async () => {
+    quiet()
+    const w = world({ h1: "good", main: "good" })
+    await feed(w, grade({ path: `${GRADE}@fix.yml`, headBranch: "fix.yml", event: "push" }))
+    expect(w.rows).toHaveLength(0)
+    expect(w.revokeCalls).toHaveLength(0)
+    expect(w.githubCalls).toEqual(["blob:h1", "blob:main"])
+  })
+
+  it("an ambiguous path (the suffix is not the branch): recorded as a notice only, access is not taken away even for the student's own run", async () => {
+    quiet()
+    const w = incidentWorld(OWNERS)
+    await feed(w, workflowRunPayload({ repoId: 900, runId: 5, path: `${GRADE}@fix.yml`, headBranch: "main", actorId: 42 }))
+    expect(w.rows).toHaveLength(1)
+    expect(w.rows[0]).toMatchObject({ kind: "foreign_workflow", by_student: false })
+    expect(w.revokeCalls).toHaveLength(0)
+    expect(w.sent).toHaveLength(1)
+  })
+})
+
+describe("the path rule (RL-17, PR 2)", () => {
+  it("exactly grade.yml and a ref with a `/` are grade", () => {
+    expect(classifyRunPath(GRADE)).toBe("grade")
+    expect(classifyRunPath(`${GRADE}@refs/heads/x`, "x")).toBe("grade")
+    expect(classifyRunPath(`${GRADE}@refs/pull/1/merge`, "feature")).toBe("grade")
+    expect(classifyRunPath(`${GRADE}@feature/x`, "other")).toBe("grade")
+  })
+  it("a suffix without a `/` is grade only when it is the branch of the run (also as refs/heads/...)", () => {
+    expect(classifyRunPath(`${GRADE}@fix.yml`, "fix.yml")).toBe("grade")
+    expect(classifyRunPath(`${GRADE}@main`, "main")).toBe("grade")
+    expect(classifyRunPath(`${GRADE}@fix.yml`, "refs/heads/fix.yml")).toBe("grade")
+    expect(classifyRunPath(`${GRADE}@fix.yml`, "main")).toBe("ambiguous")
+    expect(classifyRunPath(`${GRADE}@main`, null)).toBe("ambiguous")
+  })
+  it("a branch with `@`, several `@`, an empty suffix: ambiguous", () => {
+    expect(classifyRunPath(`${GRADE}@a@b`, "a@b")).toBe("ambiguous")
+    expect(classifyRunPath(`${GRADE}@refs/heads/a@b`, "a@b")).toBe("ambiguous")
+    expect(classifyRunPath(`${GRADE}@`, "main")).toBe("ambiguous")
+  })
+  it("other paths: a path without `@` is foreign, dynamic/ is GitHub's", () => {
+    expect(classifyRunPath(FOREIGN, "main")).toBe("foreign")
+    expect(classifyRunPath(".github/workflows/grade.yml.evil.yml", "main")).toBe("foreign")
+    expect(classifyRunPath(".github/workflows/evil.yml@refs/heads/main", "main")).toBe("foreign")
+    expect(classifyRunPath("dynamic/pages/x", null)).toBe("github_run")
   })
 })
 
@@ -502,7 +581,7 @@ describe("the mark access_revoked_at (RL-17, PR 2)", () => {
     expect(calls).toContainEqual(["is", ["access_revoked_at", null]])
   })
 
-  it("the review queue leaves out the pending reviews of a marked sprint run and keeps the others", async () => {
+  it("the review queue lists the pending reviews of a marked sprint run too (no `not in` list in the URL): the worker closes them as stale before any diff or AI call", async () => {
     const fake = new FakeSupabase({
       users: [{ id: "ua", deletion_started_at: null }, { id: "ub", deletion_started_at: null }],
       sprint_runs: [{ id: "r1", user_id: "ua", access_revoked_at: "2027-01-12T00:00:00Z" }, { id: "r2", user_id: "ub", access_revoked_at: null }],
@@ -512,7 +591,22 @@ describe("the mark access_revoked_at (RL-17, PR 2)", () => {
         { id: "rev2", user_id: "ub", ticket_run_id: "t2", status: "pending", lease_until: null, updated_at: "2027-01-12T00:00:02Z" },
       ],
     })
-    expect(await createSupabaseReviewStore(fake.client as never).listPendingIds(10)).toEqual(["rev2"])
+    expect(await createSupabaseReviewStore(fake.client as never).listPendingIds(10)).toEqual(["rev1", "rev2"])
+    expect(fake.journal.some((j) => j.table === "ticket_runs" || j.table === "sprint_runs")).toBe(false)
+  })
+
+  it("the chat store reports the mark of the sprint run of the ticket (the chat refuses such a student before any AI call)", async () => {
+    const fake = new FakeSupabase({
+      sprint_runs: [{ id: "r1", user_id: "ua", access_revoked_at: "2027-01-12T00:00:00Z" }, { id: "r2", user_id: "ub", access_revoked_at: null }],
+      tickets: [{ id: "k1", code: "SLOT-101", title: "t", description: "d", acceptance_criteria: [] }],
+      ticket_runs: [
+        { id: "t1", sprint_run_id: "r1", user_id: "ua", ticket_id: "k1", status: "in_progress" },
+        { id: "t2", sprint_run_id: "r2", user_id: "ub", ticket_id: "k1", status: "in_progress" },
+      ],
+    })
+    const store = createSupabaseChatStore(fake.client as never)
+    expect((await store.getTicket("ua", "t1"))?.accessRevoked).toBe(true)
+    expect((await store.getTicket("ub", "t2"))?.accessRevoked).toBe(false)
   })
 
   it("start of the next sprint is refused for a marked user before anything is written", async () => {
@@ -541,5 +635,109 @@ describe("the mark access_revoked_at (RL-17, PR 2)", () => {
     expect(getGh).not.toHaveBeenCalled()
     expect(store.reserveRun).not.toHaveBeenCalled()
     expect(store.setInviteStatus).not.toHaveBeenCalled()
+  })
+})
+
+describe("giving access back by hand, the age bound, the first record (RL-17, PR 2, round 2)", () => {
+  /** What docs/ops/org-protection.md tells the owner to do: the mark of the sprint runs off, the incidents of the repository closed (the closed ones stay). */
+  const giveBack = (w: ReturnType<typeof incidentWorld>, repoId: number) => {
+    w.marks.delete(repoId)
+    for (const r of w.rows) if (r.repo_id === repoId && r.revoked_at === null) r.revoked_at = w.clock.now
+  }
+
+  it("after the manual return nothing is revoked again: the cron does nothing, GitHub is not asked, no message", async () => {
+    quiet()
+    const w = incidentWorld(OWNERS)
+    await feed(w, workflowRunPayload({ repoId: 900, runId: 5, path: FOREIGN, actorId: 42 }))
+    // a second incident the cron still had to finish
+    w.state.failRevoke = true
+    await feed(w, workflowRunPayload({ repoId: 900, runId: 6, path: FOREIGN, actorId: 42 }))
+    w.state.failRevoke = false
+    giveBack(w, 900)
+    w.revokeCalls.length = 0
+    const sent = w.sent.length
+    w.clock.now += 10 * 60_000
+    expect(await sweepRevokes(w.incidents)).toEqual({ checked: 0, revoked: 0, failed: 0 })
+    expect(await sweepRevokes(w.incidents)).toEqual({ checked: 0, revoked: 0, failed: 0 })
+    expect(w.revokeCalls).toHaveLength(0)
+    expect(w.sent).toHaveLength(sent)
+    expect(w.marks.has(900)).toBe(false)
+  })
+
+  it("a redelivery of an old run after the manual return (a re-run, a GitHub repeat) does not revoke again", async () => {
+    quiet()
+    const w = incidentWorld(OWNERS)
+    await feed(w, workflowRunPayload({ repoId: 900, runId: 5, path: FOREIGN, actorId: 42 }))
+    giveBack(w, 900)
+    w.revokeCalls.length = 0
+    const sent = w.sent.length
+    await feed(w, workflowRunPayload({ repoId: 900, runId: 5, path: FOREIGN, actorId: 42, action: "completed" }))
+    await feed(w, workflowRunPayload({ repoId: 900, runId: 5, path: FOREIGN, actorId: 42, action: "requested" }))
+    expect(w.revokeCalls).toHaveLength(0)
+    expect(w.marks.has(900)).toBe(false)
+    expect(w.sent).toHaveLength(sent)
+    // a NEW run is a new incident: it is revoked
+    await feed(w, workflowRunPayload({ repoId: 900, runId: 7, path: FOREIGN, actorId: 42 }))
+    expect(w.revokeCalls).toHaveLength(1)
+  })
+
+  it("a revoke that the first record deferred is finished by the cron, not by a repeated delivery", async () => {
+    quiet()
+    const w = incidentWorld(OWNERS)
+    w.state.paused = true
+    await feed(w, workflowRunPayload({ repoId: 900, runId: 5, path: FOREIGN, actorId: 42 }))
+    w.state.paused = false
+    await feed(w, workflowRunPayload({ repoId: 900, runId: 5, path: FOREIGN, actorId: 42, action: "completed" }))
+    expect(w.revokeCalls).toHaveLength(0)
+    expect((await sweepRevokes(w.incidents)).revoked).toBe(1)
+  })
+
+  it("triggering_actor: a stranger's re-run of the student's run is a notice only; the student's own or an absent field is as before", async () => {
+    quiet()
+    const other = incidentWorld(OWNERS)
+    await feed(other, workflowRunPayload({ repoId: 900, runId: 5, path: FOREIGN, actorId: 42, triggeringActorId: 31337 }))
+    expect(other.rows[0].by_student).toBe(false)
+    expect(other.revokeCalls).toHaveLength(0)
+    expect(other.sent[0]).toContain("Access: not touched")
+    const same = incidentWorld(OWNERS)
+    await feed(same, workflowRunPayload({ repoId: 900, runId: 5, path: FOREIGN, actorId: 42, triggeringActorId: 42 }))
+    expect(same.revokeCalls).toHaveLength(1)
+    const absent = incidentWorld(OWNERS)
+    await feed(absent, workflowRunPayload({ repoId: 900, runId: 5, path: FOREIGN, actorId: 42, triggeringActorId: null }))
+    expect(absent.rows[0].by_student).toBe(true)
+    expect(absent.revokeCalls).toHaveLength(1)
+  })
+
+  it("the cron does not take a row older than 24 hours; exactly 24 hours is still taken", async () => {
+    quiet()
+    const w = incidentWorld(OWNERS)
+    w.state.failRevoke = true
+    await feed(w, workflowRunPayload({ repoId: 900, runId: 5, path: FOREIGN, actorId: 42 }))
+    w.state.failRevoke = false
+    w.revokeCalls.length = 0
+    w.clock.now += REVOKE_SWEEP_MAX_AGE_MS + 1
+    expect(await sweepRevokes(w.incidents)).toEqual({ checked: 0, revoked: 0, failed: 0 })
+    expect(w.revokeCalls).toHaveLength(0)
+    w.clock.now -= 1
+    expect(await sweepRevokes(w.incidents)).toEqual({ checked: 1, revoked: 1, failed: 0 })
+  })
+
+  it("three fresh repositories that cannot be revoked hold the queue only until they are 24 hours old; a fourth is served after that, the reason is logged as a code", async () => {
+    quiet()
+    const owners: Record<number, FakeOwner> = {}
+    for (let i = 0; i < 4; i++) owners[900 + i] = { user_id: `u${i}`, github_id: 100 + i, login: `s${i}`, repo: `org/r${i}` }
+    const w = incidentWorld(owners)
+    w.incidents.access = { revoke: async (t) => (t.repoId === 903 ? { status: "done" } : { status: "refused", code: "owner_mismatch" }) }
+    for (let i = 0; i < 3; i++) await feed(w, workflowRunPayload({ repoId: 900 + i, runId: 1, path: FOREIGN, actorId: 100 + i }))
+    w.state.paused = true
+    w.clock.now += 3_600_000
+    await feed(w, workflowRunPayload({ repoId: 903, runId: 1, path: FOREIGN, actorId: 103 }))
+    w.state.paused = false
+    expect(await sweepRevokes(w.incidents)).toEqual({ checked: 3, revoked: 0, failed: 3 })
+    expect(vi.mocked(console.warn).mock.calls.flat().join(" ")).toContain("code=owner_mismatch")
+    expect(vi.mocked(console.warn).mock.calls.flat().join(" ")).not.toMatch(/\bs0\b|org\/r0/)
+    w.clock.now += REVOKE_SWEEP_MAX_AGE_MS - 3_600_000 + 1
+    expect(await sweepRevokes(w.incidents)).toEqual({ checked: 1, revoked: 1, failed: 0 })
+    expect(w.marks.has(903)).toBe(true)
   })
 })

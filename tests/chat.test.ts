@@ -68,6 +68,13 @@ describe("input", () => {
 })
 
 describe("who may write", () => {
+  it("a student whose access was taken away (RL-17) gets the existing refusal: no AI call, nothing reserved or saved", async () => {
+    const s = setup({ ticket: { ...TICKET, accessRevoked: true } })
+    expect(await send(s.deps)).toEqual({ status: "forbidden" })
+    expect(s.calls).toHaveLength(0)
+    expect(s.added).toHaveLength(0)
+  })
+
   it("refuses another user's ticket run and an unknown one", async () => {
     const s = setup()
     expect(await send(s.deps, "hi", TR, "u2")).toEqual({ status: "forbidden" })

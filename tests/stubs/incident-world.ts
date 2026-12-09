@@ -36,7 +36,7 @@ export function incidentWorld(owners: Record<number, FakeOwner>, clock: { now: n
   const store: IncidentStore = {
     async findOwner(repoId) {
       const o = owners[repoId]
-      return o && !o.deleting ? { user_id: o.user_id, github_id: o.github_id, repo: o.repo } : null
+      return o && !o.deleting ? { user_id: o.user_id, github_id: o.github_id, repo: o.repo, login: o.login } : null
     },
     async record(i) {
       state.recordCalls += 1
@@ -85,11 +85,13 @@ export function incidentWorld(owners: Record<number, FakeOwner>, clock: { now: n
         state.failMarkRows = false
         throw new DbError("repo_incidents update", "secret detail", "57014")
       }
-      for (const r of rows) if (r.repo_id === repoId && r.by_student && r.kind !== "github_run" && r.revoked_at === null) r.revoked_at = clock.now
+      const changed = rows.filter((r) => r.repo_id === repoId && r.by_student && r.kind !== "github_run" && r.revoked_at === null)
+      for (const r of changed) r.revoked_at = clock.now
+      return { rows: changed.length, needsNote: changed.some((r) => r.notified_at !== null || r.suppressed_at !== null) }
     },
-    async listPendingRevokes(window) {
+    async listPendingRevokes(window, sinceMs) {
       return rows
-        .filter((r) => r.revoked_at === null && r.by_student && r.kind !== "github_run" && !owners[r.repo_id]?.deleting)
+        .filter((r) => r.revoked_at === null && r.by_student && r.kind !== "github_run" && r.created_at >= sinceMs && !owners[r.repo_id]?.deleting)
         .slice(0, window)
         .map((r) => ({ id: r.id, repo_id: r.repo_id, created_at: r.created_at }))
     },
@@ -120,23 +122,21 @@ export function incidentWorld(owners: Record<number, FakeOwner>, clock: { now: n
       return { status: "done" }
     },
   }
-  /** Blob shas by ref (a branch name or a commit sha) of grade.yml; `history` = commits of main that changed it, newest first. */
-  const files: { blobs: Record<string, string>; history: string[] } = { blobs: {}, history: [] }
+  /** Blob shas by ref (a branch name or a commit sha) of grade.yml. */
+  const files: { blobs: Record<string, string> } = { blobs: {} }
   const githubCalls: string[] = []
+  const githubRepos: string[] = []
   const github: GradeFileGithub = {
-    async fileBlobSha(_repo, _path, ref) {
+    async fileBlobSha(repo, _path, ref) {
       githubCalls.push(`blob:${ref}`)
+      githubRepos.push(repo)
       if (state.failGithub) throw Object.assign(new Error("secret detail"), { status: 403 })
       return files.blobs[ref] ?? null
-    },
-    async fileCommits() {
-      githubCalls.push("commits")
-      return files.history
     },
   }
   const pause = { isPaused: async () => state.paused, remember: vi.fn(async () => undefined) }
   const incidents: IncidentDeps = { store, notifier, now: () => clock.now, access, github, pause, isOurBot: async (a) => a.id === BOT_ID, retryDelayMs: 0 }
-  return { rows, sent, state, store, notifier, incidents, clock, marks, archived, revokeCalls, files, githubCalls, pause }
+  return { rows, sent, state, store, notifier, incidents, clock, marks, archived, revokeCalls, files, githubCalls, githubRepos, pause }
 }
 
 /** TicketDeps for handleTicketEvent: GitHub must never be asked (every method of `gh` throws), no active run is found. */
@@ -152,10 +152,10 @@ export function incidentTicketDeps(incidents: IncidentDeps, opts: { paused?: boo
   return { deps, ghCalls }
 }
 
-export function workflowRunPayload(o: { repoId: number; runId: number; path: string; event?: string; headRepoId?: number; actorId?: number; action?: string; headSha?: string }) {
+export function workflowRunPayload(o: { repoId: number; runId: number; path: string; event?: string; headRepoId?: number; actorId?: number; triggeringActorId?: number | null; headBranch?: string; action?: string; headSha?: string }) {
   return {
     action: o.action ?? "requested",
     repository: { id: o.repoId, full_name: "org/secret-name" },
-    workflow_run: { id: o.runId, path: o.path, event: o.event ?? "push", head_sha: o.headSha ?? "head-sha", head_repository: { id: o.headRepoId ?? o.repoId }, actor: { id: o.actorId ?? 42, login: "someone" } },
+    workflow_run: { id: o.runId, path: o.path, event: o.event ?? "push", head_sha: o.headSha ?? "head-sha", head_branch: o.headBranch ?? "main", head_repository: { id: o.headRepoId ?? o.repoId }, actor: { id: o.actorId ?? 42, login: "someone" }, ...(o.triggeringActorId === null ? {} : { triggering_actor: { id: o.triggeringActorId ?? o.actorId ?? 42 } }) },
   }
 }

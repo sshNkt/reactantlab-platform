@@ -1,7 +1,7 @@
 import "server-only"
 import { createAdminClient } from "@/lib/supabase/admin"
 import { DbError } from "@/lib/tickets/errors"
-import type { IncidentKind, IncidentStore, PendingRevoke, UnsentCandidate } from "./types"
+import type { IncidentKind, IncidentStore, MarkedRevoked, PendingRevoke, UnsentCandidate } from "./types"
 
 const KINDS: readonly IncidentKind[] = ["foreign_workflow", "github_run", "modified_grade"]
 const fail = (what: string, error: { message: string; code?: unknown }): never => {
@@ -24,15 +24,18 @@ export function createSupabaseIncidentStore(db = createAdminClient()): IncidentS
     async findOwner(repoId) {
       const { data, error } = await db
         .from("sprint_runs")
-        .select("user_id, repo, users!inner(github_id, deletion_started_at)")
+        .select("user_id, repo, users!inner(github_id, github_login, deletion_started_at)")
         .eq("repo_id", repoId)
         .is("users.deletion_started_at", null)
         .limit(1)
       if (error) fail("sprint_runs select", error)
-      const row = (data ?? [])[0] as unknown as { user_id: string; repo: string | null; users: { github_id: unknown } | { github_id: unknown }[] } | undefined
+      const row = (data ?? [])[0] as unknown as { user_id: string; repo: string | null; users: { github_id: unknown; github_login?: unknown } | { github_id: unknown; github_login?: unknown }[] } | undefined
       if (!row) return null
-      const githubId = num((Array.isArray(row.users) ? row.users[0] : row.users)?.github_id)
-      return githubId === null ? unexpected("sprint_runs select") : { user_id: row.user_id, github_id: githubId, repo: typeof row.repo === "string" ? row.repo : null }
+      const user = Array.isArray(row.users) ? row.users[0] : row.users
+      const githubId = num(user?.github_id)
+      return githubId === null
+        ? unexpected("sprint_runs select")
+        : { user_id: row.user_id, github_id: githubId, repo: typeof row.repo === "string" ? row.repo : null, login: typeof user?.github_login === "string" ? user.github_login : null }
     },
     async record(i) {
       const { data, error } = await db.rpc("repo_incident_record", {
@@ -133,15 +136,25 @@ export function createSupabaseIncidentStore(db = createAdminClient()): IncidentS
       if (error) fail("sprint_runs select", error)
       return (data ?? []).length > 0
     },
-    async markRevoked(repoId) {
+    async markRevoked(repoId): Promise<MarkedRevoked> {
       const at = new Date().toISOString()
       // https://supabase.com/docs/reference/javascript/update ; only rows that are not marked yet (the first time stays).
       const runs = await db.from("sprint_runs").update({ access_revoked_at: at }).eq("repo_id", repoId).is("access_revoked_at", null)
       if (runs.error) fail("sprint_runs update", runs.error)
-      const rows = await db.from("repo_incidents").update({ revoked_at: at }).eq("repo_id", repoId).eq("by_student", true).neq("kind", "github_run").is("revoked_at", null)
+      // `.select()` after an update returns the rows that changed: https://supabase.com/docs/reference/javascript/update
+      const rows = await db
+        .from("repo_incidents")
+        .update({ revoked_at: at })
+        .eq("repo_id", repoId)
+        .eq("by_student", true)
+        .neq("kind", "github_run")
+        .is("revoked_at", null)
+        .select("id, notified_at, suppressed_at")
       if (rows.error) fail("repo_incidents update", rows.error)
+      const changed = rows.data ?? []
+      return { rows: changed.length, needsNote: changed.some((r) => (r.notified_at ?? null) !== null || (r.suppressed_at ?? null) !== null) }
     },
-    async listPendingRevokes(window) {
+    async listPendingRevokes(window, sinceMs) {
       const { data, error } = await db
         .from("repo_incidents")
         .select("id, repo_id, created_at, users!inner(deletion_started_at)")
@@ -149,6 +162,7 @@ export function createSupabaseIncidentStore(db = createAdminClient()): IncidentS
         .eq("by_student", true)
         .neq("kind", "github_run")
         .is("users.deletion_started_at", null)
+        .gte("created_at", new Date(sinceMs).toISOString())
         .order("created_at", { ascending: true })
         .limit(Math.max(1, Math.floor(window)))
       if (error) fail("repo_incidents select", error)

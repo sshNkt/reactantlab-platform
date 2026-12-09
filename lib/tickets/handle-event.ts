@@ -41,11 +41,11 @@ export async function handleTicketEvent(deps: TicketDeps, event: string, action:
   }
 }
 
-async function processTicketEvent(deps: TicketDeps, event: string, action: string | null, payload: Obj): Promise<void> {
+async function processTicketEvent(base: TicketDeps, event: string, action: string | null, payload: Obj): Promise<void> {
   const repository = obj(payload.repository)
   const repoId = int(repository.id)
   if (repoId === null) return
-  const run = await deps.store.findActiveSprintRun(repoId)
+  const run = await base.store.findActiveSprintRun(repoId)
   if (!run) {
     console.info(`[tickets] ${event}: no active sprint run for this repository`)
     return
@@ -54,7 +54,7 @@ async function processTicketEvent(deps: TicketDeps, event: string, action: strin
   // that asks GitHub to write or an AI to answer is started: no review record (so no Ana, no AI call), no Kai PR.
   const revoked = Boolean(run.access_revoked_at)
   if (revoked) console.info(`[tickets] ${event}: access revoked for this repository, no review and no write to GitHub`)
-  deps = revoked ? { ...deps, reviews: undefined, kai: undefined } : deps
+  const deps: TicketDeps = revoked ? { ...base, reviews: undefined, kai: undefined } : base
   const loop = await loadLoop(deps, run, str(repository.full_name))
   if (!loop) return
 

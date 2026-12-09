@@ -4,7 +4,7 @@ import { compareGradeFile } from "./grade-file"
 import { logFailure } from "./log"
 import { buildIncidentMessage } from "./message"
 import { classifyRunPath } from "./path"
-import { tryRevoke } from "./revoke"
+import { revokeAttempt, sendRevokedNote } from "./revoke"
 import { pickFairly } from "./select"
 import { TELEGRAM_TIMEOUT_MS } from "./telegram"
 import { isRevokable, type IncidentDeps, type IncidentKind, type IncidentOwner, type RecentCounts } from "./types"
@@ -16,7 +16,7 @@ const RECORD_ACTIONS = ["requested", "completed"]
 export function classifyRun(run: Obj): IncidentKind | null {
   const path = str(run.path)
   if (path === null) return null
-  const kind = classifyRunPath(path)
+  const kind = classifyRunPath(path, str(run.head_branch))
   return kind === "grade" ? null : kind === "github_run" ? "github_run" : "foreign_workflow"
 }
 
@@ -73,9 +73,12 @@ type RunInfo = {
   path: string
   event: string | null
   headSha: string | null
+  headBranch: string | null
   headRepoId: number | null
   actorId: number | null
   actorLogin: string | null
+  /** `triggering_actor.id`: who pressed re-run (or the actor); null = the payload has none. */
+  triggeringActorId: number | null
 }
 
 function readRun(payload: Obj): RunInfo | null {
@@ -93,19 +96,24 @@ function readRun(payload: Obj): RunInfo | null {
     path,
     event: str(run.event),
     headSha: str(run.head_sha),
+    headBranch: str(run.head_branch),
     headRepoId: int(obj(run.head_repository).id),
     actorId: int(actor.id),
     actorLogin: str(actor.login),
+    triggeringActorId: int(obj(run.triggering_actor).id),
   }
 }
 
 /**
- * "The student's own run": the run is from the student's own repository (`head_repository.id` = the repository of the sprint run) AND `actor` is the
- * student. `actor` is the user who started the run the first time (a re-run keeps it; `triggering_actor` is who pressed re-run and is not used: it could
- * only turn a stranger's run into the student's). A fork run never counts, so it never takes access away.
- * https://docs.github.com/en/webhooks/webhook-events-and-payloads#workflow_run (actor, triggering_actor, run_attempt, head_repository)
+ * "The student's own run": the run is from the student's own repository (`head_repository.id` = the repository of the sprint run), `actor` is the
+ * student AND `triggering_actor` is absent or the student too. `actor` is the user who started the run the first time (a re-run keeps it);
+ * `triggering_actor` is who started THIS attempt: a stranger who re-runs an old run of the student must not take the student's access away.
+ * A fork run never counts, so it never takes access away.
+ * https://docs.github.com/en/webhooks/webhook-events-and-payloads#workflow_run (actor, triggering_actor, run_attempt, head_repository).
+ * Whether `triggering_actor` is present on every delivery and what it holds for a re-run is a live check (docs/ops/org-protection.md).
  */
-const startedByStudent = (run: RunInfo, owner: IncidentOwner): boolean => run.headRepoId === run.repoId && run.actorId === owner.github_id
+const startedByStudent = (run: RunInfo, owner: IncidentOwner): boolean =>
+  run.headRepoId === run.repoId && run.actorId === owner.github_id && (run.triggeringActorId === null || run.triggeringActorId === owner.github_id)
 
 const RECORD_ATTEMPTS = 3
 const RECORD_RETRY_MS = 250
@@ -126,12 +134,15 @@ async function recordWithRetry(deps: IncidentDeps, incident: Parameters<Incident
 }
 
 /**
- * Records one incident, takes access away when the run is the student's own, then tells the owner (the message states what really happened).
+ * Records one incident, takes access away when the run is the student's own AND the incident is recorded for the first time, then tells the owner
+ * (the message states what really happened). A repeated delivery of the same run (a re-run of an old run, a GitHub repeat) never starts a revoke:
+ * what a first try left undone (a pause, a failure) is finished only by the cron, and only for rows younger than REVOKE_SWEEP_MAX_AGE_MS.
  * Throws only when the record itself could not be written (after the tries): the webhook frees the claim then, so a redelivery can record it.
+ * `notifyOnly`: the path is ambiguous, so the run is recorded as not started by the student (a notice, no revoke).
  * The decision to take access away does not depend on the limits: over the row limit the run is not recorded, but access is still taken away.
  */
-async function processIncident(deps: IncidentDeps, run: RunInfo, kind: IncidentKind, owner: IncidentOwner, action: string): Promise<void> {
-  const byStudent = startedByStudent(run, owner)
+async function processIncident(deps: IncidentDeps, run: RunInfo, kind: IncidentKind, owner: IncidentOwner, action: string, notifyOnly = false): Promise<void> {
+  const byStudent = !notifyOnly && startedByStudent(run, owner)
   const revokable = isRevokable({ kind, by_student: byStudent })
   // The count and the write are not one transaction (no SQL change): runs that arrive at the same moment all see the same count, so a burst
   // can pass the limits (see docs/ops/org-protection.md). The count is read BEFORE the row is written and only the new row is suppressed.
@@ -139,7 +150,8 @@ async function processIncident(deps: IncidentDeps, run: RunInfo, kind: IncidentK
   const recent = await countRecent(deps, run.repoId, byStudent)
   if (recent !== null && recent.rows >= INCIDENT_ROWS_PER_HOUR) {
     console.warn(`[incidents] row limit reached, run not recorded: rows=${recent.rows} limit=${INCIDENT_ROWS_PER_HOUR}`)
-    if (revokable) await tryRevoke(deps, run.repoId, owner)
+    // Not recorded, so "first time" cannot be told: the revoke is tried (the bucket of the student is full, which a real revoke has long answered).
+    if (revokable && (await revokeAttempt(deps, run.repoId, owner)).result === "done") await sendRevokedNote(deps, owner, run.repoId)
     return
   }
   const recorded = await recordWithRetry(deps, { user_id: owner.user_id, repo_id: run.repoId, run_id: run.runId, path: run.path, event: run.event, kind, by_student: byStudent })
@@ -153,20 +165,23 @@ async function processIncident(deps: IncidentDeps, run: RunInfo, kind: IncidentK
     logFailure("suppress failed", error)
   }
   console.info(`[incidents] workflow_run ${action}: kind=${kind} created=${recorded.created} suppressed=${suppressed}`)
-  // Also for a repeated event (created = false): `tryRevoke` does nothing once the repository is revoked, and finishes what an earlier try left.
-  if (revokable) await tryRevoke(deps, run.repoId, owner)
-  if (recorded.created && !suppressed && recorded.id !== null) await notifyIncident(deps, recorded.id)
+  // The incident message says what happened to the access (it is built after the revoke). When this incident sends no message of its own
+  // (suppressed over the limit) a real revoke ("done") is told by the short message, so the owner always learns of a revoke.
+  const tells = recorded.created && !suppressed && recorded.id !== null
+  if (recorded.created && revokable && (await revokeAttempt(deps, run.repoId, owner)).result === "done" && !tells) await sendRevokedNote(deps, owner, run.repoId)
+  if (tells && recorded.id !== null) await notifyIncident(deps, recorded.id)
 }
 
 /**
  * grade.yml of the run's commit against grade.yml on main of the same repository (any event: a pull request, a push or a dispatch of a changed file
- * from a branch without a PR). Only runs from the repository itself (`head_repository.id`); a fork run is not compared (the grade does not trust it either).
+ * from a branch without a PR). A run from a fork is compared too: its file is read through the BASE repository by the sha of the fork (a live check);
+ * the difference is a notice only (`startedByStudent` is false for a fork), access is never taken away for it.
  * A run started by OUR App (Kai's PR) is never an incident. In the pause nothing is asked of GitHub; the `completed` delivery is the second try.
  * It never throws and never changes the grading: any failure (404, 403, a limit, the database) is logged with a code and the run goes on.
  */
 async function handleGradeRun(deps: IncidentDeps, run: RunInfo, action: string): Promise<void> {
   try {
-    if (!deps.github || run.headSha === null || run.headRepoId !== run.repoId) return
+    if (!deps.github || run.headSha === null) return
     const owner = await deps.store.findOwner(run.repoId)
     if (owner === null) return
     const repoName = run.repoFullName ?? owner.repo
@@ -196,13 +211,13 @@ export async function handleWorkflowIncident(deps: IncidentDeps, action: string 
   if (action === null || !RECORD_ACTIONS.includes(action)) return
   const run = readRun(payload)
   if (run === null) return
-  const pathKind = classifyRunPath(run.path)
+  const pathKind = classifyRunPath(run.path, run.headBranch)
   if (pathKind === "grade") return handleGradeRun(deps, run, action)
   const kind: IncidentKind = pathKind === "github_run" ? "github_run" : "foreign_workflow"
   const owner = await deps.store.findOwner(run.repoId)
   // An unknown repository (or a user whose deletion was confirmed) is ignored, as every other event of it.
   if (owner === null) return
-  await processIncident(deps, run, kind, owner, action)
+  await processIncident(deps, run, kind, owner, action, pathKind === "ambiguous")
 }
 
 /** Null when the count failed (logged with a code): the caller goes on without limits. */

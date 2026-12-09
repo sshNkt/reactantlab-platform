@@ -63,7 +63,7 @@ export function buildIncidentMessage(c: NotifyContext, opts: { last?: boolean; a
   return lines.join("\n")
 }
 
-/** The follow-up when the cron finished a revoke that was not done at the first message. Login and link only. */
+/** The short message of a revoke that the incident message did not carry (done later, or the incident has no message of its own). Login and link only. */
 export function buildRevokedMessage(c: Pick<NotifyContext, "login" | "repo" | "repo_id">): string {
   const login = cleanValue(c.login, LOGIN_MAX, false)
   const repo = c.repo ? cleanValue(c.repo, REPO_MAX, false) : null
@@ -71,6 +71,6 @@ export function buildRevokedMessage(c: Pick<NotifyContext, "login" | "repo" | "r
     "ReactantLab: access revoked",
     `Student: ${login}`,
     repo ? `Repository: https://github.com/${repo}` : `Repository id: ${c.repo_id}`,
-    "Access: REVOKED by the cron after an earlier delay. The repository is archived.",
+    "Access: REVOKED. The repository is archived.",
   ].join("\n")
 }

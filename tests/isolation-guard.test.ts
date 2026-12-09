@@ -85,7 +85,6 @@ const INVENTORY: Record<string, Klass> = {
   "lib/reviews/supabase-store.ts|from:reviews": "user",
   "lib/reviews/supabase-store.ts|from:activity": "system",
   "lib/reviews/supabase-store.ts|from:ticket_runs": "user",
-  "lib/reviews/supabase-store.ts|from:sprint_runs": "system",
   "lib/standup/store.ts|from:ticket_runs": "id-only",
   "lib/standup/store.ts|from:standups": "user",
   "lib/standup/store.ts|from:activity": "id-only",
@@ -110,7 +109,7 @@ const COUNTS: Record<string, number> = {
   "lib/account/store.ts|from:users": 5, "lib/auth/sync-profile.ts|from:users": 2, "lib/retro/store.ts|from:sprint_runs": 3, "lib/account/store.ts|from:sprint_runs": 2, "lib/chat/store.ts|from:chat_messages": 3, "lib/chat/store.ts|from:ai_calls": 2,
   "lib/incidents/store.ts|from:sprint_runs": 4, "lib/incidents/store.ts|from:repo_incidents": 8,
   "lib/github/event-store.ts|from:github_events": 2, "lib/github/event-store.ts|from:sprint_runs": 3, "lib/memory/store.ts|from:memories": 3, "lib/projects/store.ts|from:sprint_runs": 6,
-  "lib/reviews/supabase-store.ts|from:reviews": 8, "lib/reviews/supabase-store.ts|from:ticket_runs": 3, "lib/standup/store.ts|from:standups": 4, "lib/standup/store.ts|from:activity": 2,
+  "lib/reviews/supabase-store.ts|from:reviews": 8, "lib/reviews/supabase-store.ts|from:ticket_runs": 2, "lib/standup/store.ts|from:standups": 4, "lib/standup/store.ts|from:activity": 2,
   "lib/tickets/supabase-store.ts|from:sprint_runs": 5, "lib/tickets/supabase-store.ts|from:ticket_runs": 8, "lib/tickets/supabase-store.ts|from:activity": 2,
 }
 
@@ -188,7 +187,6 @@ const USER_COVER: Cover[] = [
   { place: "lib/reviews/supabase-store.ts|from:reviews", fn: "update", why: "not covered, system: the review worker writes the row it claimed, guarded by id + lease_token + status (the token is held only by the claimer); the interface is shared by the worker, give-up and their tests" },
   { place: "lib/reviews/supabase-store.ts|from:reviews", fn: "setLeaseUntil", why: "not covered, system: the same guard as update (id + lease_token + status), called only by the worker that holds the lease" },
   { place: "lib/reviews/supabase-store.ts|from:reviews", fn: "listPendingIds", why: "not covered, system: a scan of all pending reviews of all users by the cron (system, no id from a request); it takes no id, only a limit" },
-  { place: "lib/reviews/supabase-store.ts|from:ticket_runs", fn: "revokedTicketRunIds", why: "not covered, system: the cron scan of the review queue (no id from a request) leaves out the ticket runs of repositories whose access was taken away" },
   { place: "lib/reviews/supabase-store.ts|from:ticket_runs", fn: "loadTicket", case: "review store: loadTicket (ticket run id of the other user as hostile input)" },
   { place: "lib/reviews/supabase-store.ts|from:ticket_runs", fn: "loadTicketContent", case: "review store: loadTicketContent (ticket run id of the other user as hostile input)" },
   { place: "lib/dashboard/load-sprint.ts|from:sprint_runs", fn: "findRun", case: "loadSprintView (active sprint)" },

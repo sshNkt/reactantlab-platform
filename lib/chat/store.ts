@@ -21,6 +21,8 @@ export type ChatTicket = {
   criteria: CriterionRow[]
   /** Red criteria of other suites from the report: their id and detail come from the student's CI output. */
   regressions: CriterionRow[]
+  /** RL-17: `sprint_runs.access_revoked_at` is set (access taken away; every sprint run of the repository carries the mark): no chat, no AI call. */
+  accessRevoked?: boolean
 }
 
 export interface ChatStore {
@@ -50,7 +52,7 @@ export type RecentTestRun = { passed: number; total: number; status: string | nu
 
 /** Explicit columns: the reviewer notes of the ticket are never selected here. */
 export const CHAT_TICKET_COLUMNS =
-  "id, user_id, sprint_run_id, status, pr_number, head_sha, merged_head_sha, merged_pr_number, tests_result, tickets!inner(code, title, description, acceptance_criteria)"
+  "id, user_id, sprint_run_id, status, pr_number, head_sha, merged_head_sha, merged_pr_number, tests_result, tickets!inner(code, title, description, acceptance_criteria), sprint_runs!inner(access_revoked_at)"
 
 const fail = (what: string, error: { message: string; code?: string }): never => {
   throw new DbError(what, error.message, error.code)
@@ -85,6 +87,7 @@ export function createSupabaseChatStore(db: Db = createAdminClient()): ChatStore
         // criteriaRows puts the ticket's own criteria first and the regressions after them.
         criteria: rows.slice(0, own.length),
         regressions: rows.slice(own.length),
+        accessRevoked: Boolean(one(data.sprint_runs as { access_revoked_at: string | null }[] | { access_revoked_at: string | null } | null)?.access_revoked_at),
       }
     },
     async getKaiVoice() {
