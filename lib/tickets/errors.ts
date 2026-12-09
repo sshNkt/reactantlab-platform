@@ -134,6 +134,14 @@ export function errorLine(where: string, e: unknown, prefix = "tickets"): string
   return `[${prefix}] ${where} ${codeText(e)}`
 }
 
+/** For `promise.catch(...)` of a step whose failure must not stop the next one: logs the place and the code (never the text) and goes on. */
+export function logAndContinue(where: string, prefix = "tickets"): (e: unknown) => undefined {
+  return (e) => {
+    logError(where, e, prefix)
+    return undefined
+  }
+}
+
 export function logError(where: string, e: unknown, prefix = "tickets"): void {
   console.error(errorLine(where, e, prefix))
 }

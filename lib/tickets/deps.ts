@@ -5,6 +5,7 @@ import type { StandupWriter } from "@/lib/standup/ensure"
 import type { ReviewHooks } from "@/lib/reviews/on-grade"
 import type { RatePause } from "@/lib/github/rate-pause"
 import type { TicketStore } from "./store"
+import type { IncidentDeps } from "@/lib/incidents/types"
 
 /** What Kai needs to open his PR in a student's repository. Absent: the ticket loop works without it (no PR is created). */
 export type KaiDeps = { github: KaiGithub; loadFiles: () => Promise<KaiFile[]>; /** The bot user of our App (cached per process); tells Kai's PRs and pushes from other bots'. */ bot: () => Promise<AppBot> }
@@ -27,6 +28,8 @@ export type TicketDeps = {
    * caught is saved here. Real requests are also stopped at the client (lib/github/server.ts). Absent: no pause (tests of the loop itself).
    */
   pause?: RatePause
+  /** RL-17: record of workflows that are not grade.yml and the notice to the owner. Absent: no incidents are recorded (tests of the loop itself). */
+  incidents?: IncidentDeps
 }
 
 type Clock = { now?: () => Date }

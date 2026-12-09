@@ -10,6 +10,7 @@ import { createReviewRecorder, createReviewWorkerDeps } from "@/lib/reviews/deps
 import { runReview } from "@/lib/reviews/worker"
 import { createKaiDeps } from "@/lib/tickets/kai-deps"
 import { createSupabaseTicketStore } from "@/lib/tickets/supabase-store"
+import { createIncidentDeps } from "@/lib/incidents/server"
 
 // Must stay below the claim lease (CLAIM_TIMEOUT_SECONDS = 300): a function cannot outlive its own claim.
 // `after` (workflow_run handling, then the review worker of RL-09: a Sonnet call of up to 62 s plus GitHub calls) runs inside this limit too:
@@ -34,6 +35,8 @@ export async function POST(request: Request): Promise<Response> {
       ...createRl10Deps(),
       reviews: createReviewRecorder((id) => pendingReviews.push(id)),
       pause,
+      // RL-17: incidents (workflows that are not grade.yml) are recorded and the owner is told; no GitHub call.
+      incidents: createIncidentDeps(),
     }),
     // Nested `after` is allowed (https://nextjs.org/docs/app/api-reference/functions/after). The worker never throws; the cron drain is the safety net.
     afterProcessed: () => {
