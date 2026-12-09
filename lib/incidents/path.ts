@@ -8,20 +8,30 @@ const REF_HEADS = "refs/heads/"
 /**
  * `ambiguous`: the path may be grade.yml at some ref OR a file that is merely named `grade.yml@<something>`; the rule cannot tell which.
  * It is recorded as a foreign workflow but never takes access away (a notice to the owner only).
+ * `check`: the one case the path cannot settle (the suffix is the branch of the run and looks like a workflow file name, e.g. a branch `x.yml`):
+ * the caller asks GitHub whether a file with that literal name exists at the commit (`resolveCheckedPath` in incident.ts).
  */
-export type RunPathKind = "grade" | "github_run" | "foreign" | "ambiguous"
+export type RunPathKind = "grade" | "github_run" | "foreign" | "ambiguous" | "check"
+
+const WORKFLOW_FILE_END = /\.ya?ml$/
+const REF_FORM = `${REF_MARK}refs/`
+
+/** What is left of `grade.yml@...` after a known ref was cut off and it is still not grade.yml: a file with a workflow name is foreign, anything else is unclear. */
+const leftover = (rest: string): RunPathKind => (WORKFLOW_FILE_END.test(rest) ? "foreign" : "ambiguous")
 
 /**
  * Is this `workflow_run.path` the grade workflow? NOT the rule of the grading (`isGradeWorkflowPath` in lib/tickets/grade.ts accepts only `@refs/` suffixes
  * and is left as it is). https://docs.github.com/en/webhooks/webhook-events-and-payloads#workflow_run (`path`, `head_branch`);
  * the REST example shows the ref after an `@` ("...ci.yml@main"; for a pull request run GitHub adds "@refs/pull/N/merge"). Whether GitHub adds the
  * `@<ref>` to every run (default branch, tags, dispatch) is NOT confirmed: a live check (docs/ops/org-protection.md).
- * The path alone cannot tell "grade.yml at the ref X" from "a file called grade.yml@X", so the suffix is checked against what is known:
+ * A known ref is cut off the end and what is left is compared with the path of grade.yml strictly:
  *  - exactly `.github/workflows/grade.yml`: grade;
- *  - `grade.yml@<suffix>` where the suffix holds a `/`: grade (a ref such as `refs/pull/1/merge` or `refs/heads/x`; a workflow file name has no `/`),
- *    unless it holds a second `@`;
- *  - the suffix has no `/` and equals `headBranch` of the run: grade (a branch called `fix.yml` is no file);
- *  - an empty suffix, a second `@`, or a suffix without `/` that is not `headBranch` (also when `headBranch` is unknown): ambiguous;
+ *  - the first `@refs/...` is cut (a ref such as `refs/pull/1/merge`): the rest is grade.yml = grade; anything else (`grade.yml@x.yml@refs/heads/main`) is
+ *    a file with a workflow name = foreign, otherwise ambiguous;
+ *  - the path ends with `@<headBranch>` (also given as `refs/heads/...`): the rest is grade.yml = grade, except a branch that looks like a workflow file
+ *    name (no `/`, ends with .yml/.yaml): `check`, since `grade.yml@x.yml` may also be a real file; the rest is not grade.yml = foreign/ambiguous as above;
+ *  - no known ref: a suffix with a `/` is a ref (a workflow file has no `/`) = grade; a suffix with .yml/.yaml is a file named `grade.yml@...` = foreign;
+ *    an empty suffix or any other suffix is ambiguous;
  *  - any other path (`grade.yml.evil.yml`, `evil.yml@refs/heads/main`): foreign.
  */
 export function classifyRunPath(path: string, headBranch: string | null = null): RunPathKind {
@@ -29,9 +39,19 @@ export function classifyRunPath(path: string, headBranch: string | null = null):
   if (path === GRADE_WORKFLOW_PATH) return "grade"
   const head = `${GRADE_WORKFLOW_PATH}${REF_MARK}`
   if (!path.startsWith(head)) return "foreign"
+  const refAt = path.indexOf(REF_FORM, GRADE_WORKFLOW_PATH.length)
+  if (refAt !== -1) {
+    const rest = path.slice(0, refAt)
+    return rest === GRADE_WORKFLOW_PATH ? "grade" : leftover(rest)
+  }
+  const branch = headBranch === null ? "" : headBranch.startsWith(REF_HEADS) ? headBranch.slice(REF_HEADS.length) : headBranch
+  const tail = `${REF_MARK}${branch}`
+  if (branch !== "" && path.endsWith(tail)) {
+    const rest = path.slice(0, path.length - tail.length)
+    if (rest !== GRADE_WORKFLOW_PATH) return leftover(rest)
+    return !branch.includes("/") && WORKFLOW_FILE_END.test(branch) ? "check" : "grade"
+  }
   const suffix = path.slice(head.length)
-  if (suffix === "" || suffix.includes(REF_MARK)) return "ambiguous"
   if (suffix.includes("/")) return "grade"
-  const branch = headBranch === null ? null : headBranch.startsWith(REF_HEADS) ? headBranch.slice(REF_HEADS.length) : headBranch
-  return branch !== null && branch !== "" && suffix === branch ? "grade" : "ambiguous"
+  return WORKFLOW_FILE_END.test(suffix) ? "foreign" : "ambiguous"
 }

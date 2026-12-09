@@ -123,14 +123,16 @@ export function incidentWorld(owners: Record<number, FakeOwner>, clock: { now: n
     },
   }
   /** Blob shas by ref (a branch name or a commit sha) of grade.yml. */
-  const files: { blobs: Record<string, string> } = { blobs: {} }
+  const files: { blobs: Record<string, string>; /** Files other than grade.yml that exist, as `<path>@<ref>`. */ literal: Set<string> } = { blobs: {}, literal: new Set() }
   const githubCalls: string[] = []
   const githubRepos: string[] = []
   const github: GradeFileGithub = {
-    async fileBlobSha(repo, _path, ref) {
-      githubCalls.push(`blob:${ref}`)
+    async fileBlobSha(repo, path, ref) {
+      const isGrade = path === ".github/workflows/grade.yml"
+      githubCalls.push(isGrade ? `blob:${ref}` : `file:${path}@${ref}`)
       githubRepos.push(repo)
       if (state.failGithub) throw Object.assign(new Error("secret detail"), { status: 403 })
+      if (!isGrade) return files.literal.has(`${path}@${ref}`) ? "literal-sha" : null
       return files.blobs[ref] ?? null
     },
   }

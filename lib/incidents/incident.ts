@@ -4,7 +4,7 @@ import { compareGradeFile } from "./grade-file"
 import { logFailure } from "./log"
 import { buildIncidentMessage } from "./message"
 import { classifyRunPath } from "./path"
-import { revokeAttempt, sendRevokedNote } from "./revoke"
+import { revokeAttempt, sendRevokedNote, type RevokeAttempt } from "./revoke"
 import { pickFairly } from "./select"
 import { TELEGRAM_TIMEOUT_MS } from "./telegram"
 import { isRevokable, type IncidentDeps, type IncidentKind, type IncidentOwner, type RecentCounts } from "./types"
@@ -17,6 +17,7 @@ export function classifyRun(run: Obj): IncidentKind | null {
   const path = str(run.path)
   if (path === null) return null
   const kind = classifyRunPath(path, str(run.head_branch))
+  // `check` (a branch that looks like a file name) needs GitHub: here it counts as not grade (the handler resolves it, `resolveCheckedPath`).
   return kind === "grade" ? null : kind === "github_run" ? "github_run" : "foreign_workflow"
 }
 
@@ -115,6 +116,17 @@ function readRun(payload: Obj): RunInfo | null {
 const startedByStudent = (run: RunInfo, owner: IncidentOwner): boolean =>
   run.headRepoId === run.repoId && run.actorId === owner.github_id && (run.triggeringActorId === null || run.triggeringActorId === owner.github_id)
 
+/**
+ * The short "access revoked" message is due when THIS call took access away (`done`), or when the marks were completed now for OTHER rows (`own` = how many
+ * of the marked rows are the incident of the caller itself, 0 or 1) that the owner was told about as "not revoked yet" or that are suppressed
+ * (`needsNote`, also with `already`: a mark that stopped halfway earlier). The rows get `revoked_at` once, so a later call has nothing to mark: one
+ * message per repository. A failure of the send is not repeated: that needs a state to keep, i.e. a migration.
+ */
+const revokedNoteDue = (attempt: RevokeAttempt, own: number): boolean => attempt.result === "done" || (attempt.needsNote && attempt.marked > own)
+
+/** The run comes from another repository than the one that got the event (`head_repository.id` differs); an unknown head repository is not a fork. */
+const isForkRun = (run: RunInfo): boolean => run.headRepoId !== null && run.headRepoId !== run.repoId
+
 const RECORD_ATTEMPTS = 3
 const RECORD_RETRY_MS = 250
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
@@ -151,7 +163,7 @@ async function processIncident(deps: IncidentDeps, run: RunInfo, kind: IncidentK
   if (recent !== null && recent.rows >= INCIDENT_ROWS_PER_HOUR) {
     console.warn(`[incidents] row limit reached, run not recorded: rows=${recent.rows} limit=${INCIDENT_ROWS_PER_HOUR}`)
     // Not recorded, so "first time" cannot be told: the revoke is tried (the bucket of the student is full, which a real revoke has long answered).
-    if (revokable && (await revokeAttempt(deps, run.repoId, owner)).result === "done") await sendRevokedNote(deps, owner, run.repoId)
+    if (revokable && revokedNoteDue(await revokeAttempt(deps, run.repoId, owner), 0)) await sendRevokedNote(deps, owner, run.repoId)
     return
   }
   const recorded = await recordWithRetry(deps, { user_id: owner.user_id, repo_id: run.repoId, run_id: run.runId, path: run.path, event: run.event, kind, by_student: byStudent })
@@ -168,7 +180,8 @@ async function processIncident(deps: IncidentDeps, run: RunInfo, kind: IncidentK
   // The incident message says what happened to the access (it is built after the revoke). When this incident sends no message of its own
   // (suppressed over the limit) a real revoke ("done") is told by the short message, so the owner always learns of a revoke.
   const tells = recorded.created && !suppressed && recorded.id !== null
-  if (recorded.created && revokable && (await revokeAttempt(deps, run.repoId, owner)).result === "done" && !tells) await sendRevokedNote(deps, owner, run.repoId)
+  const attempt = recorded.created && revokable ? await revokeAttempt(deps, run.repoId, owner) : null
+  if (attempt !== null && !tells && revokedNoteDue(attempt, 1)) await sendRevokedNote(deps, owner, run.repoId)
   if (tells && recorded.id !== null) await notifyIncident(deps, recorded.id)
 }
 
@@ -182,6 +195,8 @@ async function processIncident(deps: IncidentDeps, run: RunInfo, kind: IncidentK
 async function handleGradeRun(deps: IncidentDeps, run: RunInfo, action: string): Promise<void> {
   try {
     if (!deps.github || run.headSha === null) return
+    // A fork is compared once, on `requested` (its commit is fixed; `completed` would ask GitHub again for the same answer).
+    if (isForkRun(run) && action !== "requested") return
     const owner = await deps.store.findOwner(run.repoId)
     if (owner === null) return
     const repoName = run.repoFullName ?? owner.repo
@@ -201,6 +216,31 @@ async function handleGradeRun(deps: IncidentDeps, run: RunInfo, action: string):
 }
 
 /**
+ * The one path the name cannot settle: `grade.yml@x.yml` with the branch of the run called `x.yml`. It is grade.yml at that branch, unless a file called
+ * literally `grade.yml@x.yml` exists in `.github/workflows/` at the commit of the run: one read of Contents (the path of the run IS that file name).
+ * https://docs.github.com/en/rest/repos/contents#get-repository-content (a missing file answers 404 = `null`).
+ *  - the file exists: foreign (the usual rules, access is taken away for the student's own run);
+ *  - no such file: grade;
+ *  - the answer cannot be had (no GitHub, no sha, a run from a fork whose commit the base repository may not find, the pause, any error): `ambiguous` =
+ *    recorded and told to the owner as a notice, access is not taken away (never silent, never a revoke on a guess). A rate limit is saved as a pause.
+ */
+async function resolveCheckedPath(deps: IncidentDeps, run: RunInfo): Promise<"grade" | "foreign" | "ambiguous"> {
+  try {
+    if (!deps.github || run.headSha === null || isForkRun(run)) return "ambiguous"
+    const owner = await deps.store.findOwner(run.repoId)
+    const repoName = run.repoFullName ?? owner?.repo ?? null
+    if (repoName === null) return "ambiguous"
+    if (await deps.pause?.isPaused()) return "ambiguous"
+    return (await deps.github.fileBlobSha(repoName, run.path, run.headSha)) === null ? "grade" : "foreign"
+  } catch (error) {
+    const limit = toRateLimit(error)
+    if (limit) await deps.pause?.remember(limit)
+    logFailure("workflow file check failed", error)
+    return "ambiguous"
+  }
+}
+
+/**
  * RL-17: the webhook step for `workflow_run`. A run of a workflow other than grade.yml in a repository of any sprint run (finished ones and a
  * student between sprints included) is recorded once; if the student started it from their own repository access is taken away; the owner is told.
  * A grade.yml run is compared with main (`handleGradeRun`). It runs before the pause after the GitHub rate limit; the record and the message need no GitHub.
@@ -211,7 +251,8 @@ export async function handleWorkflowIncident(deps: IncidentDeps, action: string 
   if (action === null || !RECORD_ACTIONS.includes(action)) return
   const run = readRun(payload)
   if (run === null) return
-  const pathKind = classifyRunPath(run.path, run.headBranch)
+  const first = classifyRunPath(run.path, run.headBranch)
+  const pathKind = first === "check" ? await resolveCheckedPath(deps, run) : first
   if (pathKind === "grade") return handleGradeRun(deps, run, action)
   const kind: IncidentKind = pathKind === "github_run" ? "github_run" : "foreign_workflow"
   const owner = await deps.store.findOwner(run.repoId)

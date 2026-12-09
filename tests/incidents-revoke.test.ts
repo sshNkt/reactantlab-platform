@@ -236,6 +236,24 @@ describe("taking access away (RL-17, PR 2)", () => {
     expect(w.sent).toHaveLength(2)
   })
 
+  it("a mark that stopped halfway and the next incident is suppressed by the limit: the short message is sent once (not only after `done`)", async () => {
+    quiet()
+    const w = incidentWorld(OWNERS)
+    w.state.failMarkRows = true
+    await feed(w, workflowRunPayload({ repoId: 900, runId: 1, path: FOREIGN, actorId: 42 }))
+    expect(w.sent).toHaveLength(1)
+    // two more messages of the hour are already counted, so the next incident is suppressed
+    for (const run_id of [2, 3]) w.rows.push({ ...w.rows[0], id: `x${run_id}`, run_id, revoked_at: w.clock.now })
+    await feed(w, workflowRunPayload({ repoId: 900, runId: 4, path: FOREIGN, actorId: 42 }))
+    expect(w.rows.at(-1)?.suppressed_at).not.toBeNull()
+    expect(w.revokeCalls).toHaveLength(1)
+    expect(w.sent).toHaveLength(2)
+    expect(w.sent[1]).toContain("access revoked")
+    await feed(w, workflowRunPayload({ repoId: 900, runId: 5, path: FOREIGN, actorId: 42 }))
+    expect((await sweepRevokes(w.incidents)).checked).toBe(0)
+    expect(w.sent).toHaveLength(2)
+  })
+
   it("the third message of the hour warns that the next ones are suppressed; the first two do not", async () => {
     quiet()
     const w = incidentWorld(OWNERS)
@@ -467,44 +485,125 @@ describe("grade.yml against main (RL-17, PR 2)", () => {
     expect(w.rows).toHaveLength(0)
   })
 
-  it("a branch called fix.yml: the run of grade.yml is grade, not a foreign workflow (no revoke)", async () => {
+  it("a branch called fix.yml with the real grade.yml: one Contents read for the literal file, no file = grade (no incident, no revoke)", async () => {
     quiet()
     const w = world({ h1: "good", main: "good" })
     await feed(w, grade({ path: `${GRADE}@fix.yml`, headBranch: "fix.yml", event: "push" }))
     expect(w.rows).toHaveLength(0)
     expect(w.revokeCalls).toHaveLength(0)
-    expect(w.githubCalls).toEqual(["blob:h1", "blob:main"])
+    expect(w.githubCalls).toEqual([`file:${GRADE}@fix.yml@h1`, "blob:h1", "blob:main"])
   })
 
-  it("an ambiguous path (the suffix is not the branch): recorded as a notice only, access is not taken away even for the student's own run", async () => {
+  it("a branch called x.yml and a REAL file grade.yml@x.yml: a foreign file, access is taken away", async () => {
     quiet()
     const w = incidentWorld(OWNERS)
-    await feed(w, workflowRunPayload({ repoId: 900, runId: 5, path: `${GRADE}@fix.yml`, headBranch: "main", actorId: 42 }))
+    w.files.literal.add(`${GRADE}@x.yml@head-sha`)
+    await feed(w, workflowRunPayload({ repoId: 900, runId: 5, path: `${GRADE}@x.yml`, headBranch: "x.yml", actorId: 42 }))
+    expect(w.rows[0]).toMatchObject({ kind: "foreign_workflow", by_student: true })
+    expect(w.revokeCalls).toHaveLength(1)
+    expect(w.sent).toHaveLength(1)
+  })
+
+  it("the literal file check fails (403), is paused, or the run is from a fork: a notice only, never silent, never a revoke", async () => {
+    quiet()
+    const failed = incidentWorld(OWNERS)
+    failed.state.failGithub = true
+    await feed(failed, workflowRunPayload({ repoId: 900, runId: 5, path: `${GRADE}@x.yml`, headBranch: "x.yml", actorId: 42 }))
+    const paused = incidentWorld(OWNERS)
+    paused.state.paused = true
+    await feed(paused, workflowRunPayload({ repoId: 900, runId: 5, path: `${GRADE}@x.yml`, headBranch: "x.yml", actorId: 42 }))
+    const fork = incidentWorld(OWNERS)
+    await feed(fork, workflowRunPayload({ repoId: 900, runId: 5, path: `${GRADE}@x.yml`, headBranch: "x.yml", actorId: 42, headRepoId: 5555 }))
+    for (const w of [failed, paused, fork]) {
+      expect(w.rows).toHaveLength(1)
+      expect(w.rows[0]).toMatchObject({ kind: "foreign_workflow", by_student: false })
+      expect(w.revokeCalls).toHaveLength(0)
+      expect(w.sent).toHaveLength(1)
+    }
+    expect(paused.githubCalls).toHaveLength(0)
+    expect(fork.githubCalls).toHaveLength(0)
+  })
+
+  it("a rate limit during the literal file check is saved as a pause and the run is a notice", async () => {
+    quiet()
+    const w = incidentWorld(OWNERS)
+    w.incidents.github = { fileBlobSha: async () => { throw new GithubRateLimitError(429, 30) } }
+    await feed(w, workflowRunPayload({ repoId: 900, runId: 5, path: `${GRADE}@x.yml`, headBranch: "x.yml", actorId: 42 }))
+    expect(w.pause.remember).toHaveBeenCalled()
+    expect(w.rows[0]).toMatchObject({ by_student: false })
+    expect(w.revokeCalls).toHaveLength(0)
+  })
+
+  it("grade.yml@x.yml while the branch is another: a foreign file, access is taken away; the same with a second @branch", async () => {
+    quiet()
+    const w = incidentWorld(OWNERS)
+    await feed(w, workflowRunPayload({ repoId: 900, runId: 5, path: `${GRADE}@x.yml`, headBranch: "main", actorId: 42 }))
+    expect(w.rows[0]).toMatchObject({ kind: "foreign_workflow", by_student: true })
+    expect(w.revokeCalls).toHaveLength(1)
+    const v = incidentWorld(OWNERS)
+    await feed(v, workflowRunPayload({ repoId: 900, runId: 5, path: `${GRADE}@x.yml@main`, headBranch: "main", actorId: 42 }))
+    expect(v.revokeCalls).toHaveLength(1)
+    expect(v.githubCalls).toHaveLength(0)
+  })
+
+  it("an unclear path (no file name, no known ref): recorded as a notice only, access is not taken away even for the student's own run", async () => {
+    quiet()
+    const w = incidentWorld(OWNERS)
+    await feed(w, workflowRunPayload({ repoId: 900, runId: 5, path: `${GRADE}@odd`, headBranch: "main", actorId: 42 }))
     expect(w.rows).toHaveLength(1)
     expect(w.rows[0]).toMatchObject({ kind: "foreign_workflow", by_student: false })
     expect(w.revokeCalls).toHaveLength(0)
     expect(w.sent).toHaveLength(1)
   })
+
+  it("a fork: grade.yml is compared once, on `requested`; other actions ask GitHub for nothing", async () => {
+    quiet()
+    const w = world({ h1: "evil", main: "good" })
+    await feed(w, grade({ headRepoId: 5555, action: "completed" }))
+    await feed(w, grade({ headRepoId: 5555, action: "in_progress" }))
+    expect(w.githubCalls).toHaveLength(0)
+    expect(w.rows).toHaveLength(0)
+    await feed(w, grade({ headRepoId: 5555, action: "requested" }))
+    expect(w.githubCalls).toEqual(["blob:h1", "blob:main"])
+    expect(w.rows[0]).toMatchObject({ kind: "modified_grade", by_student: false })
+    expect(w.revokeCalls).toHaveLength(0)
+  })
+
+  it("the own repository is compared on both `requested` and `completed` as before", async () => {
+    quiet()
+    const w = world({ h1: "good", main: "good" })
+    await feed(w, grade({ action: "requested" }))
+    await feed(w, grade({ action: "completed" }))
+    expect(w.githubCalls).toEqual(["blob:h1", "blob:main", "blob:h1", "blob:main"])
+  })
 })
 
 describe("the path rule (RL-17, PR 2)", () => {
-  it("exactly grade.yml and a ref with a `/` are grade", () => {
+  it("exactly grade.yml and a known ref (`@refs/...`) are grade", () => {
     expect(classifyRunPath(GRADE)).toBe("grade")
     expect(classifyRunPath(`${GRADE}@refs/heads/x`, "x")).toBe("grade")
     expect(classifyRunPath(`${GRADE}@refs/pull/1/merge`, "feature")).toBe("grade")
+    expect(classifyRunPath(`${GRADE}@refs/heads/a@b`, "a@b")).toBe("grade")
     expect(classifyRunPath(`${GRADE}@feature/x`, "other")).toBe("grade")
   })
-  it("a suffix without a `/` is grade only when it is the branch of the run (also as refs/heads/...)", () => {
-    expect(classifyRunPath(`${GRADE}@fix.yml`, "fix.yml")).toBe("grade")
+  it("the suffix is the branch of the run (also as refs/heads/...): grade; a branch that looks like a workflow file needs the Contents check", () => {
     expect(classifyRunPath(`${GRADE}@main`, "main")).toBe("grade")
-    expect(classifyRunPath(`${GRADE}@fix.yml`, "refs/heads/fix.yml")).toBe("grade")
-    expect(classifyRunPath(`${GRADE}@fix.yml`, "main")).toBe("ambiguous")
-    expect(classifyRunPath(`${GRADE}@main`, null)).toBe("ambiguous")
+    expect(classifyRunPath(`${GRADE}@a@b`, "a@b")).toBe("grade")
+    expect(classifyRunPath(`${GRADE}@fix.yml`, "fix.yml")).toBe("check")
+    expect(classifyRunPath(`${GRADE}@fix.yaml`, "refs/heads/fix.yaml")).toBe("check")
   })
-  it("a branch with `@`, several `@`, an empty suffix: ambiguous", () => {
-    expect(classifyRunPath(`${GRADE}@a@b`, "a@b")).toBe("ambiguous")
-    expect(classifyRunPath(`${GRADE}@refs/heads/a@b`, "a@b")).toBe("ambiguous")
+  it("a file called grade.yml@...yml is foreign: another branch, a second @branch, a ref cut off that leaves a file name", () => {
+    expect(classifyRunPath(`${GRADE}@x.yml`, "main")).toBe("foreign")
+    expect(classifyRunPath(`${GRADE}@x.yml`, null)).toBe("foreign")
+    expect(classifyRunPath(`${GRADE}@x.yml@main`, "main")).toBe("foreign")
+    expect(classifyRunPath(`${GRADE}@x.yml@x.yml`, "x.yml")).toBe("foreign")
+    expect(classifyRunPath(`${GRADE}@x.yml@refs/heads/main`, "main")).toBe("foreign")
+  })
+  it("no file name and no known ref (an empty suffix, an unknown suffix, an unknown branch): ambiguous", () => {
     expect(classifyRunPath(`${GRADE}@`, "main")).toBe("ambiguous")
+    expect(classifyRunPath(`${GRADE}@main`, null)).toBe("ambiguous")
+    expect(classifyRunPath(`${GRADE}@odd`, "main")).toBe("ambiguous")
+    expect(classifyRunPath(`${GRADE}@a@refs/x`, "main")).toBe("ambiguous")
   })
   it("other paths: a path without `@` is foreign, dynamic/ is GitHub's", () => {
     expect(classifyRunPath(FOREIGN, "main")).toBe("foreign")
@@ -572,7 +671,7 @@ describe("the mark access_revoked_at (RL-17, PR 2)", () => {
     expect(await reconcile(deps, "ua", { runId: "r2", sweep: true })).toEqual({ ran: false })
   })
 
-  it("the sweep list and the review queue leave marked runs out", async () => {
+  it("the sweep list leaves marked runs out", async () => {
     const calls: [string, unknown[]][] = []
     const chain: Record<string, unknown> = {}
     for (const m of ["select", "is", "not", "eq", "or", "order"]) chain[m] = (...a: unknown[]) => (calls.push([m, a]), chain)

@@ -20,42 +20,43 @@ export async function tryRevoke(deps: IncidentDeps, repoId: number, owner: Incid
 }
 
 /** `needsNote`: the rows that got `revoked_at` in THIS call include one the owner was told about as "not revoked yet" (or one that is suppressed). */
-export type RevokeAttempt = { result: RevokeResult; needsNote: boolean }
+/** `marked`: how many incidents got `revoked_at` in THIS call (the incident of the caller itself included when it is a student's own run). */
+export type RevokeAttempt = { result: RevokeResult; needsNote: boolean; marked: number }
 
 /** `tryRevoke` with what the caller needs to decide on the short "access revoked" message (see `sendRevokedNote`). Never throws. */
 export async function revokeAttempt(deps: IncidentDeps, repoId: number, owner: IncidentOwner, canUnarchive?: () => boolean): Promise<RevokeAttempt> {
-  if (!deps.access) return { result: "unavailable", needsNote: false }
+  if (!deps.access) return { result: "unavailable", needsNote: false, marked: 0 }
   try {
     if (await deps.store.isRevoked(repoId)) {
       // The repository is revoked already, but this incident (a second run, or a mark that stopped halfway) may not carry the mark yet: `markRevoked` is idempotent.
       const marked = await deps.store.markRevoked(repoId)
-      return { result: "already", needsNote: marked.needsNote }
+      return { result: "already", needsNote: marked.needsNote, marked: marked.rows }
     }
     if (await deps.pause?.isPaused()) {
       console.info("[incidents] revoke deferred: GitHub paused after the rate limit")
-      return { result: "deferred", needsNote: false }
+      return { result: "deferred", needsNote: false, marked: 0 }
     }
     if (owner.repo === null) {
       console.warn("[incidents] revoke impossible: code=no_repository_name")
-      return { result: "failed", needsNote: false }
+      return { result: "failed", needsNote: false, marked: 0 }
     }
     const outcome = await deps.access.revoke({ repo: owner.repo, repoId }, owner.github_id, canUnarchive)
     if (outcome.status !== "done") {
       console.warn(`[incidents] revoke refused: code=${outcome.code}`)
-      return { result: "failed", needsNote: false }
+      return { result: "failed", needsNote: false, marked: 0 }
     }
     const marked = await deps.store.markRevoked(repoId)
     console.info("[incidents] access revoked and repository archived")
-    return { result: "done", needsNote: marked.needsNote }
+    return { result: "done", needsNote: marked.needsNote, marked: marked.rows }
   } catch (error) {
     const limit = toRateLimit(error)
     if (limit) {
       await deps.pause?.remember(limit)
       console.warn("[incidents] revoke deferred: GitHub rate limit")
-      return { result: "deferred", needsNote: false }
+      return { result: "deferred", needsNote: false, marked: 0 }
     }
     logFailure("revoke failed", error)
-    return { result: "failed", needsNote: false }
+    return { result: "failed", needsNote: false, marked: 0 }
   }
 }
 
