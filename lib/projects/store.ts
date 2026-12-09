@@ -65,6 +65,12 @@ export function createSupabaseStartStore(db = createAdminClient()): StartStore {
       return { id: data.id, projectName: project.name, templateRepo: project.template_repo }
     },
     findRun,
+    async hasRevokedAccess(userId) {
+      // https://supabase.com/docs/reference/javascript/is : a mark on any sprint run of the user (the repository is shared by both sprints).
+      const { data, error } = await db.from("sprint_runs").select("id").eq("user_id", userId).not("access_revoked_at", "is", null).limit(1)
+      if (error) throw new DbError("sprint_runs select", error.message, error.code)
+      return (data ?? []).length > 0
+    },
     async reserveRun(row) {
       const { data, error } = await db
         .from("sprint_runs")

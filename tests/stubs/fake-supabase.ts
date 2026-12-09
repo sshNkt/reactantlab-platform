@@ -275,7 +275,8 @@ class Query implements PromiseLike<Result> {
     return this.add(col, operator("is", String(value)))
   }
   not(col: string, op: string, value: unknown): this {
-    const raw = op === "in" ? `(${(value as unknown[]).join(",")})` : String(value)
+    // `in` as supabase-js documents it takes the text "(a,b)" (https://supabase.com/docs/reference/javascript/not); a list is accepted too.
+    const raw = op === "in" && Array.isArray(value) ? `(${value.join(",")})` : String(value)
     const test = operator(op, raw)
     return this.add(col, (v) => !test(v))
   }

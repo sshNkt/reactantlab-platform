@@ -20,6 +20,11 @@ async function processClaimed(row: ReviewRow, token: string, deps: ReviewDeps, w
   const write = (patch: ReviewPatch) => deps.store.update(row.id, token, patch)
 
   const ticket = await deps.store.loadTicket(row.user_id, row.ticket_run_id)
+  if (ticket?.accessRevoked) {
+    // RL-17: the repository is archived and the student has no access: no diff, no AI call, no approve. The row is closed like a review that is out of date.
+    await write({ status: "done", close_reason: "stale" })
+    return
+  }
   const target = await currentTarget(deps, row, ticket)
   if (!target || !ticket) {
     // The PR is merged or closed, has another head, or the ticket is no longer in work: nothing to approve.

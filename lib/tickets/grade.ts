@@ -68,7 +68,10 @@ const toGradeRun = (r: GradeRunInfo): GradeRun => ({
   completedAt: r.completedAt,
 })
 
-/** Exactly the grade workflow file; GitHub may append the ref ("<path>@refs/heads/main"), anything else after the path ("grade.yml@x.yml") is another file. */
+/**
+ * RL-17: the incident code decides "is this run grade.yml" by its own rule (lib/incidents/path.ts: `@main` and `@feature/x` count, `grade.yml@x.yml` does not).
+ * The two rules are different on purpose; this one belongs to the grading and is not changed for the incidents.
+ * Exactly the grade workflow file; GitHub may append the ref ("<path>@refs/heads/main"), anything else after the path ("grade.yml@x.yml") is another file. */
 export const isGradeWorkflowPath = (path: string | null | undefined): boolean =>
   typeof path === "string" && (path === GRADE_WORKFLOW_PATH || path.startsWith(`${GRADE_WORKFLOW_PATH}@refs/`))
 

@@ -4,7 +4,8 @@
  */
 export type IncidentKind = "foreign_workflow" | "github_run" | "modified_grade"
 
-export type IncidentOwner = { user_id: string; github_id: number }
+/** `repo` = `<org>/<repo>` from sprint_runs.repo (needed to take access away); null if the run has no name. `login` = users.github_login (for the message about a revoke). */
+export type IncidentOwner = { user_id: string; github_id: number; repo: string | null; login: string | null }
 
 export type NewIncident = {
   user_id: string
@@ -31,9 +32,22 @@ export type NotifyContext = {
   login: string
   /** `<org>/<repo>` from sprint_runs.repo; null if the run has no name. */
   repo: string | null
+  /** `repo_incidents.revoked_at` is set: access was taken away and the repository archived. */
+  revoked: boolean
+  /** The owner was already told about this incident (`notified_at`). */
+  notified: boolean
 }
 
+/** An incident that may take access away (the run is the student's own, from their own repository) and whether it was done. */
+export const isRevokable = (c: { kind: IncidentKind; by_student: boolean }): boolean => c.by_student && c.kind !== "github_run"
+
 export type UnsentCandidate = { id: string; repo_id: number; by_student: boolean; created_at: number }
+
+/** What `markRevoked` changed: the incidents that got `revoked_at` now. `needsNote`: one of them (the incident of the caller excepted) was already told about ("NOT revoked yet") or is suppressed (never told), so the owner needs the short "access revoked" message. */
+export type MarkedRevoked = { rows: number; needsNote: boolean }
+
+/** An incident of a student's own run whose access is not taken away yet (`revoked_at` is null). */
+export type PendingRevoke = { id: string; repo_id: number; created_at: number }
 
 export type RecentCounts = { rows: number; messages: number }
 
@@ -54,6 +68,21 @@ export type IncidentStore = {
    * message limit (not `github_run`, not suppressed). Reads at most `cap` rows. Not atomic with `record` (see the limits in incident.ts).
    */
   countRecent(repoId: number, byStudent: boolean, sinceMs: number, cap: number): Promise<RecentCounts>
+  /** Messages already SENT (`notified_at` in the window) for one repository and one `by_student` bucket, not `github_run`. Reads at most `cap` rows. */
+  countNotified(repoId: number, byStudent: boolean, sinceMs: number, cap: number): Promise<number>
+  /** True when any sprint run of this repository carries `access_revoked_at` (access was taken away before: nothing to do twice). */
+  isRevoked(repoId: number): Promise<boolean>
+  /**
+   * Access of this repository was taken away: `access_revoked_at` on EVERY sprint run with this `repo_id` (the repository is shared by both
+   * sprints) and `revoked_at` on its incidents of the student's own runs. Idempotent; sets only what is not set yet and says what it set now.
+   * `exceptId`: the incident of the caller (it has its own message): it is marked too, but does not count for `needsNote`.
+   */
+  markRevoked(repoId: number, exceptId?: string | null): Promise<MarkedRevoked>
+  /**
+   * The oldest `window` incidents of a student's own run (not `github_run`) with `revoked_at` null AND `created_at` not before `sinceMs` (older
+   * ones are left to the owner, see REVOKE_SWEEP_MAX_AGE_MS); rows of an account whose deletion was confirmed are left out.
+   */
+  listPendingRevokes(window: number, sinceMs: number): Promise<PendingRevoke[]>
   /** Marks an unsent incident as suppressed (over the message limit): nobody sends it. */
   suppress(id: string): Promise<void>
   /** `repo_incidents_redact_expired`: blanks the path of old rows; returns the number of rows changed. */
@@ -77,4 +106,34 @@ export type Notifier = {
   send(text: string): Promise<void>
 }
 
-export type IncidentDeps = { store: IncidentStore; notifier: Notifier; now?: () => number }
+/** What `revokeAndArchive` (lib/account/repo-access.ts) answers, reduced to what the incident code needs. */
+export type RevokeOutcome = { status: "done" } | { status: "refused"; code: string }
+
+/** Takes access away and archives. Throws on a GitHub error (a rate limit included). `canUnarchive`: false when the time budget of the caller is gone. */
+export type AccessRevoker = {
+  revoke(target: { repo: string; repoId: number }, githubId: number, canUnarchive?: () => boolean): Promise<RevokeOutcome>
+}
+
+/** Reads of GitHub for the comparison of grade.yml (Contents: read). Throws on an error except a 404, which is `null`. */
+export type GradeFileGithub = {
+  /** Blob sha of the file at `ref` (a branch or a commit sha), `null` when the file or the ref is not found (404). */
+  fileBlobSha(repoFullName: string, path: string, ref: string): Promise<string | null>
+}
+
+export type PauseLike = { isPaused(): Promise<boolean>; remember(error: unknown): Promise<void> }
+
+export type IncidentDeps = {
+  store: IncidentStore
+  notifier: Notifier
+  now?: () => number
+  /** Takes access away. `createIncidentDeps` always makes it (it asks GitHub only when a revoke is due); absent only in tests of the rest: nothing is revoked and the message says so. */
+  access?: AccessRevoker
+  /** The comparison of grade.yml. Absent: no comparison. */
+  github?: GradeFileGithub
+  /** The pause after the GitHub rate limit: while it runs GitHub is not asked (access is not revoked, grade.yml is not compared). */
+  pause?: PauseLike
+  /** Pause between tries of the record, ms (default 250 x try number). Tests set 0. */
+  retryDelayMs?: number
+  /** The actor is the bot user of OUR App (Kai's PR): its runs are never an incident. Absent: nobody is. */
+  isOurBot?(actor: { id: number | null; login: string | null }): Promise<boolean>
+}

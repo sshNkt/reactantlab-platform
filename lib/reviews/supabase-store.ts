@@ -7,13 +7,14 @@ import { toRow, toViewRow } from "./row"
 import type { ReviewStore, ReviewTicket } from "./types"
 
 type Db = ReturnType<typeof createAdminClient>
+type RunPart = { repo: string | null; repo_id: number | null; access_revoked_at?: string | null }
 
 const ROW_COLUMNS =
   "id, user_id, ticket_run_id, head_sha, grade_run_id, grade_run_attempt, status, ai_outcome, diff_hash, reused_from, comment, rubric_scores, verdict, block_reason, github_review_id, close_reason, ai_call_id, attempts, lease_until, lease_token, updated_at, created_at"
 /** The columns the screens read: no lease, hash or user id. */
 const VIEW_COLUMNS = "id, head_sha, grade_run_id, grade_run_attempt, status, verdict, block_reason, ai_outcome, comment, rubric_scores, github_review_id, close_reason, updated_at, reused_from"
 const CONTENT_COLUMNS = "tickets!inner(code, title, description, acceptance_criteria, review_notes)"
-const TICKET_COLUMNS = "id, user_id, sprint_run_id, status, pr_number, head_sha, tests_result, tickets!inner(code), sprint_runs!inner(repo, repo_id)"
+const TICKET_COLUMNS = "id, user_id, sprint_run_id, status, pr_number, head_sha, tests_result, tickets!inner(code), sprint_runs!inner(repo, repo_id, access_revoked_at)"
 
 const fail = (what: string, error: { message: string; code?: string }): never => {
   throw new DbError(what, error.message, error.code)
@@ -137,7 +138,7 @@ export function createSupabaseReviewStore(db: Db = createAdminClient(), now: () 
         head_sha: string | null
         tests_result: TestsResult | null
         tickets: { code: string } | { code: string }[]
-        sprint_runs: { repo: string | null; repo_id: number | null } | { repo: string | null; repo_id: number | null }[]
+        sprint_runs: RunPart | RunPart[]
       }
       const ticket: ReviewTicket = {
         id: raw.id,
@@ -150,17 +151,21 @@ export function createSupabaseReviewStore(db: Db = createAdminClient(), now: () 
         testsResult: raw.tests_result,
         repo: one(raw.sprint_runs)?.repo ?? null,
         repoId: one(raw.sprint_runs)?.repo_id ?? null,
+        accessRevoked: Boolean(one(raw.sprint_runs)?.access_revoked_at),
       }
       return ticket
     },
     async listPendingIds(limit) {
+      // RL-17: a review of a marked repository is NOT left out here (a long `not in (...)` list in the URL could break the whole listing):
+      // the worker closes it as `stale` before any diff or AI call (`ticket.accessRevoked`).
       // Values inside .or(...) are double-quoted: https://docs.postgrest.org/en/stable/references/api/tables_views.html#reserved-characters
-      const { data, error } = await db
+      const query = db
         .from("reviews")
         // RL-16: the reviews of a user whose deletion was confirmed are not worked on.
         .select("id, users!inner(deletion_started_at)")
         .is("users.deletion_started_at", null)
         .eq("status", "pending")
+      const { data, error } = await query
         .or(`lease_until.is.null,lease_until.lt."${now().toISOString()}"`)
         .order("updated_at", { ascending: true })
         .limit(Math.max(1, Math.floor(limit)))

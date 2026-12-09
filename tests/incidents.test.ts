@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { handleTicketEvent } from "@/lib/tickets/handle-event"
-import { classifyRun, handleWorkflowIncident, sweepIncidents, INCIDENT_MIN_AGE_SECONDS } from "@/lib/incidents/incident"
+import { classifyRunPath } from "@/lib/incidents/path"
+import { handleWorkflowIncident, sweepIncidents, INCIDENT_MIN_AGE_SECONDS } from "@/lib/incidents/incident"
 import { DbError } from "@/lib/tickets/errors"
 import { incidentTicketDeps, incidentWorld, workflowRunPayload, type FakeOwner } from "./stubs/incident-world"
 
@@ -16,14 +17,22 @@ const feed = (w: ReturnType<typeof incidentWorld>, payload: ReturnType<typeof wo
   return handleTicketEvent(t.deps, "workflow_run", payload.action, payload).then(() => t)
 }
 
-describe("classifyRun", () => {
-  it("grade.yml (also with a ref suffix) is no incident; dynamic/ is GitHub's; the rest is foreign; no path is nothing", () => {
-    expect(classifyRun({ path: ".github/workflows/grade.yml" })).toBeNull()
-    expect(classifyRun({ path: ".github/workflows/grade.yml@refs/heads/main" })).toBeNull()
-    expect(classifyRun({ path: "dynamic/dependabot/dependabot-updates" })).toBe("github_run")
-    expect(classifyRun({ path: FOREIGN })).toBe("foreign_workflow")
-    expect(classifyRun({ path: ".github/workflows/grade.yml.evil.yml" })).toBe("foreign_workflow")
-    expect(classifyRun({})).toBeNull()
+describe("classifyRunPath", () => {
+  it("grade.yml (also with a ref suffix) is grade; dynamic/ is GitHub's; the rest is foreign", () => {
+    expect(classifyRunPath(".github/workflows/grade.yml")).toBe("grade")
+    expect(classifyRunPath(".github/workflows/grade.yml@refs/heads/main")).toBe("grade")
+    expect(classifyRunPath("dynamic/dependabot/dependabot-updates")).toBe("github_run")
+    expect(classifyRunPath(FOREIGN)).toBe("foreign")
+    expect(classifyRunPath(".github/workflows/grade.yml.evil.yml")).toBe("foreign")
+  })
+  it("a branch that looks like a file name: plain name = check, any other characters = ambiguous", () => {
+    const p = (b: string) => classifyRunPath(`.github/workflows/grade.yml@${b}`, b)
+    expect(p("x.yml")).toBe("check")
+    expect(p("a#b.yml")).toBe("ambiguous")
+    expect(p("a%23b.yml")).toBe("ambiguous")
+    expect(p("a b.yml")).toBe("ambiguous")
+    expect(p("é.yml")).toBe("ambiguous")
+    expect(p("main")).toBe("grade")
   })
 })
 
@@ -41,7 +50,8 @@ describe("workflow incidents (RL-17, PR 1)", () => {
     expect(text).toContain("https://github.com/org/slotly-a/actions/runs/5")
     expect(text).toContain("[.]github/workflows/evil[.]yml")
     expect(text).toContain("Started by the student from their own repository: yes")
-    expect(text).toContain("Access was NOT revoked automatically")
+    expect(text).toContain("Access: REVOKED")
+    expect(text).not.toContain("NOT revoked")
   })
 
   it("requested, completed and a redelivery of the same run: no duplicate record and no second message", async () => {
@@ -191,18 +201,20 @@ describe("workflow incidents (RL-17, PR 1)", () => {
     expect((await sweepIncidents(w.incidents)).sent).toBe(1)
   })
 
-  it("a failed record does not stop the normal handling and is logged with a code only (no detail)", async () => {
+  it("a failed record is tried again, then thrown so that the claim is freed; the log holds a code only (no detail)", async () => {
     const err = vi.spyOn(console, "error").mockImplementation(() => undefined)
     const w = incidentWorld(OWNERS)
     w.store.record = async () => {
       throw new DbError("rpc repo_incident_record", "secret detail org/secret-name student-a", "23503")
     }
-    const t = await feed(w, workflowRunPayload({ repoId: 900, runId: 5, path: FOREIGN }))
-    expect(t.deps.store.findActiveSprintRun).toHaveBeenCalled()
+    const t = incidentTicketDeps(w.incidents)
+    const payload = workflowRunPayload({ repoId: 900, runId: 5, path: FOREIGN })
+    await expect(handleTicketEvent(t.deps, "workflow_run", payload.action, payload)).rejects.toBeInstanceOf(DbError)
     const logged = err.mock.calls.flat().join(" ")
     expect(logged).toContain("record failed")
     expect(logged).toContain("code=23503")
     expect(logged).not.toMatch(/secret|student-a/)
+    expect(w.revokeCalls).toHaveLength(0)
   })
 
   it("an error of the normal handling does not undo the record", async () => {

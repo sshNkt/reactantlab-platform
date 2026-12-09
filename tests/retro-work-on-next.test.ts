@@ -135,6 +135,7 @@ describe("startNextSprint: Work on next is saved BEFORE the new sprint and its s
   it("runs saveWorkOnNext, then startNext, then ensureTicketRuns", async () => {
     const order: string[] = []
     const deps = {
+      hasRevokedAccess: async () => false,
       saveWorkOnNext: vi.fn(async () => void order.push("note")),
       startNext: vi.fn(async () => (order.push("rpc"), ok())),
       ensureTicketRuns: vi.fn(async () => void order.push("ensure")),
@@ -145,7 +146,7 @@ describe("startNextSprint: Work on next is saved BEFORE the new sprint and its s
   })
   it("a failed save is logged and the sprint still starts", async () => {
     const spy = vi.spyOn(console, "error").mockImplementation(() => undefined)
-    const deps = { saveWorkOnNext: vi.fn(async () => { throw new Error("boom") }), startNext: vi.fn(ok), ensureTicketRuns: vi.fn(async () => undefined) }
+    const deps = { hasRevokedAccess: async () => false, saveWorkOnNext: vi.fn(async () => { throw new Error("boom") }), startNext: vi.fn(ok), ensureTicketRuns: vi.fn(async () => undefined) }
     expect(await startNextSprint(deps, "u1")).toEqual({ ok: true, sprintRunId: "run-2" })
     expect(deps.ensureTicketRuns).toHaveBeenCalledWith("run-2")
     expect(spy).toHaveBeenCalled()
@@ -154,6 +155,7 @@ describe("startNextSprint: Work on next is saved BEFORE the new sprint and its s
   it("a repeat click repeats the idempotent save too", async () => {
     const w = await world(EDGE)
     const deps = {
+      hasRevokedAccess: async () => false,
       saveWorkOnNext: async (id: string) => void (await ensureWorkOnNext(w.store, { userId: id, sprintRunId: SR, sprintPosition: 1 })),
       startNext: ok,
       ensureTicketRuns: async () => undefined,

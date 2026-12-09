@@ -6,7 +6,7 @@ import { isUserLive, inviteStatusFromResponse, splitRepo, toRunView, type RunVie
 export type ResendResult = { ok: true; run: RunView } | { ok: false; reason: "forbidden" | "failed" }
 
 export type ResendDeps = {
-  store: Pick<StartStore, "getUser" | "getSprint" | "findRun" | "setInviteStatus">
+  store: Pick<StartStore, "getUser" | "getSprint" | "findRun" | "setInviteStatus" | "hasRevokedAccess">
   getGh: () => Promise<InstallationClient>
   /** GITHUB_ORG: needed to take access away again when the user was deleted meanwhile (RL-16). */
   org?: string
@@ -32,6 +32,8 @@ export async function resendInvite(userId: string, deps: ResendDeps): Promise<Re
   try {
     const user = await deps.store.getUser(userId)
     if (!user || user.access_status !== "active" || user.deletion_started_at) return { ok: false, reason: "forbidden" }
+    // RL-17: access was taken away (workflow incident): the repository is archived, nobody is invited again.
+    if (await deps.store.hasRevokedAccess(userId)) return { ok: false, reason: "forbidden" }
     const sprint = await deps.store.getSprint()
     const record = sprint ? await deps.store.findRun(userId, sprint.id) : null
     const run = record ? toRunView(record) : null

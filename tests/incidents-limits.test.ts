@@ -171,7 +171,7 @@ describe("the cron", () => {
 
 describe("the message text", () => {
   const ctx = (o: Partial<NotifyContext>): NotifyContext => ({
-    id: "i", kind: "foreign_workflow", path: FOREIGN, event: "push", by_student: false, run_id: 5, repo_id: 900, login: "student-a", repo: "org/slotly-a", ...o,
+    id: "i", kind: "foreign_workflow", path: FOREIGN, event: "push", by_student: false, run_id: 5, repo_id: 900, login: "student-a", repo: "org/slotly-a", revoked: false, notified: false, ...o,
   })
 
   it("a line break in the path cannot make a line of the message", () => {

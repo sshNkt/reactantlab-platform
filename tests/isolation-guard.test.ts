@@ -106,9 +106,9 @@ const INVENTORY: Record<string, Klass> = {
 }
 /** How many times each place occurs (a new query on the same table in the same file is a new place). */
 const COUNTS: Record<string, number> = {
-  "lib/account/store.ts|from:users": 5, "lib/auth/sync-profile.ts|from:users": 2, "lib/retro/store.ts|from:sprint_runs": 2, "lib/account/store.ts|from:sprint_runs": 2, "lib/chat/store.ts|from:chat_messages": 3, "lib/chat/store.ts|from:ai_calls": 2,
-  "lib/incidents/store.ts|from:sprint_runs": 2, "lib/incidents/store.ts|from:repo_incidents": 5,
-  "lib/github/event-store.ts|from:github_events": 2, "lib/github/event-store.ts|from:sprint_runs": 3, "lib/memory/store.ts|from:memories": 3, "lib/projects/store.ts|from:sprint_runs": 5,
+  "lib/account/store.ts|from:users": 5, "lib/auth/sync-profile.ts|from:users": 2, "lib/retro/store.ts|from:sprint_runs": 3, "lib/account/store.ts|from:sprint_runs": 2, "lib/chat/store.ts|from:chat_messages": 3, "lib/chat/store.ts|from:ai_calls": 2,
+  "lib/incidents/store.ts|from:sprint_runs": 4, "lib/incidents/store.ts|from:repo_incidents": 8,
+  "lib/github/event-store.ts|from:github_events": 2, "lib/github/event-store.ts|from:sprint_runs": 3, "lib/memory/store.ts|from:memories": 3, "lib/projects/store.ts|from:sprint_runs": 6,
   "lib/reviews/supabase-store.ts|from:reviews": 8, "lib/reviews/supabase-store.ts|from:ticket_runs": 2, "lib/standup/store.ts|from:standups": 4, "lib/standup/store.ts|from:activity": 2,
   "lib/tickets/supabase-store.ts|from:sprint_runs": 5, "lib/tickets/supabase-store.ts|from:ticket_runs": 8, "lib/tickets/supabase-store.ts|from:activity": 2,
 }
@@ -160,6 +160,8 @@ const CASE_FILES = ["tests/isolation-reads.test.ts", "tests/isolation-actions.te
 const CRON = "cron: all users with a deletion mark; no student request and no user id from a request"
 const USER_COVER: Cover[] = [
   { place: "lib/account/store.ts|from:users", fn: "getUser", case: "account store: getUser" },
+  { place: "lib/projects/store.ts|from:sprint_runs", fn: "hasRevokedAccess", why: "covered by tests/incidents-revoke.test.ts: a read filtered by the user id, with two users (only the one with the mark is refused); the world of this harness has no marked row" },
+  { place: "lib/retro/store.ts|from:sprint_runs", fn: "hasRevokedAccess", why: "covered by tests/incidents-revoke.test.ts: a read filtered by the user id, with two users (only the one with the mark is refused); the world of this harness has no marked row" },
   { place: "lib/account/store.ts|from:users", fn: "markStarted", case: "account store: markStarted" },
   { place: "lib/account/store.ts|from:users", fn: "markNeedsOwner", case: "account store: markNeedsOwner" },
   { place: "lib/account/store.ts|from:users", fn: "deleteUserRow", case: "account store: deleteUserRow" },

@@ -91,7 +91,8 @@ export async function sendChatMessage(deps: SendDeps, input: { userId: string; t
   if (!deps.enabled()) return { status: "disabled" }
   try {
     const ticket = await deps.store.getTicket(input.userId, input.ticketRunId)
-    if (!ticket || ticket.status === "locked") return { status: "forbidden" }
+    // RL-17: access taken away (the repository is archived): refused like a locked ticket, before the in-flight check, the context and callAi (no limit is spent).
+    if (!ticket || ticket.status === "locked" || ticket.accessRevoked) return { status: "forbidden" }
     // Done = `ticket_runs.status === "done"`. Refused before the in-flight check, the context and callAi (reserve), so no budget is spent.
     if (ticket.status === "done") return { status: "closed" }
     if (await deps.store.hasChatInFlight(input.userId, ticket.id)) return { status: "error" }

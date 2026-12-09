@@ -12,7 +12,7 @@ const UNIQUE_VIOLATION = "23505"
 
 type Db = ReturnType<typeof createAdminClient>
 
-const RUN_COLUMNS = "id, user_id, sprint_id, repo, repo_id, current_day, completed_at, created_at, sprints!inner(position, projects!inner(ticket_prefix))"
+const RUN_COLUMNS = "id, user_id, sprint_id, repo, repo_id, current_day, completed_at, created_at, access_revoked_at, sprints!inner(position, projects!inner(ticket_prefix))"
 type SprintJoin = { position: number; projects: { ticket_prefix: string } | { ticket_prefix: string }[] }
 type RunRow = {
   id: string
@@ -23,6 +23,7 @@ type RunRow = {
   current_day: number
   completed_at: string | null
   created_at: string
+  access_revoked_at: string | null
   sprints: SprintJoin | SprintJoin[]
 }
 
@@ -43,6 +44,7 @@ function toRun(row: RunRow): SprintRunCtx {
     current_day: row.current_day,
     completed_at: row.completed_at,
     created_at: row.created_at,
+    access_revoked_at: row.access_revoked_at ?? null,
   }
 }
 
@@ -129,6 +131,8 @@ export function createSupabaseTicketStore(db: Db = createAdminClient()): TicketS
         .select(`${RUN_COLUMNS}, users!inner(deletion_started_at)`)
         .not("repo_id", "is", null)
         .is("completed_at", null)
+        // RL-17: a repository whose access was taken away is archived (GitHub answers 403 there): not reconciled.
+        .is("access_revoked_at", null)
         // RL-16: a user whose deletion was confirmed is not reconciled (the cron finishes the deletion instead).
         .is("users.deletion_started_at", null)
         .order("reconciled_at", { ascending: true, nullsFirst: true })

@@ -38,6 +38,8 @@ export type StartStore = {
   /** RL-16: `deletion_started_at` set = the account is being deleted; `github_id` is needed to take access away again. */
   getUser(userId: string): Promise<{ github_login: string; access_status: string; github_id?: number; deletion_started_at?: string | null } | null>
   getSprint(): Promise<SprintInfo | null>
+  /** RL-17: access to a repository of this user was taken away (a sprint run carries `access_revoked_at`). Nothing is invited or created for such a user. */
+  hasRevokedAccess(userId: string): Promise<boolean>
   findRun(userId: string, sprintId: string): Promise<RunRecord | null>
   /**
    * Reserve the repository name by inserting the run (unique on user_id + sprint_id). If this user already
@@ -156,6 +158,9 @@ export async function startProject(userId: string, deps: StartDeps): Promise<Sta
       console.error("[projects] start project: unexpected github_login format")
       return { ok: false, reason: "failed" }
     }
+
+    // RL-17: access was taken away (workflow incident): no new repository, no new invitation, no new run, whatever the state of the run.
+    if (await store.hasRevokedAccess(userId)) return { ok: false, reason: "forbidden" }
 
     const sprint = await store.getSprint()
     if (!sprint) {
