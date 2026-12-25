@@ -42,10 +42,12 @@ type Props = {
   finale?: { line: string; action: React.ReactNode } | null
   /** RL-66: the guide of the first ticket; takes the place of the hint (it shows the hint itself when skipped). */
   guide?: React.ReactNode
+  /** RL-66: the card of the PR, Tests and Merge steps; takes the place of the hint (after the guide and the finale). */
+  card?: React.ReactNode
 }
 
 /** Six steps ticked off by GitHub events; the current one is accent, a red Tests step is danger. */
-export function ProgressSteps({ steps, hint, finale, guide }: Props) {
+export function ProgressSteps({ steps, hint, finale, guide, card }: Props) {
   return (
     <section className="flex flex-col gap-4">
       <ol className="grid grid-cols-3 gap-x-2 gap-y-4 sm:grid-cols-6">
@@ -76,6 +78,8 @@ export function ProgressSteps({ steps, hint, finale, guide }: Props) {
           <p className="text-body text-ink">{finale.line}</p>
           {finale.action}
         </div>
+      ) : card ? (
+        card
       ) : hint ? (
         <StepHintBlock hint={hint} />
       ) : null}

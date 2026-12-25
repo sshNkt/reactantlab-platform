@@ -1,6 +1,6 @@
 import type { ReviewDetail } from "@/lib/dashboard/types"
 import type { TestsResult } from "@/lib/tickets/types"
-import { cardStateOf, toReviewDetail, type ReviewCardState } from "./screen"
+import { cardStateOf, homeSignals, toReviewDetail, type ReviewCardState } from "./screen"
 import type { ReviewStore, ReviewViewRow } from "./types"
 
 export type CurrentReview = {
@@ -55,8 +55,11 @@ export async function currentReview(store: Pick<ReviewStore, "findForHead">, use
 }
 
 export type EarlierReview = { id: string; at: string; detail: ReviewDetail }
-/** `recorded`: a review row exists for the current head (false until the record of the counted run is written). */
-export type ReviewScreen = { state: ReviewCardState; earlier: EarlierReview[]; recorded: boolean }
+/**
+ * `recorded`: a review row exists for the current head (false until the record of the counted run is written).
+ * `approvedOnGithub` (RL-66): the bot's approve of the current head stands on GitHub (a finished approving review with a `github_review_id`).
+ */
+export type ReviewScreen = { state: ReviewCardState; earlier: EarlierReview[]; recorded: boolean; approvedOnGithub: boolean }
 
 /** Earlier reviews shown folded: at most this many. */
 export const EARLIER_LIMIT = 10
@@ -72,5 +75,5 @@ export async function loadReviewScreen(store: Pick<ReviewStore, "findForHead" | 
     const detail = toReviewDetail(r.rubricScores)
     return detail ? [{ id: r.id, at: r.updatedAt, detail }] : []
   })
-  return { state: cardStateOf(current), earlier, recorded: current !== null }
+  return { state: cardStateOf(current), earlier, recorded: current !== null, approvedOnGithub: homeSignals(current, true).approved }
 }
