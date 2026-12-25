@@ -6,6 +6,7 @@ import { LinkButton } from "@/components/dashboard/shared/link-button"
 import { PageTitle } from "@/components/dashboard/shared/page-title"
 import { PersonaLine } from "@/components/dashboard/shared/persona-line"
 import { StandupThread } from "./standup-thread"
+import { TeamIntro, showTeamIntro } from "./team-intro"
 
 const { standup } = dashboardCopy
 
@@ -31,6 +32,7 @@ export function StandupScreen({ position, today, earlier }: Props) {
               {formatLongDate(today.date)}
             </time>
           </header>
+          {showTeamIntro(today) ? <TeamIntro /> : null}
           <StandupThread lines={today.lines} />
         </>
       ) : (
@@ -53,7 +55,7 @@ export function StandupScreen({ position, today, earlier }: Props) {
                     {headline(item)} · {formatLongDate(item.date)}
                   </h3>
                   {item.lines.map((line) => (
-                    <PersonaLine key={line.persona} persona={line.persona} text={line.text} />
+                    <PersonaLine key={line.persona} persona={line.persona} text={line.text} showRole />
                   ))}
                 </section>
               ))}

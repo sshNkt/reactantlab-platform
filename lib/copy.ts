@@ -1,5 +1,7 @@
 // UI strings, kept out of markup for the future Russian locale.
 // Source: ТЗ лендинг, blocks 0-4.
+/** One source: the FAQ answer "Is the team real?" and the line under "Meet your team." on the Sprint 1 · Day 1 standup (RL-65). */
+const TEAM_IS_AI = "Your teammates are AI. The code, the pull requests and the tests are real."
 export const copy = {
   siteName: "ReactantLab",
   header: {
@@ -242,7 +244,7 @@ export const copy = {
       { q: "Can I use AI tools?", a: "Yes. Learning to use them well is part of the point." },
       { q: "Is my code public?", a: "Yes. Your repository and pull requests live in a public GitHub organization." },
       { q: "How long does a sprint take?", a: "At your own pace, with no deadlines." },
-      { q: "Is the team real?", a: "Your teammates are AI. The code, the pull requests and the tests are real." },
+      { q: "Is the team real?", a: TEAM_IS_AI },
       { q: "When does the beta start?", a: "Invites go out from January 11, 2027, in small groups." },
     ],
   },
@@ -512,6 +514,7 @@ export const dashboardCopy = {
     openTicket: "Open today's ticket",
     earlier: "Earlier standups",
     empty: "No standups yet. Your team checks in here once you start shipping tickets.",
+    teamIsAi: TEAM_IS_AI,
     // Added to Ana's reply in Sprint 2 · Day 1 at display time (ТЗ дашборд, "Standup", RL-13b). `note` is the source text, first letter lowercase.
     fromRetro: (note: string) => `From the retro — ${note}`,
   },
