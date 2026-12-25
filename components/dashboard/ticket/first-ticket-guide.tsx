@@ -83,7 +83,7 @@ export function FirstTicketGuide({ runId, steps, hint }: Props) {
         <h2 id="first-ticket-guide-title" ref={headingRef} tabIndex={-1} aria-describedby={stepOfId} className="text-h3 text-ink">
           {step.title}
         </h2>
-        <p className="text-body text-ink">{step.text}</p>
+        <p className="text-body break-words text-ink">{step.text}</p>
       </div>
       {step.commands.length > 0 ? (
         <div className="flex flex-col gap-2">

@@ -440,7 +440,7 @@ export const dashboardCopy = {
         { title: "Run the app", text: "Install and start it. You need Node.js 24." },
         { title: "Look around", text: "Open http://localhost:3000. This is the app you'll work on." },
         { title: "Create your branch", text: "Keep the app running. Open a second terminal in the same folder." },
-        { title: "Write the code", text: "Work through the acceptance criteria below. Stuck? Ask Kai." },
+        { title: "Find the problem", text: "Open http://localhost:3000/services. Keratin treatment and Hot stone massage are archived: the salon no longer offers them, but clients still see them. Then open app/services/page.tsx and find where the list comes from. Stuck? Ask Kai." },
         { title: "Commit and push", text: "Save your work and send it to GitHub. This page updates by itself." },
       ],
     },
