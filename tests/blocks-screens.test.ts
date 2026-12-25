@@ -25,9 +25,9 @@ const secret = (paths: string[], count = paths.length) => report({ block_reason:
 const outside = (paths: string[], count: number, limit = 3) => report({ block_reason: "diff_outside_ticket", block_detail: { paths, count, limit } })
 
 describe("the plaque of a block (texts of ТЗ дашборд, RL-30)", () => {
-  it("tests_or_ci_modified keeps its text; every block is hard", () => {
+  it("tests_or_ci_modified without paths (old report or cut list) has the fallback text; every block is hard", () => {
     expect(noticeOf(report({ block_reason: "tests_or_ci_modified" }), "SLOT-102", "SLOT")).toEqual({
-      text: "This PR changes tests or CI settings. Revert the changes in .github/ and tests/, then push again.", hard: true,
+      text: "This PR changes tests or CI settings. Revert the changes in .github/, tests/, package.json and package-lock.json, then push again.", hard: true,
     })
   })
   it("secret_in_code: the path; several files: the first path and 'and {k} more'", () => {

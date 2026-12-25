@@ -489,7 +489,10 @@ export const dashboardCopy = {
       buildFailed: "The project doesn't build. Fix the build and push again.",
       testsNotRun: "Tests didn't run. Push again or view logs on GitHub.",
       testsOrCiChanged:
-        "This PR changes tests or CI settings. Revert the changes in .github/ and tests/, then push again.",
+        "This PR changes tests or CI settings. Revert the changes in .github/, tests/, package.json and package-lock.json, then push again.",
+      // RL-68: protected files known (`paths`: the first five and "and {k} more"); the commands go under the text, only when all files are in main.
+      protectedFiles: (paths: string) => `Your tests ran, but they don't count: this pull request changes protected files: ${paths}. Restore them and push again.`,
+      restoreCommands: (paths: string) => ["git fetch origin", `git checkout origin/main -- ${paths}`, 'git commit -m "Restore protected files"', "git push"],
       // RL-30. `path`: the first file with a secret (and "and {k} more"); `paths`: the first five files outside the ticket (and "and {k} more").
       // No `block_detail` (or no paths): no path and no list (owner, 01.12.2026).
       secretInCodeNoFiles: "This PR adds a secret or key. Deleting it isn't enough: the key stays in the Git history. Revoke the key, remove it from the code and push again.",
