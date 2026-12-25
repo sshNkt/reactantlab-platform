@@ -1,7 +1,7 @@
 import { Check, CircleX } from "lucide-react"
 import { dashboardCopy } from "@/lib/copy"
 import type { StepKey, StepState } from "@/lib/dashboard/ticket-view"
-import { CommandLine } from "@/components/dashboard/shared/command-line"
+import { StepHintBlock } from "./step-hint-block"
 import { cn } from "@/lib/utils"
 
 const { ticket } = dashboardCopy
@@ -40,10 +40,12 @@ type Props = {
   hint?: { text: string; command?: string }
   /** RL-55: the finale of a Done ticket; takes the place of the hint. */
   finale?: { line: string; action: React.ReactNode } | null
+  /** RL-66: the guide of the first ticket; takes the place of the hint (it shows the hint itself when skipped). */
+  guide?: React.ReactNode
 }
 
 /** Six steps ticked off by GitHub events; the current one is accent, a red Tests step is danger. */
-export function ProgressSteps({ steps, hint, finale }: Props) {
+export function ProgressSteps({ steps, hint, finale, guide }: Props) {
   return (
     <section className="flex flex-col gap-4">
       <ol className="grid grid-cols-3 gap-x-2 gap-y-4 sm:grid-cols-6">
@@ -67,16 +69,15 @@ export function ProgressSteps({ steps, hint, finale }: Props) {
           </li>
         ))}
       </ol>
-      {finale ? (
+      {guide ? (
+        guide
+      ) : finale ? (
         <div className="flex flex-col items-start gap-3">
           <p className="text-body text-ink">{finale.line}</p>
           {finale.action}
         </div>
       ) : hint ? (
-        <div className="flex flex-col gap-2">
-          <p className="text-body-sm text-ink-muted">{hint.text}</p>
-          {hint.command ? <CommandLine command={hint.command} /> : null}
-        </div>
+        <StepHintBlock hint={hint} />
       ) : null}
     </section>
   )

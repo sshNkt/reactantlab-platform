@@ -415,6 +415,22 @@ export const dashboardCopy = {
       done: (ticket: string) => `${ticket} is done.`,
       next: (ticket: string) => `Next ticket → ${ticket}`,
     },
+    // RL-66 (ТЗ дашборд, «Гид первого тикета»): the guide of the first ticket of Sprint 1. Commands are built in `lib/dashboard/first-ticket-guide.ts`.
+    guide: {
+      stepOf: (n: number, total: number) => `${n} of ${total}`,
+      next: "Done, next",
+      back: "Back",
+      skip: "Skip the guide",
+      show: "Show the guide",
+      steps: [
+        { title: "Get the code", text: "Clone your repository, then open the folder in your editor." },
+        { title: "Run the app", text: "Install and start it. You need Node.js 24." },
+        { title: "Look around", text: "Open http://localhost:3000. This is the app you'll work on." },
+        { title: "Create your branch", text: "Keep the app running. Open a second terminal in the same folder." },
+        { title: "Write the code", text: "Work through the acceptance criteria below. Stuck? Ask Kai." },
+        { title: "Commit and push", text: "Save your work and send it to GitHub. This page updates by itself." },
+      ],
+    },
     steps: { read: "Read", branch: "Branch", push: "Push", pr: "PR", tests: "Tests", merge: "Merge" },
     branchHint: "Create the ticket branch:",
     // Hints of the current step (ТЗ дашборд, «Дополнения P6, вторая порция»). Push shows the command below the text.
