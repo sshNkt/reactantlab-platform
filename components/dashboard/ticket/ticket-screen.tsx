@@ -9,6 +9,8 @@ import type { ReviewScreen } from "@/lib/reviews/read"
 import { LinkButton } from "@/components/dashboard/shared/link-button"
 import { sprintEndView } from "@/components/dashboard/shared/sprint-end-view"
 import type { TicketFinale } from "@/lib/dashboard/ticket-finale"
+import { FirstTicketGuide } from "./first-ticket-guide"
+import { guideSteps, showFirstTicketGuide } from "@/lib/dashboard/first-ticket-guide"
 import { AiTip } from "./ai-tip"
 import { Commands } from "./commands"
 import { Criteria } from "./criteria"
@@ -35,6 +37,8 @@ type Props = {
   now?: Date
   /** RL-55: what to show under the steps of a Done ticket (`pickTicketFinale`); null/absent = nothing. */
   finale?: TicketFinale | null
+  /** RL-66: `sprint_runs.id` and the number of the sprint; the guide of the first ticket needs both. Absent = no guide. */
+  sprintRun?: { id: string; position: number }
 }
 
 /** Line and button of the finale; the sprint-end variants are the same as on Home. */
@@ -49,12 +53,21 @@ function finaleView(finale: TicketFinale, repoUrl: string | null): { line: strin
 }
 
 /** Ticket screen: wide left column, sticky right column (AI tip when set, Commands). One column on mobile. */
-export function TicketScreen({ ticket, opensAfter, repo, ticketPrefix, chat, review, now = new Date(), finale = null }: Props) {
+export function TicketScreen({ ticket, opensAfter, repo, ticketPrefix, chat, review, now = new Date(), finale = null, sprintRun }: Props) {
   const locked = ticket.status === "locked"
   const repoUrl = repoUrlFromName(repo)
   const report = currentReport(ticket)
   const steps = stepsOf(ticket, !locked)
   const hint = stepHint(currentStepKey(steps), ticket.branchName, ticket.type)
+
+  const guide =
+    sprintRun && showFirstTicketGuide({ sprintPosition: sprintRun.position, ticket }) ? (
+      <FirstTicketGuide
+        runId={sprintRun.id}
+        steps={guideSteps({ repo, repoUrl, branch: ticket.branchName, code: ticket.code })}
+        hint={hint}
+      />
+    ) : null
 
   const commands = ticketCommands(ticket.type, ticket.branchName, repoUrl)
   const startOver = startOverOf({ type: ticket.type, status: ticket.status, branch: ticket.branch, branchName: ticket.branchName })
@@ -77,7 +90,7 @@ export function TicketScreen({ ticket, opensAfter, repo, ticketPrefix, chat, rev
             </p>
           ) : null
         ) : (
-          <ProgressSteps steps={steps} hint={hint} finale={finale ? finaleView(finale, repoUrl) : null} />
+          <ProgressSteps steps={steps} hint={hint} finale={finale ? finaleView(finale, repoUrl) : null} guide={guide} />
         )}
         <Criteria
           description={ticket.description}

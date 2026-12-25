@@ -53,7 +53,7 @@ export default async function TicketPage({ searchParams }: Props) {
           moving between tickets (`/app/ticket?ticket=...`) must remount it; without the key the old ticket's state would carry over
           (a false refresh and "Results updated", or the new ticket not polled). */}
       {followed ? <TicketLive key={ticket.id} code={ticket.code} initialWaiting={status.waiting} initialAwaitingMerge={status.awaitingMerge} initialFingerprint={status.fingerprint} /> : null}
-      <TicketScreen ticket={ticket} opensAfter={opensAfter} repo={view.run.repo} ticketPrefix={view.run.ticket_prefix} chat={chat} review={review} now={new Date()} finale={finale} />
+      <TicketScreen ticket={ticket} opensAfter={opensAfter} repo={view.run.repo} ticketPrefix={view.run.ticket_prefix} chat={chat} review={review} now={new Date()} finale={finale} sprintRun={{ id: view.run.id, position: view.run.sprint_position }} />
     </>
   )
 }
