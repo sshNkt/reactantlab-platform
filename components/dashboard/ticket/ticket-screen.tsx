@@ -11,6 +11,8 @@ import { sprintEndView } from "@/components/dashboard/shared/sprint-end-view"
 import type { TicketFinale } from "@/lib/dashboard/ticket-finale"
 import { FirstTicketGuide } from "./first-ticket-guide"
 import { guideSteps, showFirstTicketGuide } from "@/lib/dashboard/first-ticket-guide"
+import { stepCardOf } from "@/lib/dashboard/step-card"
+import { StepCard } from "./step-card"
 import { AiTip } from "./ai-tip"
 import { Commands } from "./commands"
 import { Criteria } from "./criteria"
@@ -39,6 +41,10 @@ type Props = {
   finale?: TicketFinale | null
   /** RL-66: `sprint_runs.id` and the number of the sprint; the guide of the first ticket needs both. Absent = no guide. */
   sprintRun?: { id: string; position: number }
+  /** RL-66: the server has an AI key (Ana reviews with comments). The card of the Merge step promises her comments only when true. */
+  aiEnabled?: boolean
+  /** RL-66: reviews per ticket run (`TICKET_LIMITS.review`, from the page). Default 0: card 4 is not shown without it. */
+  reviewLimit?: number
 }
 
 /** Line and button of the finale; the sprint-end variants are the same as on Home. */
@@ -53,7 +59,7 @@ function finaleView(finale: TicketFinale, repoUrl: string | null): { line: strin
 }
 
 /** Ticket screen: wide left column, sticky right column (AI tip when set, Commands). One column on mobile. */
-export function TicketScreen({ ticket, opensAfter, repo, ticketPrefix, chat, review, now = new Date(), finale = null, sprintRun }: Props) {
+export function TicketScreen({ ticket, opensAfter, repo, ticketPrefix, chat, review, now = new Date(), finale = null, sprintRun, aiEnabled = false, reviewLimit = 0 }: Props) {
   const locked = ticket.status === "locked"
   const repoUrl = repoUrlFromName(repo)
   const report = currentReport(ticket)
@@ -74,6 +80,7 @@ export function TicketScreen({ ticket, opensAfter, repo, ticketPrefix, chat, rev
   // A PR merged without passing tests: the ticket is open again and has no PR until a new one is linked.
   const mergedUnpassed = ticket.mergedUnpassedPr !== null && ticket.pr_number === null && ticket.status !== "done"
   const notice = mergedUnpassed ? { text: dashboardCopy.ticket.notices.mergedUnpassed, hard: false } : noticeOf(report, ticket.code, ticketPrefix, ticket.type)
+  const stepCard = stepCardOf({ ticket, steps, notice, mergedUnpassed, review, repoUrl, aiEnabled, reviewLimit, hint })
   const summary =
     report && !notice ? { passed: report.passed, total: report.total, completedAt: report.run.completed_at, attempt: ticket.attempts } : null
   const logsHref = report?.run.url?.startsWith("https://github.com/") ? report.run.url : null
@@ -90,7 +97,7 @@ export function TicketScreen({ ticket, opensAfter, repo, ticketPrefix, chat, rev
             </p>
           ) : null
         ) : (
-          <ProgressSteps steps={steps} hint={hint} finale={finale ? finaleView(finale, repoUrl) : null} guide={guide} />
+          <ProgressSteps steps={steps} hint={hint} finale={finale ? finaleView(finale, repoUrl) : null} guide={guide} card={stepCard.kind === "hint" ? null : <StepCard view={stepCard} />} />
         )}
         <Criteria
           description={ticket.description}

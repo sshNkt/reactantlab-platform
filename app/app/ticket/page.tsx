@@ -6,6 +6,7 @@ import { pickTicketFinale } from "@/lib/dashboard/ticket-finale"
 import { ticketStatusOf } from "@/lib/dashboard/ticket-status"
 import { TicketEmpty } from "@/components/dashboard/ticket/ticket-empty"
 import { errorLine } from "@/lib/tickets/errors"
+import { TICKET_LIMITS } from "@/lib/ai/config"
 import { chatEnabled } from "@/lib/chat/enabled"
 import { loadChatView } from "@/lib/chat/load"
 import { createSupabaseChatStore } from "@/lib/chat/store"
@@ -32,7 +33,8 @@ export default async function TicketPage({ searchParams }: Props) {
   const index = view.tickets.indexOf(ticket)
   const opensAfter = ticket.status === "locked" ? (view.tickets[index - 1]?.code ?? null) : null
   // Without an AI key the chat block is hidden entirely. A locked ticket has no chat; a Done one keeps its history, read-only.
-  const chat = chatEnabled() && ticket.status !== "locked" ? await loadChat(session.userId, ticket.id) : undefined
+  const aiEnabled = chatEnabled()
+  const chat = aiEnabled && ticket.status !== "locked" ? await loadChat(session.userId, ticket.id) : undefined
   const review = ticket.status !== "locked" && ticket.pr_number !== null ? await loadReview(session.userId, ticket) : undefined
   // RL-31: the same functions as the status endpoint, so the client starts without a request. Locked and done tickets are not followed.
   // RL-55: the client polls while a result is awaited (with reconcile) or while the PR can be merged (polling only, until the ticket is done).
@@ -53,7 +55,7 @@ export default async function TicketPage({ searchParams }: Props) {
           moving between tickets (`/app/ticket?ticket=...`) must remount it; without the key the old ticket's state would carry over
           (a false refresh and "Results updated", or the new ticket not polled). */}
       {followed ? <TicketLive key={ticket.id} code={ticket.code} initialWaiting={status.waiting} initialAwaitingMerge={status.awaitingMerge} initialFingerprint={status.fingerprint} /> : null}
-      <TicketScreen ticket={ticket} opensAfter={opensAfter} repo={view.run.repo} ticketPrefix={view.run.ticket_prefix} chat={chat} review={review} now={new Date()} finale={finale} sprintRun={{ id: view.run.id, position: view.run.sprint_position }} />
+      <TicketScreen ticket={ticket} opensAfter={opensAfter} repo={view.run.repo} ticketPrefix={view.run.ticket_prefix} chat={chat} review={review} aiEnabled={aiEnabled} reviewLimit={TICKET_LIMITS.review} now={new Date()} finale={finale} sprintRun={{ id: view.run.id, position: view.run.sprint_position }} />
     </>
   )
 }

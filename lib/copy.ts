@@ -444,6 +444,22 @@ export const dashboardCopy = {
         { title: "Commit and push", text: "Save your work and send it to GitHub. This page updates by itself." },
       ],
     },
+    // RL-66 (ТЗ дашборд, «Карточка шага после push»): cards on the PR, Tests and Merge steps. Order = card numbers 1..5.
+    stepCard: {
+      cards: [
+        {
+          title: "Open a pull request",
+          text: "Your code is on GitHub. A pull request shows your changes to the team, so they can be tested and reviewed. Check the changes, click Create pull request, then come back here.",
+        },
+        { title: "Tests are running", text: "This can take a few minutes. The results show up here by themselves." },
+        { title: "Some tests failed", text: "See the failed criteria below. Fix the code, then commit and push to the same branch. Your pull request updates by itself." },
+        { title: "Tests passed", text: "Ana is reviewing your pull request. Her comments show up below." },
+        { title: "Merge your pull request", text: "Tests passed and your pull request is approved. On GitHub, click Merge pull request, then Confirm merge." },
+      ],
+      openPr: "Open a pull request",
+      openExisting: "Open pull request",
+      fixCommands: (code: string) => ["git add .", `git commit -m "${code}: fix failing tests"`, "git push"],
+    },
     steps: { read: "Read", branch: "Branch", push: "Push", pr: "PR", tests: "Tests", merge: "Merge" },
     branchHint: "Create the ticket branch:",
     // Hints of the current step (ТЗ дашборд, «Дополнения P6, вторая порция»). Push shows the command below the text.

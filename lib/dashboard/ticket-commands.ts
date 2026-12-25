@@ -14,6 +14,13 @@ export function ticketCommands(type: string, branch: string, repoUrl: string | n
   ]
 }
 
+/** A branch name that can go into a command or a URL: a safe ref name that git would not read as an option (not starting with `-`). */
+export const isUsableBranch = (b: string | null): b is string => b !== null && SAFE_BRANCH.test(b) && !b.startsWith("-")
+
+/** The branch for a command or a URL: the actual one if usable, else the ticket's `branchName` if usable, else null. */
+export const usableBranchOf = (branch: string | null, branchName: string | null): string | null =>
+  isUsableBranch(branch) ? branch : isUsableBranch(branchName) ? branchName : null
+
 /** A ticket has work to reset while it is in progress or in review. */
 export const hasWorkToReset = (status: string): boolean => status === "in_progress" || status === "in_review"
 
@@ -27,9 +34,7 @@ export type StartOver = { kind: "commands"; commands: TicketCommand[] } | { kind
 export function startOverOf(ticket: { type: string; status: string; branch: string | null; branchName: string }): StartOver {
   if (!hasWorkToReset(ticket.status)) return null
   if (ticket.type === "code_review") return { kind: "code_review" }
-  // A name that starts with `-` would be read by git as an option.
-  const usable = (b: string | null): b is string => b !== null && SAFE_BRANCH.test(b) && !b.startsWith("-")
-  const branch = usable(ticket.branch) ? ticket.branch : usable(ticket.branchName) ? ticket.branchName : null
+  const branch = usableBranchOf(ticket.branch, ticket.branchName)
   if (branch === null) return null
   return {
     kind: "commands",

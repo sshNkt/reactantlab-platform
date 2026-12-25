@@ -144,6 +144,17 @@ describe("loadReviewScreen", () => {
     expect(out.earlier.map((e) => e.id)).toEqual([other])
   })
 
+  it("approvedOnGithub: true with the bot's approve on GitHub, false without it or without a record", async () => {
+    const withId = memoryReviewStore()
+    await seedPending(withId, { status: "done", ai_outcome: "ok", comment: "c", rubric_scores: scores(), github_review_id: 5 })
+    expect((await loadReviewScreen(withId.store, "u1", { id: "t1", head_sha: HEAD, tests_result: testsResult() })).approvedOnGithub).toBe(true)
+    const noId = memoryReviewStore()
+    await seedPending(noId, { status: "done", ai_outcome: "ok", comment: "c", rubric_scores: scores(), github_review_id: null })
+    expect((await loadReviewScreen(noId.store, "u1", { id: "t1", head_sha: HEAD, tests_result: testsResult() })).approvedOnGithub).toBe(false)
+    const none = memoryReviewStore()
+    expect((await loadReviewScreen(none.store, "u1", { id: "t1", head_sha: HEAD, tests_result: testsResult() })).approvedOnGithub).toBe(false)
+  })
+
   it("no head: no state", async () => {
     const m = memoryReviewStore()
     expect((await loadReviewScreen(m.store, "u1", { id: "t1", head_sha: null, tests_result: null })).state).toEqual({ kind: "none" })
@@ -242,7 +253,7 @@ describe("the review block on the screen", () => {
   const screen = (t: TicketItem, rev?: Parameters<typeof TicketScreen>[0]["review"]) => html(createElement(TicketScreen, { ticket: t, opensAfter: null, repo: "o/r", ticketPrefix: "SLOT", review: rev, now: NOW }))
 
   it("the ticket screen shows the block under the PR, and nothing without a PR", () => {
-    const rev = { state: { kind: "pending" } as ReviewCardState, earlier: [], recorded: true }
+    const rev = { state: { kind: "pending" } as ReviewCardState, earlier: [], recorded: true, approvedOnGithub: false }
     expect(screen(ticket(), rev)).toContain("Ana is reviewing your pull request…")
     expect(screen(ticket({ pr_number: null }), rev)).not.toContain("Ana is reviewing")
     expect(screen(ticket())).not.toContain("Ana is reviewing")
