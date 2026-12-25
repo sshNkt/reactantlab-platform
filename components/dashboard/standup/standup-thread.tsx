@@ -20,7 +20,7 @@ export function StandupThread({ lines }: { lines: ReadonlyArray<StandupLine> }) 
           animate={{ opacity: 1, y: 0 }}
           transition={reduced ? { duration: 0 } : { delay: index * STAGGER_S, duration: FADE_S, ease: "easeOut" }}
         >
-          <PersonaLine persona={line.persona} text={line.text} />
+          <PersonaLine persona={line.persona} text={line.text} showRole />
         </motion.li>
       ))}
     </ul>
