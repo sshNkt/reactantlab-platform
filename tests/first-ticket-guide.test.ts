@@ -52,7 +52,7 @@ describe("guideSteps", () => {
       ["Run the app", "Install and start it. You need Node.js 24."],
       ["Look around", "Open http://localhost:3000. This is the app you'll work on."],
       ["Create your branch", "Keep the app running. Open a second terminal in the same folder."],
-      ["Write the code", "Work through the acceptance criteria below. Stuck? Ask Kai."],
+      ["Find the problem", "Open http://localhost:3000/services. Keratin treatment and Hot stone massage are archived: the salon no longer offers them, but clients still see them. Then open app/services/page.tsx and find where the list comes from. Stuck? Ask Kai."],
       ["Commit and push", "Save your work and send it to GitHub. This page updates by itself."],
     ])
     expect(steps.map((s) => s.commands)).toEqual([
@@ -63,6 +63,9 @@ describe("guideSteps", () => {
       [],
       ["git add .", 'git commit -m "SLOT-101: first version"', "git push -u origin slot-101-t"],
     ])
+  })
+  it("never names the file with the fix", () => {
+    for (const s of steps) expect(JSON.stringify([s.title, s.text, s.commands])).not.toContain("lib/services")
   })
   it("uses the same commands as the Commands panel", () => {
     const panel = ticketCommands("bugfix", "slot-101-t", "https://github.com/acme/slotly-ana").map((c) => c.command)
