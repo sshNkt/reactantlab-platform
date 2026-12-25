@@ -57,12 +57,20 @@ describe("guideSteps", () => {
     ])
     expect(steps.map((s) => s.commands)).toEqual([
       ["git clone https://github.com/acme/slotly-ana.git", "cd slotly-ana"],
-      ["npm install", "npm run dev"],
+      ["npm ci", "npm run dev"],
       [],
       ["git checkout -b slot-101-t"],
       [],
       ["git add .", 'git commit -m "SLOT-101: first version"', "git push -u origin slot-101-t"],
     ])
+  })
+  it("no command rewrites package-lock.json (npm install / npm i): the lock is a protected file", () => {
+    const all = steps.flatMap((s) => s.commands)
+    expect(all.length).toBeGreaterThan(0)
+    for (const c of all) {
+      expect(c).not.toContain("npm install")
+      expect(c).not.toMatch(/^npm i(\s|$)/)
+    }
   })
   it("never names the file with the fix", () => {
     for (const s of steps) expect(JSON.stringify([s.title, s.text, s.commands])).not.toContain("lib/services")
