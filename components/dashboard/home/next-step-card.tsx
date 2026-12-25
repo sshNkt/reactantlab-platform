@@ -7,17 +7,19 @@ import { ResendInviteButton } from "@/app/app/resend-invite-button"
 import { StartProjectButton } from "@/app/app/start-project-button"
 import { sprintEndView } from "@/components/dashboard/shared/sprint-end-view"
 import { linkClass } from "@/components/dashboard/shared/inline-text"
+import { WelcomeDialog } from "@/components/dashboard/home/welcome-dialog"
 
 const { nextStep } = dashboardCopy
 
 /** `telegramUrl`: the validated address of the beta group (already checked on the server); null/absent = not set. */
-type Props = { accessStatus: string; run: RunView | null; progress?: NextStepInput["progress"]; telegramUrl?: string | null }
+/** `userId`: keys the "welcome shown" mark in the browser; without it the welcome dialog is not offered. */
+type Props = { accessStatus: string; run: RunView | null; progress?: NextStepInput["progress"]; telegramUrl?: string | null; userId?: string | null }
 
 type View = { lines: ReadonlyArray<string>; action: React.ReactNode }
 
 const ticketLink = (code: string, label: string) => <LinkButton href={`/app/ticket?ticket=${code}`}>{label}</LinkButton>
 
-function view(step: NextStep, repoUrl: string | null, telegramUrl: string | null): View {
+function view(step: NextStep, repoUrl: string | null, telegramUrl: string | null, userId: string | null): View {
   switch (step.key) {
     case "waiting":
       if (!telegramUrl) return { lines: [nextStep.waiting], action: null }
@@ -30,7 +32,19 @@ function view(step: NextStep, repoUrl: string | null, telegramUrl: string | null
         ),
       }
     case "start":
-      return { lines: [nextStep.startIntro, nextStep.startSprint], action: <StartProjectButton /> }
+      return {
+        lines: [nextStep.startIntro, nextStep.startSprint],
+        action: userId ? (
+          <div className="flex flex-wrap items-start gap-x-6 gap-y-2">
+            <StartProjectButton />
+            <div className="flex h-8 items-center">
+              <WelcomeDialog userId={userId} />
+            </div>
+          </div>
+        ) : (
+          <StartProjectButton />
+        ),
+      }
     case "accept-invite":
       return {
         lines: [appCopy.inviteHint],
@@ -87,9 +101,9 @@ function view(step: NextStep, repoUrl: string | null, telegramUrl: string | null
 }
 
 /** Home "Next step" block: always at most one button. State 8 (approved, not merged) links to the PR on GitHub. */
-export function NextStepCard({ accessStatus, run, progress, telegramUrl = null }: Props) {
+export function NextStepCard({ accessStatus, run, progress, telegramUrl = null, userId = null }: Props) {
   const step = pickNextStep({ accessStatus, inviteStatus: run?.invite_status ?? null, progress })
-  const { lines, action } = view(step, repoUrlOf(run), telegramUrl)
+  const { lines, action } = view(step, repoUrlOf(run), telegramUrl, userId)
   return (
     <section aria-labelledby="next-step-title" className="flex flex-col gap-4 rounded-md border border-border bg-surface p-4">
       <h2 id="next-step-title" className="text-h3 text-ink">

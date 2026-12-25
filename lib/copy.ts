@@ -304,6 +304,19 @@ export const dashboardCopy = {
     joinTelegram: "Join the Telegram group",
     startIntro: "You're the new junior developer at Slotly, a booking app for salons.",
     startSprint: "Sprint 1 · First booking, end to end",
+    // RL-66 (ТЗ дашборд, «Главная — приветствие»): the welcome dialog before the project starts.
+    welcome: {
+      open: "How it works",
+      next: "Next",
+      back: "Back",
+      skip: "Skip",
+      finish: "Let's start",
+      slides: [
+        { title: "Welcome to Slotly", text: "You're the new junior developer on a small team. You'll build a real product, one ticket at a time." },
+        { title: "How a ticket works", text: "Read the ticket, write the code on your computer, push it to GitHub. Tests check it, Ana reviews it, you merge it." },
+        { title: "Before you start", text: "You need Git, Node.js 24 and a code editor, such as VS Code or Cursor." },
+      ],
+    },
     standup: "Your team is waiting at standup.",
     joinStandup: "Join standup",
     continueTicket: (ticket: string) => `Continue ${ticket}.`,
