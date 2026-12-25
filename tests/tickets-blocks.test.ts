@@ -128,7 +128,7 @@ describe("diff_outside_ticket", () => {
     const ci = await secondTicket({ scope: { "SLOT-102": SCOPE }, pullFiles: { 5: [...outside(5), pf(".github/workflows/grade.yml")] } })
     await run(ci, 8)
     expect(result(ci).block_reason).toBe("tests_or_ci_modified")
-    expect(result(ci).block_detail).toBeUndefined()
+    expect(result(ci).block_detail).toEqual({ paths: [".github/workflows/grade.yml"], count: 1, limit: null, restorable: true })
     const secret = await secondTicket({ scope: { "SLOT-102": SCOPE }, pullFiles: { 5: [...outside(5), pf(".github/workflows/grade.yml"), pf("x.key", { status: "added" })] } })
     await run(secret, 8)
     expect(result(secret).block_reason).toBe("secret_in_code")

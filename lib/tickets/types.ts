@@ -87,9 +87,11 @@ export const isGradeBlockReason = (v: unknown): v is GradeBlockReason => GRADE_B
  * What the screen needs to say why a run is blocked (RL-30). Never the content of a secret: only file paths.
  * `secret_in_code`: `paths` = files with a secret (first MAX_BLOCK_PATHS), `count` = how many; `limit` null.
  * `diff_outside_ticket`: `paths` = files outside the ticket (first MAX_BLOCK_PATHS), `count` = how many, `limit` = the limit of the ticket.
- * `tests_or_ci_modified` has no detail.
+ * `tests_or_ci_modified` (RL-68): `paths` = protected files of the PR (first MAX_BLOCK_PATHS), `count` = how many, `limit` null, `restorable` =
+ * every one of them is in main and can be checked out from origin/main by name (see `decideBlock`). No detail when the list of PR files
+ * was cut (paths unknown) and in reports made before RL-68.
  */
-export type BlockDetail = { paths: string[]; count: number; limit: number | null }
+export type BlockDetail = { paths: string[]; count: number; limit: number | null; restorable?: boolean }
 
 export type CriterionResult = {
   id: string
@@ -112,7 +114,7 @@ export type TestsResult = {
   status: "passed" | "failed" | "error"
   error_kind: DerivedErrorKind | null
   block_reason: GradeBlockReason | null
-  /** RL-30: paths (and counts) for `secret_in_code` and `diff_outside_ticket`; absent for other results. Never holds a secret. */
+  /** RL-30, RL-68: paths (and counts) for `secret_in_code`, `diff_outside_ticket` and `tests_or_ci_modified`; absent for other results. Never holds a secret. */
   block_detail?: BlockDetail
   /** Only criteria of the ticket's own suite (suite === ticket), not skipped. */
   passed: number

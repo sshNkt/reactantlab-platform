@@ -1,5 +1,6 @@
 import type { BlockDetail, TestsResult } from "@/lib/tickets/types"
 import { dashboardCopy } from "@/lib/copy"
+import { MAX_PATH_CHARS, isBlockedPath } from "@/lib/tickets/blocks"
 
 /** "not-counted": the current report is blocked (secret in code, tests or CI changed, ...): the run was not counted, so no criterion has a result. */
 export type CriterionState = "not-run" | "not-counted" | "passed" | "failed" | "skipped"
@@ -60,7 +61,8 @@ export function criteriaRows(criteria: ReadonlyArray<TicketCriterion>, report: T
   return rows
 }
 
-export type Notice = { text: string; hard: boolean }
+/** `commands`: shell commands shown under the text (RL-68, protected files); absent for other notices. */
+export type Notice = { text: string; hard: boolean; commands?: string[] }
 
 /** `SLOT-102` -> `102`, `AB1-102` -> `102` (the number follows the last hyphen). */
 export const ticketNumber = (code: string): string => code.slice(code.lastIndexOf("-") + 1)
@@ -68,10 +70,42 @@ export const ticketNumber = (code: string): string => code.slice(code.lastIndexO
 /** How many paths the text of a block shows before "and {k} more". */
 export const SHOWN_BLOCK_PATHS = 5
 
-const asBlockDetail = (report: TestsResult): BlockDetail => {
+/** Stored data is not trusted: `restorable` is true only as the boolean `true`. */
+const asBlockDetail = (report: TestsResult): BlockDetail & { restorable: boolean } => {
   const d = report.block_detail
   const paths = d && Array.isArray(d.paths) ? d.paths.filter((p): p is string => typeof p === "string") : []
-  return { paths, count: d && typeof d.count === "number" ? Math.max(d.count, paths.length) : paths.length, limit: d && typeof d.limit === "number" ? d.limit : null }
+  return {
+    paths,
+    count: d && typeof d.count === "number" ? Math.max(d.count, paths.length) : paths.length,
+    limit: d && typeof d.limit === "number" ? d.limit : null,
+    restorable: d?.restorable === true,
+  }
+}
+
+/** A path that can stand in a shell command as is: Latin letters, digits, `.`, `_`, `-`, `/`; every `/`-segment non-empty and not `.` or `..` (so no `.`, `a//b`, leading or trailing `/`), no `-` first, shorter than the stored limit (a path of the limit length or longer may have been cut). */
+export const isSafeRepoPath = (p: string): boolean =>
+  p.length > 0 &&
+  p.length < MAX_PATH_CHARS &&
+  /^[A-Za-z0-9._/-]+$/.test(p) &&
+  !p.startsWith("-") &&
+  p.split("/").every((seg) => seg !== "" && seg !== "." && seg !== "..")
+
+/**
+ * RL-68: the four commands that restore protected files from main, or null. Only when the block is `tests_or_ci_modified`, `restorable` is
+ * true, all paths are known (`count` equals the number of paths: no cut by 20) and each path is safe for a command line and is a protected file. An incomplete
+ * command would not lift the block, so there are none in any other case.
+ */
+export function restoreCommandsOf(report: TestsResult | null): string[] | null {
+  if (report?.block_reason !== "tests_or_ci_modified") return null
+  const { paths, count, restorable } = asBlockDetail(report)
+  if (!restorable || paths.length === 0 || count !== paths.length || !paths.every((p) => isSafeRepoPath(p) && isBlockedPath(p))) return null
+  return dashboardCopy.ticket.notices.restoreCommands(paths.join(" "))
+}
+
+const pathsText = (paths: readonly string[], count: number): string => {
+  const shown = paths.slice(0, SHOWN_BLOCK_PATHS)
+  const rest = count - shown.length
+  return `${shown.join(", ")}${rest > 0 ? ` ${dashboardCopy.ticket.notices.andMore(rest)}` : ""}`
 }
 
 /**
@@ -81,8 +115,10 @@ const asBlockDetail = (report: TestsResult): BlockDetail => {
 export function blockText(report: TestsResult, code: string): string | null {
   const { notices } = dashboardCopy.ticket
   switch (report.block_reason) {
-    case "tests_or_ci_modified":
-      return notices.testsOrCiChanged
+    case "tests_or_ci_modified": {
+      const { paths, count } = asBlockDetail(report)
+      return paths.length === 0 ? notices.testsOrCiChanged : notices.protectedFiles(pathsText(paths, count))
+    }
     case "secret_in_code": {
       const { paths, count } = asBlockDetail(report)
       if (paths.length === 0) return notices.secretInCodeNoFiles
@@ -92,9 +128,7 @@ export function blockText(report: TestsResult, code: string): string | null {
     case "diff_outside_ticket": {
       const { paths, count, limit } = asBlockDetail(report)
       if (paths.length === 0) return notices.diffOutsideTicketNoFiles(code)
-      const shown = paths.slice(0, SHOWN_BLOCK_PATHS)
-      const rest = count - shown.length
-      return notices.diffOutsideTicket(count, code, limit ?? 0, `${shown.join(", ")}${rest > 0 ? ` ${notices.andMore(rest)}` : ""}`)
+      return notices.diffOutsideTicket(count, code, limit ?? 0, pathsText(paths, count))
     }
     default:
       return null
@@ -110,7 +144,10 @@ export function noticeOf(report: TestsResult | null, code: string, prefix: strin
   const { notices } = dashboardCopy.ticket
   if (report.block_reason) {
     const text = blockText(report, code)
-    if (text !== null) return { text, hard: true }
+    if (text !== null) {
+      const commands = restoreCommandsOf(report)
+      return commands ? { text, hard: true, commands } : { text, hard: true }
+    }
   }
   if (report.status !== "error") return null
   switch (report.error_kind) {

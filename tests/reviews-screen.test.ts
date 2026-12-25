@@ -231,7 +231,7 @@ describe("the review block on the screen", () => {
     const out = section({ kind: "blocked", at: AT, reason: "tests_or_ci_modified" })
     expect(out).toContain("Changes requested")
     expect(out).toContain('role="alert"')
-    expect(out).toContain("This PR changes tests or CI settings. Revert the changes in .github/ and tests/, then push again.")
+    expect(out).toContain("This PR changes tests or CI settings. Revert the changes in .github/, tests/, package.json and package-lock.json, then push again.")
   })
 
   it("none: nothing", () => expect(section({ kind: "none" })).toBe(""))

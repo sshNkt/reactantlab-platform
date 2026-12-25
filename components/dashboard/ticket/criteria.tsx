@@ -1,6 +1,7 @@
 import { CircleCheck, CircleDashed, CircleMinus, CircleX, TriangleAlert } from "lucide-react"
 import { dashboardCopy } from "@/lib/copy"
 import type { CriterionRow, CriterionState, Notice } from "@/lib/dashboard/criteria-view"
+import { CommandLine } from "@/components/dashboard/shared/command-line"
 import { InlineText } from "@/components/dashboard/shared/inline-text"
 import { LinkButton } from "@/components/dashboard/shared/link-button"
 import { TestSummary } from "./test-summary"
@@ -37,19 +38,23 @@ export function Criteria({ description, criteria, summary, notice, logsHref, rep
           {ticket.criteria}
         </h2>
         {notice ? (
-          <p
-            className={cn(
-              "flex items-start gap-2 rounded-md border p-3 text-body-sm text-ink",
-              notice.hard ? "border-danger" : "border-border",
-            )}
-          >
-            <TriangleAlert
-              aria-hidden="true"
-              strokeWidth={1.5}
-              className={cn("mt-1 size-4 shrink-0", notice.hard ? "text-danger" : "text-ink-muted")}
-            />
-            {notice.text}
-          </p>
+          <div className={cn("flex flex-col gap-3 rounded-md border p-3", notice.hard ? "border-danger" : "border-border")}>
+            <p className="flex items-start gap-2 text-body-sm text-ink">
+              <TriangleAlert
+                aria-hidden="true"
+                strokeWidth={1.5}
+                className={cn("mt-1 size-4 shrink-0", notice.hard ? "text-danger" : "text-ink-muted")}
+              />
+              {notice.text}
+            </p>
+            {notice.commands ? (
+              <div className="flex min-w-0 flex-col gap-2">
+                {notice.commands.map((command) => (
+                  <CommandLine key={command} command={command} />
+                ))}
+              </div>
+            ) : null}
+          </div>
         ) : summary ? (
           <TestSummary {...summary} />
         ) : null}
