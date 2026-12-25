@@ -40,7 +40,8 @@ export function guideSteps(input: { repo: string | null; repoUrl: string | null;
   const dir = repoDirOf(repoUrl)
   const commands: string[][] = [
     clone && dir ? [clone, `cd ${dir}`] : [],
-    ["npm install", "npm run dev"],
+    // `npm ci`, not `npm install`: it leaves package-lock.json untouched. `npm install` rewrites it, `git add .` puts it in the PR, and the lock is a protected file (tests_or_ci_modified).
+    ["npm ci", "npm run dev"],
     [],
     [pick("checkout")].filter((c): c is string => c !== undefined),
     [],
